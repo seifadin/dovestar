@@ -13,6 +13,8 @@ printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts
 printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts/pre-push-hook.sh" "$@"\n' > .git/hooks/pre-push && chmod +x .git/hooks/pre-push
 ```
 
+`package.json`'s `overrides` pin two packages deep inside the docs tools to versions with security fixes: `css-what` (inside markdown-link-check) and `katex` (inside markdownlint-cli2). Remove an override once its tool depends on a fixed version itself (`npm ls css-what katex` shows what each tool asks for).
+
 If you work on other projects, list their names in `.git/info/dovestar-blocked-names`, one per line: the commit hook then stops any line naming them ([0010](adr/0010-projects-stay-self-contained.md)). The list stays inside `.git`, so it is never committed.
 
 | Command | What it does |
