@@ -71,3 +71,14 @@ test('the card format in the plugin matches the fields the library checks', asyn
   for (const field of Object.keys(KINDS.practices.fields)) assert.match(text, new RegExp(`\\*\\*${field}:\\*\\*`));
   for (const s of KINDS.practices.sections) assert.match(text, new RegExp(`^## ${s}$`, 'm'));
 });
+
+test('the manifest declares the library host the plugin reaches, and nothing else', () => {
+  const text = read('skills', 'plan', 'references', 'practices.md');
+  const hosts = [...new Set([...text.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map((m) => m[1]))];
+  assert.deepEqual(manifest.network?.hosts, hosts);
+});
+
+test('the manifest names an icon that exists in the plugin', () => {
+  assert.ok(manifest.icon, 'no icon in plugin.json');
+  assert.ok(existsSync(join(PLUGIN, manifest.icon)), manifest.icon);
+});

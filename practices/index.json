@@ -97,5 +97,14 @@
     "category": "review",
     "appliesWhen": "a change can alter what users see",
     "status": "Accepted"
+  },
+  {
+    "number": "0012",
+    "title": "A check's whole output is read",
+    "file": "0012-read-the-whole-output.md",
+    "priority": "Recommended",
+    "category": "tooling",
+    "appliesWhen": "a project runs validators, linters or audits whose output holds warnings or advice beside the verdict",
+    "status": "Proposed"
   }
 ]

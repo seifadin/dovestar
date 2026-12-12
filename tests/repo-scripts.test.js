@@ -84,3 +84,29 @@ test('packaging: the plugin, the license and the accepted Core cards only', () =
   assert.ok(core.length > 0);
   assert.deepEqual(cards, core);
 });
+
+const CLEAN = ['Validating plugin manifest: x', 'Hosts: raw.githubusercontent.com (declared)', 'Hosts not read for: hooks (1), skills (5)',
+  '√ These checks found nothing to report', 'i Advice (does not change the verdict):', '  > README.md: This README has no line that installs "dovestar" from a marketplace.', '√ Validation passed'].join('\n');
+function judge(text) {
+  const file = join(mkdtempSync(join(tmpdir(), 'dovestar-validate-')), 'out.txt');
+  writeFileSync(file, `${text}\n`);
+  return sh(REPO, 'scripts/check-plugin.sh', '--output', file).status;
+}
+
+test('plugin validation: a clean pass with only advice passes', () => {
+  assert.equal(judge(CLEAN), 0);
+});
+
+test('plugin validation: a pass with a warning, undeclared hosts or a failure stops the push', () => {
+  assert.equal(judge(CLEAN.replace('√ These checks', '‼ Found 1 plugin directory warning:\n  > icon: ICON_INVALID\n√ These checks')), 1);
+  assert.equal(judge(CLEAN.replace('Hosts: raw.githubusercontent.com (declared)', 'Hosts not declared: list what these parts reach')), 1);
+  assert.equal(judge(CLEAN.replace('√ Validation passed', '✘ Validation failed')), 1);
+  assert.equal(judge(CLEAN.replace('√ These checks', '‼ Found 1 warning:\n  > plugin.json: unknown field\n√ These checks').replace('√ Validation passed', '√ Validation passed with warnings')), 1);
+  assert.equal(judge(CLEAN.replace('√ These checks', '× Found 1 problem the plugin directory refuses:\n√ These checks')), 1);
+  assert.equal(judge(CLEAN.replace('√ Validation passed', '')), 1);
+});
+
+test('plugin validation: the verdict mark may differ by terminal, and advice may say "error"', () => {
+  assert.equal(judge(CLEAN.replace('√ Validation passed', '✔ Validation passed')), 0);
+  assert.equal(judge(CLEAN.replace('from a marketplace.', 'from a marketplace; an error-free install.')), 0);
+});

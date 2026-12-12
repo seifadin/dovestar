@@ -39,5 +39,6 @@ To let agents push in a project that wants it, set `DOVESTAR_ALLOW_PUSH=1` in th
 
 ## Version
 
+- 0.2.1: declares the one host the plugin reaches (raw.githubusercontent.com, for the practices library) and names its icon.
 - 0.2.0: the Orchestrator agent at size L; the Explorer proposes approaches; the Reviewer reviews design and interfaces; practices (Core cards bundled, the library searched online); a readiness check in `setup`; proposed cards from `log`; the ladder's fourth rule, cost before speed.
 - 0.1.0: first version.

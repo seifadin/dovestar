@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/pre-push-hook.sh — runs on every push (installed once per clone, docs/CONTRIBUTING.md).
 # Runs the whole check before anything leaves the machine: the indexes, the tests, markdownlint,
-# the names of other projects over every file, and the plugin's own validation when the claude
-# command is installed. A failure stops the push: nothing is pushed.
+# the names of other projects over every file, and the plugin's own validation read in full
+# (scripts/check-plugin.sh) when the claude command is installed. A failure stops the push: nothing is pushed.
 
 set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -18,13 +18,8 @@ if ! LOG=$( { npm test --silent && node_modules/.bin/markdownlint-cli2 && bash s
   echo "✗ The check failed: push stopped, nothing was pushed."
   exit 1
 fi
-if command -v claude >/dev/null 2>&1; then
-  if ! LOG=$(claude plugin validate plugin 2>&1); then
-    printf '%s\n' "$LOG" | sed 's/^/    /'
-    echo "✗ The plugin doesn't validate: push stopped, nothing was pushed."
-    exit 1
-  fi
-else
-  echo "  (claude isn't installed here, so the plugin's own validation was skipped; the tests check its files.)"
+if ! bash scripts/check-plugin.sh; then
+  echo "✗ Push stopped, nothing was pushed."
+  exit 1
 fi
 echo "✓ All checks passed."
