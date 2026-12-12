@@ -1,0 +1,82 @@
+# Contributing
+
+How to work on Dovestar. How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Setting up
+
+Needs Node 22 or later, `python3`, `git` and `bash`.
+
+```sh
+npm ci
+printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts/pre-commit-hook.sh" "$@"\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts/commit-msg-hook.sh" "$@"\n' > .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
+printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts/pre-push-hook.sh" "$@"\n' > .git/hooks/pre-push && chmod +x .git/hooks/pre-push
+```
+
+If you work on other projects, list their names in `.git/info/dovestar-blocked-names`, one per line: the commit hook then stops any line naming them ([0010](adr/0010-projects-stay-self-contained.md)). The list stays inside `.git`, so it is never committed.
+
+| Command | What it does |
+|---|---|
+| `npm test` | The indexes' check and every test |
+| `npm run indexes` | Writes the generated indexes (the commit hook does this too) |
+| `npm run lint:docs` | markdownlint over the hand-written Markdown |
+| `npm run package` | Builds `dist/dovestar.plugin` |
+
+## Checks
+
+Every check runs from the git hooks; a failure stops the commit or the push.
+
+| Hook | Runs |
+|---|---|
+| commit-msg | commitlint (`.commitlintrc.json`): `type(scope): subject`, header at most 100 characters. Types: feat, fix, docs, refactor, test, build, chore. Scopes: plugin, practices, docs, repo |
+| pre-commit | The names check; for a staged record or card, the indexes (written and added); for staged Markdown, markdownlint and the in-repo link check; for staged plugin, scripts or tests files, the tests |
+| pre-push | The tests, markdownlint and the names check over every file; `claude plugin validate plugin` when `claude` is installed |
+
+A guard is never loosened to get a change through, and every guard has a planted case in the tests: a case it must catch and one it must let through.
+
+## Working rules
+
+- **Confirm first.** Every change is proposed and confirmed before it is made; a rule change is always proposed explicitly.
+- **One place per fact.** Each fact is written once; everything else points to it. Generated files are never edited by hand.
+- **Self-contained.** Nothing here names or depends on another project; examples stay generic.
+- **Decisions are recorded.** A decision that later work must respect gets a record in `docs/adr/`; a changed decision gets a new record that supersedes the old one.
+- **Plain words.** Short sentences, no jargon where a plain word works.
+- **Versions.** The plugin's version lives only in `plugin/.claude-plugin/plugin.json`, with a line in the plugin readme's version list.
+- **Delivery.** Changes arrive as a patch, applied to a fresh clone and checked there, with the commit command rehearsed against the commit hook. The maintainer commits, pushes, and moves `stable`.
+
+## Decision records
+
+`docs/adr/NNNN-title.md`, numbered in order:
+
+```markdown
+# NNNN. Title
+
+- **Date:** YYYY-MM-DD
+- **Status:** Proposed | Accepted | Deprecated | Superseded by [NNNN](NNNN-title.md)
+- **Topic:** plugin | practices | docs | repo
+
+## Context
+## Decision
+## Alternatives
+## Consequences
+```
+
+## Practice cards
+
+`practices/NNNN-title.md`, numbered in order, in the format given in `plugin/skills/plan/references/practices.md` (Card format), the single place it is defined. A card:
+
+- is generic: true for projects in general, with no project's names, files or rules;
+- says how to check it, so `setup` can tell whether a project follows it;
+- starts as `Proposed`; becomes `Accepted` when the maintainer confirms it; becomes `Retired`, never deleted, when it no longer holds.
+
+Only `Accepted` Core cards are bundled into the packaged plugin. A card reaches users when the maintainer moves `stable`.
+
+## Publishing the library
+
+After the first push, the maintainer creates `stable` once:
+
+```sh
+git push origin main:stable
+```
+
+Later, to publish what is on `main`: the same command.

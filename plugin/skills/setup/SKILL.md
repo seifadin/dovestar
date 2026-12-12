@@ -1,0 +1,76 @@
+---
+name: setup
+description: >
+  This skill should be used when the user asks to "set up Dovestar", "create a Dovestar profile",
+  "configure the team for this project", or when another Dovestar skill finds no project profile.
+  It writes the short project profile every other Dovestar skill reads first.
+---
+
+Create the project's Dovestar profile: the only place that holds what is specific to this project. The plugin itself stays generic.
+
+## Find an existing profile first
+
+Look in this order and stop at the first found:
+
+1. The project's own docs, if the session has project documents (for example a claude.ai Project): a doc named `dovestar-profile.md`.
+2. In the repository: `.dovestar/profile.md`.
+
+If one exists, read it, show a short summary, and ask only what the user wants to change.
+
+## Ask, then write
+
+Ask these questions in one round (use the question tool where available). Skip any the project's own docs already answer, and point to those docs instead of copying them.
+
+1. **Rules:** where does the project keep its working rules (a document and section, or "none")?
+2. **Checks:** which commands build and test it, and which must pass before work is delivered?
+3. **Delivery:** how does finished work reach the user (a patch file, a branch, changes left in the working copy) and who commits and pushes? Should the exact commit command be rehearsed against the project's own commit hook first?
+4. **User interface:** does the project have one? If yes, how is a before/after comparison done (a script, screenshots), and which locales and text directions must be checked?
+5. **Extra audit checks:** anything a script should always flag in a diff (for example new allow-list entries, edits to generated files, loosened tests)? Collect them as `label | regular expression | file glob` lines.
+6. **Caps:** agents at once (default 3); models per role (defaults are in each agent's file); stall time (default 10 minutes).
+7. **Log:** where the sprint log lives (default: the end of the profile).
+
+## Write the profile
+
+Write it where it was looked for: a project doc named `dovestar-profile.md` when the session has project documents, otherwise `.dovestar/profile.md` in the repository (and suggest adding `.dovestar/` to `.gitignore` if the profile is private).
+
+Use this shape, pointing to the project's own docs wherever they already hold the answer:
+
+```markdown
+# Dovestar profile — <project>
+
+## Rules
+<where the working rules live; "read before any work">
+
+## Checks
+<commands; which must pass before delivery>
+
+## Delivery
+<how work reaches the user; who commits and pushes; commit rehearsal yes/no and how>
+
+## User interface
+<yes/no; how to compare before and after; locales and text directions to check>
+
+## Extra audit checks
+<label | regex | glob, one per line, or "none">
+
+## Practices
+<cards adopted or declined, with a line on why; another library's address, if any>
+
+## Caps
+<agents at once; model overrides; stall time>
+
+## Sprint log
+| Date | Work | Size | Team | Estimate → actual | Note |
+|---|---|---|---|---|---|
+```
+
+Show the profile to the user before saving it. Save only after they confirm.
+
+## Readiness check
+
+After the profile is saved (and whenever the user asks "is this project ready"), check the project against the practices (`${CLAUDE_PLUGIN_ROOT}/skills/plan/references/practices.md`, Using it):
+
+1. Every Core card: does the project follow it? Look for the evidence each card's "How to check" names.
+2. The library's Recommended and Situational cards whose "Applies when" matches this project.
+
+Report a short table: card, followed or not, evidence or what adopting it would take. Suggest; adopt nothing. Record the user's decisions in the profile's Practices section.

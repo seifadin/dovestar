@@ -1,0 +1,18 @@
+# 0002. Guards are never loosened to pass
+
+- **Priority:** Core
+- **Category:** testing
+- **Applies when:** a project has tests, linters or other guards
+- **Status:** Accepted
+
+## Practice
+
+When a guard fails, fix the change, not the guard. A test is never skipped, weakened or rewritten to pass, and no new exception is added to an allow-list, unless the human decides it, for a reason recorded next to the exception.
+
+## Why
+
+A guard loosened once to get a change through stops protecting everything after it, and nobody notices.
+
+## How to check
+
+The diff adds no skipped or focused tests, no new allow-list entries and no turned-off rules without a recorded decision; an audit script flags them.

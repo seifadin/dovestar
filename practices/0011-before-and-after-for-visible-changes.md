@@ -1,0 +1,18 @@
+# 0011. Visible changes are compared before and after
+
+- **Priority:** Situational
+- **Category:** review
+- **Applies when:** a change can alter what users see
+- **Status:** Accepted
+
+## Practice
+
+Before delivering a change that can alter what users see, compare screenshots or rendered states before and after, in every language and text direction the project supports, and explain every difference.
+
+## Why
+
+Visual regressions pass every test that checks logic, and appear first on a user's screen.
+
+## How to check
+
+The project has a comparison tool or routine, and each visible change's review shows its result.

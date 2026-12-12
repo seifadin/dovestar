@@ -1,0 +1,39 @@
+---
+name: log
+description: >
+  This skill should be used at the end of a Dovestar sprint, or when the user asks to "log the
+  sprint", "record how it went", "was the team the right size", or "tune Dovestar". It records the
+  sprint's size, team, time and usage, and proposes tuning when a team was too big or too small.
+---
+
+Make the ladder fit this project over time.
+
+## Record
+
+Add one row to the profile's sprint log:
+
+| Date | Work | Size | Team | Estimate → actual | Note |
+|---|---|---|---|---|---|
+
+- **Team:** the agents used, with models.
+- **Estimate → actual:** time, and usage where the product shows it (for example a usage page per thread or session); otherwise "n/a".
+- **Note:** one line: what slowed it down or what was wasted (a late question, an idle agent, a repeated check).
+
+Show the row to the user before saving.
+
+## Tune
+
+After every few sprints (or when a sprint clearly missed), compare the rows:
+
+- Work sized M that a single developer finished quickly, repeatedly: propose a higher threshold for M.
+- Work sized S where the review found many problems: propose sizing similar work as M.
+- Questions found after "proceed": propose a sharper Explorer step for that kind of work.
+
+Propose each change as a short before/after for the profile's Caps or a note in its Rules pointer. Change nothing until the user confirms.
+
+## Learn
+
+At the end of a sprint, ask whether anything was learned that would hold for any project: a mistake a check could have caught, a step that saved time, a rule that proved itself.
+
+- **Specific to this project:** propose it for the project's own rules, where the profile points.
+- **Generic:** draft a practice card (`${CLAUDE_PLUGIN_ROOT}/skills/plan/references/practices.md`, Proposing a new card), with no names, files or rules of this project in it. Show it to the user; deliver it only after they confirm.

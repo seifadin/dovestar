@@ -1,0 +1,23 @@
+# Dovestar
+
+Right-sizes a team of AI agents to the work, from one agent to nine roles. A Claude plugin with a library of practices.
+
+Small work runs in one session wearing every role; large work spreads the roles across agents. Nothing starts without your confirmation, whoever writes a change never reviews it, a script audits every change for shortcuts, and only you commit, push and release.
+
+## What's here
+
+| Folder | What it holds |
+|---|---|
+| [`plugin/`](plugin/README.md) | The plugin: its skills, agents, hook and scripts. How to use it is in its own readme |
+| [`practices/`](practices/README.md) | The library of practices: short cards of proven ways of working, which the plugin searches |
+| [`docs/`](docs/ARCHITECTURE.md) | How Dovestar is built ([ARCHITECTURE.md](docs/ARCHITECTURE.md)), how to work on it ([CONTRIBUTING.md](docs/CONTRIBUTING.md)), and why it is the way it is ([decision records](docs/adr/README.md)) |
+| `tests/` | The tests for the plugin's hook and audit script, the records and the plugin's files |
+| `scripts/` | The repository's git hooks, the index generator and the packaging script |
+
+## Install
+
+Build `dovestar.plugin` with `npm run package` ([CONTRIBUTING.md](docs/CONTRIBUTING.md#setting-up)) and install it in Claude. Then, in a project, say "set up Dovestar".
+
+## License
+
+[MIT](LICENSE)

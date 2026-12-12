@@ -1,0 +1,101 @@
+[
+  {
+    "number": "0001",
+    "title": "Checks run by hooks",
+    "file": "0001-checks-run-by-hooks.md",
+    "priority": "Core",
+    "category": "tooling",
+    "appliesWhen": "a project has checks that must pass before work is shared",
+    "status": "Accepted"
+  },
+  {
+    "number": "0002",
+    "title": "Guards are never loosened to pass",
+    "file": "0002-guards-never-loosened.md",
+    "priority": "Core",
+    "category": "testing",
+    "appliesWhen": "a project has tests, linters or other guards",
+    "status": "Accepted"
+  },
+  {
+    "number": "0003",
+    "title": "Every guard has a planted case",
+    "file": "0003-planted-case-per-guard.md",
+    "priority": "Core",
+    "category": "testing",
+    "appliesWhen": "a project writes its own checks, guards or audit rules",
+    "status": "Accepted"
+  },
+  {
+    "number": "0004",
+    "title": "Independent review",
+    "file": "0004-independent-review.md",
+    "priority": "Core",
+    "category": "review",
+    "appliesWhen": "any change is about to be shared",
+    "status": "Accepted"
+  },
+  {
+    "number": "0005",
+    "title": "Secrets stay out of the repository",
+    "file": "0005-secrets-out-of-the-repository.md",
+    "priority": "Core",
+    "category": "security",
+    "appliesWhen": "a project uses keys, tokens or passwords",
+    "status": "Accepted"
+  },
+  {
+    "number": "0006",
+    "title": "The human releases",
+    "file": "0006-the-human-releases.md",
+    "priority": "Core",
+    "category": "release",
+    "appliesWhen": "agents or automation work on a project",
+    "status": "Accepted"
+  },
+  {
+    "number": "0007",
+    "title": "Each project stays self-contained",
+    "file": "0007-projects-self-contained.md",
+    "priority": "Core",
+    "category": "process",
+    "appliesWhen": "more than one project is worked on with the same tools or by the same people",
+    "status": "Accepted"
+  },
+  {
+    "number": "0008",
+    "title": "Decisions are recorded",
+    "file": "0008-decision-records.md",
+    "priority": "Recommended",
+    "category": "docs",
+    "appliesWhen": "a project makes design or process decisions that later work must respect",
+    "status": "Accepted"
+  },
+  {
+    "number": "0009",
+    "title": "One place per fact",
+    "file": "0009-one-place-per-fact.md",
+    "priority": "Recommended",
+    "category": "docs",
+    "appliesWhen": "a project keeps documentation, configuration or rules in more than one file",
+    "status": "Accepted"
+  },
+  {
+    "number": "0010",
+    "title": "Generated files are checked",
+    "file": "0010-generated-files-checked.md",
+    "priority": "Recommended",
+    "category": "tooling",
+    "appliesWhen": "a project commits files written by a script",
+    "status": "Accepted"
+  },
+  {
+    "number": "0011",
+    "title": "Visible changes are compared before and after",
+    "file": "0011-before-and-after-for-visible-changes.md",
+    "priority": "Situational",
+    "category": "review",
+    "appliesWhen": "a change can alter what users see",
+    "status": "Accepted"
+  }
+]

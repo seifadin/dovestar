@@ -1,0 +1,16 @@
+// The hand-written Markdown markdownlint checks (the commit hook runs it when a .md file is staged).
+// Left out: the generated indexes and the installed packages.
+{
+  "config": {
+    "default": true,
+    // Lines are not wrapped: one paragraph per line keeps diffs readable.
+    "MD013": false,
+    // Skill and agent files start with their prompt, not a heading.
+    "MD041": false,
+    // Table pipes are not aligned: aligning rewrites a whole table for a one-cell change.
+    "MD060": false,
+    "MD024": { "siblings_only": true }
+  },
+  "globs": ["**/*.md"],
+  "ignores": ["node_modules/**", "dist/**", "docs/adr/README.md", "practices/README.md"]
+}

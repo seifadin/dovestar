@@ -1,0 +1,10 @@
+{
+  "extends": ["@commitlint/config-conventional"],
+  "rules": {
+    "type-enum": [2, "always", ["feat", "fix", "docs", "refactor", "test", "build", "chore"]],
+    "scope-enum": [2, "always", ["plugin", "practices", "docs", "repo"]],
+    "subject-case": [0],
+    "body-max-line-length": [0],
+    "footer-max-line-length": [0]
+  }
+}
