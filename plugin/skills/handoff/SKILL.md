@@ -7,13 +7,16 @@ description: >
   session continue exactly where this one stopped.
 ---
 
-Keep the Sentinel's context small: when a session grows long or work must pause, write a handoff, and let a fresh session continue from it.
+Keep the Sentinel's context small: when the next work no longer needs this session's context, write a handoff, and let a fresh session continue from it.
 
-## When to write one
+## When to propose one
 
-- The session has run long (many turns, large tool outputs, or a summary of earlier context has already happened).
-- Work stops before delivery (end of day, waiting on the user, a usage limit).
-- Before starting a new piece of work in the same session after a large one.
+Propose a handoff only when the next piece of work doesn't need what this session holds (ladder, Handoff when the context isn't needed), and say why either way:
+
+- **Propose it:** the next work stands on its own (a new feature, a new version with its own plan); or work stops before delivery (end of day, waiting on the user, a usage limit).
+- **Stay:** the next work fixes or continues what happened here, and its evidence is in this conversation; a fresh session would lose it.
+
+Every new session is one more chat for the user to keep track of, so don't propose one by habit.
 
 ## Write
 
@@ -32,7 +35,7 @@ Save `handoff.md` next to the profile (the project's docs, or `.dovestar/handoff
 <each agent or task, its state, what's left>
 
 ## Open
-<questions waiting on the user; findings not yet resolved>
+<every point still open on the open-points list, as "- [ ] point": questions waiting on the user, findings not yet resolved>
 
 ## Next step
 <the single next action>
@@ -42,4 +45,4 @@ Tell the user the handoff is written and that a fresh session can continue with 
 
 ## Resume
 
-Read the profile, the project's rules and the handoff. Restate the next step in one line, confirm with the user if anything in "Open" needs an answer, and continue with the `run` skill (or `plan`, if the plan isn't confirmed yet). Delete the handoff once the work is delivered.
+Read the profile, the project's rules and the handoff. Restate the next step in one line, copy the handoff's open points into this session's open-points list, confirm with the user if any needs an answer, and continue with the `run` skill (or `plan`, if the plan isn't confirmed yet). Delete the handoff once the work is delivered.

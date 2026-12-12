@@ -13,6 +13,7 @@ cd "$REPO_ROOT"
 OUT="${1:-$REPO_ROOT/dist}"
 rm -rf "$OUT/dovestar" "$OUT/dovestar.plugin" && mkdir -p "$OUT/dovestar"
 cp -a plugin/. "$OUT/dovestar/"
+find "$OUT/dovestar" -name __pycache__ -prune -exec rm -rf {} +
 cp LICENSE "$OUT/dovestar/"
 CARDS="$OUT/dovestar/skills/plan/references/practices"
 mkdir -p "$CARDS"

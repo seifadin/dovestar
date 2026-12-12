@@ -18,3 +18,4 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0010 | [Projects stay self-contained](0010-projects-stay-self-contained.md) | repo | 2026-12-12 | Accepted |
 | 0011 | [The name Dovestar](0011-the-name-dovestar.md) | repo | 2026-12-12 | Accepted |
 | 0012 | [The logo](0012-the-logo.md) | repo | 2026-12-12 | Accepted |
+| 0013 | [The Sentinel on every request](0013-the-sentinel-on-every-request.md) | plugin | 2026-12-12 | Accepted |

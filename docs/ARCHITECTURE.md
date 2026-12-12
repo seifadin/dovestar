@@ -11,6 +11,7 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 | Skills | `plugin/skills/` | `setup` writes the profile and checks the project against the practices; `plan` explores, sizes and asks; `run` runs the confirmed team; `handoff` passes work to a fresh session; `log` records the sprint and proposes tuning and new cards |
 | Agents | `plugin/agents/` | One file per role that can be given to an agent. The main session is always the Sentinel ([0003](adr/0003-the-main-session-is-the-sentinel.md)) |
 | Release guard | `plugin/hooks/hooks.json` → `plugin/scripts/release-guard.sh` → `release_guard.py` | Before every shell command: blocks pushing and skipping a project's hooks for everyone, and history, publish and deploy commands for agents ([0005](adr/0005-agents-never-release.md)) |
+| Working hooks | `plugin/hooks/hooks.json` → `scripts/prompt-reminder.sh` and `scripts/delivery-gate.sh`, sharing `open_points.py` | On each message, the reminder of the working rules and the chat's open-points file; before each tool, the gate that blocks handing work over while points are open ([0013](adr/0013-the-sentinel-on-every-request.md)) |
 | Audit script | `plugin/scripts/audit.sh` | The mechanical half of the final audit, run on every change ([0006](adr/0006-forced-final-audit.md)) |
 | Practices | `practices/`, generated `index.json` | The library the plugin searches; Core cards are bundled into the packaged plugin ([0007](adr/0007-a-library-of-practices.md)) |
 

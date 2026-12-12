@@ -2,17 +2,17 @@
 
 - **Priority:** Recommended
 - **Category:** tooling
-- **Applies when:** a project runs validators, linters or audits whose output holds warnings or advice beside the verdict
+- **Applies when:** a project runs checks (tests, linters, validators, audits) whose output can hold warnings or notes beside the verdict
 - **Status:** Accepted
 
 ## Practice
 
-A check passes only when its whole output is clean, not when its last line says it passed. Read every line, or better, have a script fail on any warning that isn't recorded as accepted, so a new one can't go unseen.
+Every check is judged on its whole output, never on its last line or its exit status alone. Output is never shortened before it is judged; every warning and note is reported. The warnings a project accepts are listed in its profile or docs, each with its reason, and anything not on that list is a finding. Where a script can judge it, a hook fails on any warning that isn't accepted.
 
 ## Why
 
-Tools often print "passed" while warning above it. Reading only the end of the output, or showing only its last lines, hides those warnings until someone else finds them later.
+Tools often print "passed" while warning above it. Reading only the end of the output, or showing only its last lines, hides those warnings until someone finds them later, usually after release.
 
 ## How to check
 
-The project's hooks or pipeline judge the full output of each check, failing on warnings, and the accepted ones are listed with a reason.
+The project lists its accepted warnings with reasons; its hooks or pipeline judge each check's full output and fail on anything unlisted; reports show warnings, not only pass or fail.

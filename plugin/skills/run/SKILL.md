@@ -15,6 +15,7 @@ Act as **Sentinel** and **Orchestrator** for the confirmed plan. Follow `${CLAUD
 - Re-read the profile's Checks, Delivery and Caps.
 - Prepare what every brief carries (ladder, Paths): the profile and rules the agent needs, pasted or written to a file in the working folder; the absolute paths of the ladder, of `practices.md` beside it and of `scripts/audit.sh` (the plugin folder, resolved now); and the profile's extra audit checks written to a file, one per line.
 - Note the start time; keep a short progress list (task list where available) so the user can follow without reading the details.
+- Put the plan's open questions and every point the user raised on the open-points list (ladder, Ready and Done), and keep it current to the end: a point is ticked only when it is done, decided, or set aside by the user.
 
 ## 2. Build
 
@@ -37,6 +38,8 @@ Once the developers report, start together, each fresh and within the cap:
 
 At XS and S, run the Tester and Visual-checker duties yourself as the ladder says; the Reviewer is never the code's author.
 
+Every check is judged on its whole output (ladder, Whole output): ask the agents for every warning, not a pass or fail alone.
+
 Check each finding before acting on it. Send a confirmed finding to the developer that owns the file; a fix that changes the plan goes to the user first. Re-run only the checks the fix touches.
 
 ## 4. Forced final audit
@@ -51,11 +54,11 @@ Never skip this step, and never deliver while a finding is unexplained.
 
 ## 5. Deliver
 
-Deliver exactly as the profile's Delivery says (a patch, a branch, or changes left in place). When the profile asks for a commit rehearsal, run the exact commit command against the project's own commit hook in a throwaway copy, without pushing, and fix the message until it passes.
+Deliver only when the open-points list has nothing open; the delivery gate blocks it otherwise. Deliver exactly as the profile's Delivery says (a patch, a branch, or changes left in place). When the profile asks for a commit rehearsal, run the exact commit command against the project's own commit hook in a throwaway copy, without pushing, and fix the message until it passes.
 
 Agents never commit, push or release; the plugin's hook blocks it. The user does.
 
-Summarise for the user: what changed, what was checked and what each check found, anything left open, and the exact next step for them.
+Summarise for the user: what changed, what was checked and what each check found, anything set aside, and the exact next step for them.
 
 ## 6. Close
 

@@ -4,7 +4,7 @@
 # then push (some harmless ones too), and checks nothing else.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 if command -v python3 >/dev/null 2>&1; then
-  exec python3 "$here/release_guard.py"
+  exec python3 -B "$here/release_guard.py"
 fi
 input=$(cat)
 if [ "${DOVESTAR_ALLOW_PUSH:-0}" != "1" ] && printf '%s' "$input" | grep -Eq 'git[^"]*[[:space:]]push([[:space:]"]|$)'; then

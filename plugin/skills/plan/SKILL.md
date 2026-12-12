@@ -51,7 +51,7 @@ Present, in this order:
 6. **Checks:** what the Tester, Visual checker, Reviewer and Auditor will check, including the profile's extra audit checks.
 7. **Practices:** the cards that apply, and any the project doesn't follow yet (adopting one is the user's call).
 8. **Estimate:** rough time and usage: how many agents, which models, and why each is worth its cost (rule 4).
-9. **Every open question,** each answerable on its own.
+9. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).
 
 Then stop. Start nothing until the user confirms the plan, including the team. If the answers change the scope or size, present the revised plan and stop again.
 

@@ -53,11 +53,14 @@ test('every agent the ladder names has a file, and every agent file is in the la
   for (const a of agents) assert.ok(named.has(a.replace(/\.md$/, '')), `${a} is not in the ladder`);
 });
 
-test('the hook points to a script that exists', () => {
-  const hooks = JSON.parse(read('hooks', 'hooks.json'));
-  const command = hooks.hooks.PreToolUse[0].hooks[0].command;
-  const script = command.match(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)/)[1];
-  assert.ok(existsSync(join(PLUGIN, script)), script);
+test('every hook points to a script that exists', () => {
+  const hooks = JSON.parse(read('hooks', 'hooks.json')).hooks;
+  const commands = Object.values(hooks).flat().flatMap((entry) => entry.hooks.map((h) => h.command));
+  assert.ok(commands.length >= 3);
+  for (const command of commands) {
+    const script = command.match(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)/)[1];
+    assert.ok(existsSync(join(PLUGIN, script)), script);
+  }
 });
 
 test('the practices reference points to this repository\'s stable index', () => {

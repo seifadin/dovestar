@@ -26,7 +26,7 @@ Source, the practices library and how Dovestar is built: <https://github.com/sei
 | Skill `log` | Records each sprint's size, team, time and usage; proposes tuning; turns a generic lesson into a proposed practice card |
 | Agents | `orchestrator`, `explorer`, `researcher`, `developer`, `tester`, `visual-checker`, `reviewer`, `auditor` (the main session is always the Sentinel, and the Orchestrator below size L) |
 | Practices | Short cards of proven ways of working. The Core cards come with the plugin; the rest live in the online library, which the plugin searches when planning and setting up (`skills/plan/references/practices.md`) |
-| Hook | `scripts/release-guard.sh` (needs `python3`): stops pushes and skipped project hooks for everyone, and history, publish and deploy commands for agents. Best effort: what it follows and what it can't see are in `scripts/release_guard.py` |
+| Hooks | `scripts/release-guard.sh` (needs `python3`): stops pushes and skipped project hooks for everyone, and history, publish and deploy commands for agents; best effort, as `scripts/release_guard.py` explains. `scripts/prompt-reminder.sh`: adds the working reminder (scope line, Ready and Done, whole output) to each message. `scripts/delivery-gate.sh`: blocks handing work over (sending files, publishing artifacts, writing project documents or to GitHub) while the chat's open-points list has open points |
 | Script | `scripts/audit.sh`: the mechanical half of the final audit; its checks and usage are in its header |
 
 ## Setup
@@ -45,6 +45,7 @@ To let agents push in a project that wants it, set `DOVESTAR_ALLOW_PUSH=1` in th
 
 ## Version
 
+- 0.3.0: the working rules on every request: a scope line, Ready and Done with an open-points list that gates handing work over, whole output for every check, and a handoff only when the next work doesn't need the session's context; a reminder hook and a delivery gate; a Misses column in the sprint log.
 - 0.2.1: declares the one host the plugin reaches (raw.githubusercontent.com, for the practices library) and names its icon.
 - 0.2.0: the Orchestrator agent at size L; the Explorer proposes approaches; the Reviewer reviews design and interfaces; practices (Core cards bundled, the library searched online); a readiness check in `setup`; proposed cards from `log`; the ladder's fourth rule, cost before speed.
 - 0.1.0: first version.

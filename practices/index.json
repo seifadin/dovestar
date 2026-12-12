@@ -104,7 +104,25 @@
     "file": "0012-read-the-whole-output.md",
     "priority": "Recommended",
     "category": "tooling",
-    "appliesWhen": "a project runs validators, linters or audits whose output holds warnings or advice beside the verdict",
+    "appliesWhen": "a project runs checks (tests, linters, validators, audits) whose output can hold warnings or notes beside the verdict",
     "status": "Accepted"
+  },
+  {
+    "number": "0013",
+    "title": "The scope is stated before acting",
+    "file": "0013-scope-line-first.md",
+    "priority": "Recommended",
+    "category": "process",
+    "appliesWhen": "an assistant or agent acts on instructions from a person",
+    "status": "Proposed"
+  },
+  {
+    "number": "0014",
+    "title": "Ready and done: open points settle first",
+    "file": "0014-ready-and-done.md",
+    "priority": "Recommended",
+    "category": "process",
+    "appliesWhen": "work is agreed in conversation and handed over in steps",
+    "status": "Proposed"
   }
 ]

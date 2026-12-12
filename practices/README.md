@@ -23,7 +23,9 @@ Proven ways of working, one per card. Core cards come with the plugin; the plugi
 | 0008 | [Decisions are recorded](0008-decision-records.md) | docs | a project makes design or process decisions that later work must respect | Accepted |
 | 0009 | [One place per fact](0009-one-place-per-fact.md) | docs | a project keeps documentation, configuration or rules in more than one file | Accepted |
 | 0010 | [Generated files are checked](0010-generated-files-checked.md) | tooling | a project commits files written by a script | Accepted |
-| 0012 | [A check's whole output is read](0012-read-the-whole-output.md) | tooling | a project runs validators, linters or audits whose output holds warnings or advice beside the verdict | Accepted |
+| 0012 | [A check's whole output is read](0012-read-the-whole-output.md) | tooling | a project runs checks (tests, linters, validators, audits) whose output can hold warnings or notes beside the verdict | Accepted |
+| 0013 | [The scope is stated before acting](0013-scope-line-first.md) | process | an assistant or agent acts on instructions from a person | Proposed |
+| 0014 | [Ready and done: open points settle first](0014-ready-and-done.md) | process | work is agreed in conversation and handed over in steps | Proposed |
 
 ## Situational
 

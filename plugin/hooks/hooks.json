@@ -1,5 +1,5 @@
 {
-  "description": "Dovestar: agents never commit, push or release; nobody pushes with hooks skipped.",
+  "description": "Dovestar: agents never commit, push or release; nobody pushes with hooks skipped; nothing is handed over while a point is open; every message carries the working reminder.",
   "hooks": {
     "PreToolUse": [
       {
@@ -8,6 +8,27 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/release-guard.sh\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/delivery-gate.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/prompt-reminder.sh\"",
             "timeout": 10
           }
         ]

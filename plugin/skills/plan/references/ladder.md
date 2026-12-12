@@ -50,6 +50,12 @@ Roles may repeat: a `developer` per independent group of files, a `researcher` p
 
 ## Limits that always hold
 
+These hold on every request, not only inside a plan: the plugin's reminder hook repeats the first three with each message.
+
+- **Scope line.** Before acting on a request, open the reply with one line: **Scope:** … · **Not:** … · **Stop:** … State the reading of any ambiguous word ("all", "fix", "continue", "finish"), or ask when a wrong reading would be costly. A reply that only answers a question needs none.
+- **Ready and Done.** Every point raised (a question, a fix, a choice, "what about…?") goes on the chat's open-points list and stays open until it is done, decided, or set aside by the human. No work starts while its description is unsettled (ready), and nothing is finished or handed over while a point is open (done). The plugin's delivery gate blocks handing work over while the list has open points.
+- **Whole output.** Every check is judged on its whole output: never shortened, every warning reported. A check is clean only when nothing in it is unexplained; the warnings a project accepts are listed in its profile, each with its reason.
+- **Handoff when the context isn't needed.** Propose a fresh session only when the next work doesn't need the current one's context, and say why either way.
 - **Nothing starts without the human's confirmation** of the plan, team included.
 - **Every question for the human is asked in the plan**, before work starts.
 - **Agents never commit, push or release.** The plugin's hook blocks it; delivery follows the profile.

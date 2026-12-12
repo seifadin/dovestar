@@ -1,6 +1,6 @@
 {
   "name": "dovestar",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Right-sizes a team of AI agents to the work, from one agent to nine roles: Sentinel, Orchestrator, Explorer, Researcher, Developer, Tester, Visual checker, Reviewer, Auditor.",
   "author": {
     "name": "Seif"
