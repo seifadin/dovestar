@@ -106,6 +106,12 @@ test('plugin validation: a pass with a warning, undeclared hosts or a failure st
   assert.equal(judge(CLEAN.replace('√ Validation passed', '')), 1);
 });
 
+test('plugin validation: with two outputs (plugin and marketplace), every verdict must be clean', () => {
+  assert.equal(judge(`${CLEAN}\n${CLEAN}`), 0);
+  assert.equal(judge(`${CLEAN}\n✘ Validation failed`), 1);
+  assert.equal(judge(`${CLEAN}\n√ Validation passed with warnings`), 1);
+});
+
 test('plugin validation: the verdict mark may differ by terminal, and advice may say "error"', () => {
   assert.equal(judge(CLEAN.replace('√ Validation passed', '✔ Validation passed')), 0);
   assert.equal(judge(CLEAN.replace('from a marketplace.', 'from a marketplace; an error-free install.')), 0);

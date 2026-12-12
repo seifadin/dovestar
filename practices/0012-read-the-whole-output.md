@@ -3,7 +3,7 @@
 - **Priority:** Recommended
 - **Category:** tooling
 - **Applies when:** a project runs validators, linters or audits whose output holds warnings or advice beside the verdict
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Practice
 

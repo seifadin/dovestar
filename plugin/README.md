@@ -31,7 +31,13 @@ Source, the practices library and how Dovestar is built: <https://github.com/sei
 
 ## Setup
 
-1. Install the plugin.
+1. Install the plugin. In Claude Code (2.1.275 or later):
+
+   ```text
+   /plugin install dovestar --marketplace seifadin/dovestar
+   ```
+
+   Or install the packaged `dovestar.plugin` file, built as the repository's contributing guide says.
 2. In a project, say "set up Dovestar". It asks a few questions and writes the project profile (`dovestar-profile.md` in the project's documents, or `.dovestar/profile.md` in the repository).
 3. Bring work with "plan this with Dovestar"; after you confirm, "proceed".
 

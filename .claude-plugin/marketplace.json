@@ -1,0 +1,14 @@
+{
+  "name": "dovestar",
+  "owner": {
+    "name": "Seif"
+  },
+  "description": "Dovestar: a Claude plugin that right-sizes a team of AI agents to the work.",
+  "plugins": [
+    {
+      "name": "dovestar",
+      "source": "./plugin",
+      "description": "Right-sizes a team of AI agents to the work, from one agent to nine roles: Sentinel, Orchestrator, Explorer, Researcher, Developer, Tester, Visual checker, Reviewer, Auditor."
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 # Dovestar
 
+![The Dovestar logo: a dove rising towards an eight-pointed star](docs/logo.svg)
+
 Right-sizes a team of AI agents to the work, from one agent to nine roles. A Claude plugin with a library of practices.
 
 Small work runs in one session wearing every role; large work spreads the roles across agents. Nothing starts without your confirmation, whoever writes a change never reviews it, a script audits every change for shortcuts, and only you commit, push and release.
@@ -16,7 +18,7 @@ Small work runs in one session wearing every role; large work spreads the roles 
 
 ## Install
 
-Build `dovestar.plugin` with `npm run package` ([CONTRIBUTING.md](docs/CONTRIBUTING.md#setting-up)) and install it in Claude. Then, in a project, say "set up Dovestar".
+See [the plugin's readme](plugin/README.md#setup): from this repository as a marketplace, or as the packaged `dovestar.plugin` built with `npm run package` ([CONTRIBUTING.md](docs/CONTRIBUTING.md#setting-up)). Then, in a project, say "set up Dovestar".
 
 ## License
 

@@ -105,6 +105,6 @@
     "priority": "Recommended",
     "category": "tooling",
     "appliesWhen": "a project runs validators, linters or audits whose output holds warnings or advice beside the verdict",
-    "status": "Proposed"
+    "status": "Accepted"
   }
 ]

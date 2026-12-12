@@ -32,7 +32,7 @@ Every check runs from the git hooks; a failure stops the commit or the push.
 |---|---|
 | commit-msg | commitlint (`.commitlintrc.json`): `type(scope): subject`, header at most 100 characters. Types: feat, fix, docs, refactor, test, build, chore. Scopes: plugin, practices, docs, repo |
 | pre-commit | The names check; for a staged record or card, the indexes (written and added); for staged Markdown, markdownlint and the in-repo link check; for staged plugin, scripts or tests files, the tests |
-| pre-push | The tests, markdownlint and the names check over every file; `claude plugin validate plugin` when `claude` is installed, read in full: any warning or undeclared host stops the push (`scripts/check-plugin.sh`) |
+| pre-push | The tests, markdownlint and the names check over every file; `claude plugin validate` on the plugin and the marketplace when `claude` is installed, read in full: any warning or undeclared host stops the push (`scripts/check-plugin.sh`) |
 
 A guard is never loosened to get a change through, and every guard has a planted case in the tests: a case it must catch and one it must let through.
 
