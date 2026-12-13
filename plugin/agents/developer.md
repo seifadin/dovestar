@@ -20,7 +20,6 @@ description: |
   Work was split along independent groups of files.
   </commentary>
   </example>
-model: inherit
 color: green
 tools: ["Read", "Grep", "Glob", "Edit", "Write", "Bash"]
 ---

@@ -41,6 +41,21 @@ A separate **stream** (work sharing no file with the current work) gets its own 
 
 Roles may repeat: one `developer` for each independent group of files, one `researcher` for each open question. Repeats count toward the cap on agents running at once.
 
+## Model levels
+
+Every agent runs on a level, never on a named model. The project profile's Models section maps each level to the vendor's current model, read from the vendor's own pages (the `setup` skill's Models step); every agent is started on it as the `run` skill's Before starting says.
+
+| Level | Suits | Used for |
+|---|---|---|
+| **top** | Demanding reasoning and long-horizon agentic work | No role by default. It costs the most usage, so an agent runs on it only with the human's yes for that use (in the confirmed plan, or when asked) |
+| **middle** | Long-running agentic coding and knowledge work | The `reviewer` and the `auditor`; every agent checking a high-risk part |
+| **entry** | The best combination of speed and intelligence | The `developer`, `tester`, `explorer`, `orchestrator`, `researcher` and `visual-checker` |
+| **lite** | High-volume, latency-sensitive tasks such as classification, extraction and routing | Work that only runs scripts |
+
+Readers place models by `LEVEL_DEFINITIONS` in `scripts/model_levels.py`, written once there. The Suits column is for people: Anthropic's own description of its model at each level, from its models overview (<https://platform.claude.com/docs/en/models/overview>).
+
+The main session runs on whatever the human chose. A profile may move a role to another level (Caps).
+
 ## Checks by risk
 
 Card 0015 sets the risk levels and the checks each calls for. Dovestar staffs them so:
@@ -49,9 +64,9 @@ Card 0015 sets the risk levels and the checks each calls for. Dovestar staffs th
 |---|---|
 | **Low** | Whoever holds the Tester role at that size runs the project's checks; the review as the size says |
 | **Normal** | Whoever holds the Tester role, and the `reviewer`, as the size says |
-| **High** | The `tester` and the `reviewer`, at M and up; every agent checking a high-risk part runs on the strongest model available (card 0015), and each brief names the high-risk parts |
+| **High** | The `tester` and the `reviewer`, at M and up, at the level Model levels gives; each brief names the high-risk parts |
 
-Card 0015's re-checks after fixes are staffed the same way; any agent for them is started fresh.
+Checks are grouped: in each round, one agent per role and model level, never one per part. All the parts it checks share one brief, each still checked at its own depth; a few lighter parts left over join a run already going rather than starting their own. Every confirmed finding of a round is fixed before anything is checked again, and one re-check covers all the fixes (card 0015 says what it covers); any agent for it is started fresh, and its brief carries only the fixes, the findings they answer and the paths it needs, not the whole change again. Any further round follows the Budget rule; a finding the human agrees is minor, which no check of the Done list needs, goes on the open-points list, where the human may set it aside for later work (card 0014), rather than starting a round of its own.
 
 ## The four rules
 
@@ -72,11 +87,30 @@ These hold on every request, not only inside a plan: the plugin's reminder hook 
 - **Every question for the human is asked in the plan**, before work starts.
 - **Agents never commit, push or release** (card 0006). The plugin's release guard blocks it; delivery follows the profile.
 - **One owner per file.** Two parts needing one file are one part. A developer that finds it needs another's file stops and reports.
-- **Caps** (from the profile; defaults): at most 3 agents running at once, the main session not counted; a fresh agent per task; small models only for running scripts.
-- **Stall rule:** start agents in the background where the product allows, and watch their elapsed time. An agent still running past the profile's stall time (default 10 minutes) or twice its estimate is stopped; the Sentinel reports what it finished and what's left, and decides with the human whether to restart it fresh or narrow its task.
+- **Caps** (from the profile, else the defaults below): agents running at once, the main session not counted; a fresh agent per task; a role moved to another level; check rounds; agent runs.
+- **Budget rule:** the confirmed plan's Estimate counts the agent runs the work should take. Before starting a run beyond that count, or a check round beyond the Caps, the Sentinel stops and asks the human, saying what the runs so far found and what the next would cost.
+- **Stall rule:** start agents in the background where the product allows, and watch their elapsed time. An agent still running past the stall time (Caps) or twice its estimate is stopped; the Sentinel reports what it finished and what's left, and decides with the human whether to restart it fresh or narrow its task.
 - **Paths:** agents may not see the plugin's folder variable or the project's documents. Every brief answers 6W1H (card 0016) and carries what the agent needs: the relevant parts of the profile and rules (pasted, or as files on disk), each part's risk level, and absolute paths to this ladder, to `scripts/audit.sh` and to the practices (`practices.md`).
 - **Self-contained projects** (card 0007). Dovestar works inside one project at a time; what it learns is shared only as a generic practice card, after the human confirms.
 - **One source for everything** (card 0009). The plan names what already covers the work before proposing anything new.
+
+## Defaults
+
+Each adjustable setting's default, written here once; a project changes it in its profile, and the `settings` skill shows both.
+
+| Setting | Default | Changed in the profile's |
+|---|---|---|
+| Agents running at once | 3 | Caps |
+| Stall time | 10 minutes | Caps |
+| Check rounds | the first round and one re-check | Caps |
+| Agent runs | as the confirmed plan's Estimate counts them | Caps |
+| Level of each role | as Model levels says | Caps |
+| Models for each level | none: read by the `setup` skill's Models step | Models |
+| Practices library | Dovestar's own, as `practices.md` says | Practices |
+| Models read again after | about a month, unless the vendor's notice period is shorter | Models |
+| Sprint log | at the end of the profile | Sprint log |
+| Delivery tools and commands | the plugin's own list (README, Hooks); none added | Delivery tools, Delivery commands |
+| Accepted warnings, extra audit checks | none | their own sections |
 
 ## Every agent
 

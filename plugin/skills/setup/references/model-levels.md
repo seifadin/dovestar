@@ -1,0 +1,22 @@
+# Models step: which model is each level
+
+The ladder gives every role a level (ladder, Model levels). This step finds which of the vendor's current models is each level, from the vendor's own pages, and records it in the profile's Models section. Nothing here names a model: the pages do.
+
+The script is `<plugin folder>/scripts/model_levels.py`; the vendors it knows, their pages and the notes readers are given about them, are in `vendors.json` beside it. A profile may name other pages for a vendor in its Models section; then pass them with `--vendors <file>`, a copy of `vendors.json` with those pages.
+
+## Steps
+
+1. **Vendor.** The vendor whose models the host runs agents on (Claude Code: `anthropic`). Show `python3 model_levels.py pages <vendor>`: these are the only pages read.
+2. **Two readers, two different models.** Get the question with `python3 model_levels.py prompt <vendor>` (or with model IDs after it, to ask about those only). The main session answers it, reading the pages with its web tools; a fresh `researcher` agent, started on a model other than the main session's, answers the same question. Save each reply whole, as `{"reader": "<model that answered>", "answer": "<its whole reply>"}`, naming each reader by the full model ID it ran on (not an alias), so the script can tell the two apart, to two files in the working folder.
+3. **Prices.** One reader answers `python3 model_levels.py price-prompt <vendor> <model IDs>`; save it the same way.
+4. **Rows.** `python3 model_levels.py table <answer 1> <answer 2> --prices <prices> --on <today>` prints the Models rows, merging the two replies by the rules at the head of `model_levels.py`. Rows ending in `?` are open: show them to the human, who decides or leaves them out.
+5. **Start value.** For each level, the value the host accepts when an agent is started (`vendors.json`, `start_value`; in Claude Code the model's family alias). Add it to each confirmed row.
+6. **Save.** Show the rows to the human; after their yes, write them to the profile's Models section with the pages read and the date.
+
+## When to read again
+
+- an agent fails to start on a recorded model, or the vendor marks it deprecated;
+- the host offers a model the section doesn't place;
+- the rows are older than the ladder's Defaults allow (Models read again after), or the human asks.
+
+Until a new reading is confirmed, the recorded rows stay in use.

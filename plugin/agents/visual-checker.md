@@ -20,7 +20,6 @@ description: |
   The refactor was meant to change nothing on screen.
   </commentary>
   </example>
-model: haiku
 color: magenta
 tools: ["Read", "Glob", "Bash"]
 ---

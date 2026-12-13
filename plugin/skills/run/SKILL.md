@@ -15,6 +15,7 @@ Act as **Sentinel** and **Orchestrator** for the confirmed plan. Follow `${CLAUD
 - Re-read the profile's Ready, Done, Checks, Delivery and Caps, and start only when its Ready checklist is met (card 0014). A profile written before 0.3.2 has no Ready or Done section yet: card 0014's minimum applies, and offer to add them.
 - Prepare what every brief carries (ladder, Paths): the profile and rules the agent needs, pasted or written to a file in the working folder; the absolute paths of the ladder, of `practices.md` beside it and of `scripts/audit.sh` (the plugin folder, resolved now); and the profile's extra audit checks written to a file, one per line.
 - Note the start time; keep a short progress list (task list where available) so the user can follow without reading the details.
+- Start every agent, at any step and from any skill, on its level's model: the start value in the profile's Models section (ladder, Model levels), since agent files name no model. With no Models section yet, run the `setup` skill's Models step first; its second reader is started as that step says. If the host refuses a start value, or an agent comes back on another model than the one passed (the user's settings may force one model for every agent, for example `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`), tell the user before going on.
 - Put the plan's open questions and every point the user raised on the open-points list (ladder, Ready and Done), and keep it to the end as card 0014 says.
 
 ## 2. Build
@@ -24,13 +25,13 @@ Act as **Sentinel** and **Orchestrator** for the confirmed plan. Follow `${CLAUD
 - At L, follow the `orchestrator`'s dispatch list: start what it lists, in its order, and send each finished report back to it to merge; you keep the stall rule and every decision for the user.
 - Run independent agents in parallel, never more than the profile's cap at once.
 
-Apply the stall rule throughout (ladder, Stall rule).
+Apply the stall rule (ladder, Stall rule) and the budget rule (ladder, Budget rule) throughout.
 
 **Plan changes:** when an agent reports that the plan doesn't fit (a file it doesn't own, a source that doesn't work, a new question), stop that part and bring it to the user. Never improvise a new direction.
 
 ## 3. Check, in parallel
 
-Once the developers report, start together, each fresh and within the cap, at the depth and on the models each part's risk calls for (ladder, Checks by risk), each brief naming the high-risk parts; set each agent's model when you start it, since an agent file's model is only its default:
+Once the developers report, start together, each fresh and within the cap, at the depth and on the levels each part's risk calls for (ladder, Checks by risk), each brief naming the high-risk parts:
 
 - `tester`: the profile's checks, plus attempts to break the change, and the Visual-checker duty where the roles give it to the `tester` (ladder, The nine roles);
 - `visual-checker`, where the roles call for it (ladder, The nine roles): before and after;

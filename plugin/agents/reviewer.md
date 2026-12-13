@@ -20,7 +20,6 @@ description: |
   Fixes changed the code, so a fresh reviewer checks again.
   </commentary>
   </example>
-model: opus
 color: blue
 tools: ["Read", "Grep", "Glob", "Bash"]
 ---

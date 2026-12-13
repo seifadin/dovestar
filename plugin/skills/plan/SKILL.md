@@ -15,7 +15,8 @@ Act as **Sentinel** and **Orchestrator**: turn the request into a plan with a ri
 2. Read the project's own working rules where the profile points.
 3. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/ladder.md`: the roles, the ladder, the checks by risk, the four rules, the limits and what every agent does. Note the plugin folder's absolute path: every agent brief needs it (ladder, Paths). If `${CLAUDE_PLUGIN_ROOT}` isn't expanded in this session, find the folder by searching for `dovestar/skills/plan/references/ladder.md`.
 4. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/practices.md` and the Core cards it points to.
-5. If a handoff file exists for this work (see the `handoff` skill), resume from it instead of starting over.
+5. Start every agent this skill calls for as the `run` skill's Before starting says (its level's model).
+6. If a handoff file exists for this work (see the `handoff` skill), resume from it instead of starting over.
 
 ## 2. Explore before sizing
 
@@ -41,10 +42,10 @@ Present the plan, answering 6W1H (card 0016), in this order:
 2. **Files** by owner.
 3. **Approach:** the recommended approach and the alternatives set aside, in a line each.
 4. **Reuse:** each new piece and the existing source it comes from, or "new" with why nothing fits.
-5. **Size and team:** a table of agents, their roles, models and files; what runs in parallel.
+5. **Size and team:** a table of agents, their roles, levels (ladder, Model levels) and files; what runs in parallel.
 6. **Checks:** each part's risk level, with what the Tester, Visual checker, Reviewer and Auditor will check at that level (ladder, Checks by risk), including the profile's extra audit checks.
 7. **Practices:** the cards that apply, and any the project doesn't follow yet (adopting one is the user's call).
-8. **Estimate:** rough time and usage: how many agents, which models, and why each is worth its cost (rule 4).
+8. **Estimate:** rough time and usage: how many agent runs, the check rounds included (ladder, Budget rule), at which levels (and their models from the profile), and why each is worth its cost (rule 4).
 9. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).
 
 Then stop. Start nothing until the user confirms the plan, including the team. If the answers change the scope or size, present the revised plan and stop again.

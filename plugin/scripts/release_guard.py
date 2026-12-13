@@ -104,6 +104,20 @@ def commit_skips_hooks(rest):
     return False
 
 
+# Words that only choose where or how `git config` reads; anything else may write, so it is blocked.
+CONFIG_READ_WORDS = {"--get", "--get-all", "--show-origin", "--show-scope", "--local", "--global",
+                     "--system", "--worktree", "-z", "--null", "--includes", "--no-includes", "--bool", "--int",
+                     "--path", "--type=bool", "--type=int", "--type=path"}
+
+
+def config_read(rest):
+    """True only for a plain read of core.hooksPath: the key alone, with reading words around it. `get`
+    reads only as the first word (the subcommand); after the key it would be the value written."""
+    rest = rest[1:] if rest[:1] == ["get"] else rest
+    others = [w for w in rest if w.lower() != HOOKS_PATH]
+    return len(others) == len(rest) - 1 and all(w in CONFIG_READ_WORDS for w in others)
+
+
 def check_git(args, env, agent):
     aliases = {}
     environment_settings(env, aliases)
@@ -114,7 +128,10 @@ def check_git(args, env, agent):
         sub, rest = aliases[sub][0], aliases[sub][1:] + rest
     if env.get("HUSKY") == "0" or any(w.startswith("--no-v") and "--no-verify".startswith(w) for w in rest):
         block("skipping the project's own hooks is blocked (--no-verify, HUSKY=0).")
-    if sub == "config" and any(w.lower() == HOOKS_PATH for w in rest):
+    if sub == "config" and any(w.lstrip("-") in ("remove-section", "rename-section") for w in rest) \
+            and any(w.lower() == "core" for w in rest):
+        block("removing or renaming the core section is blocked: it holds core.hooksPath.")
+    if sub == "config" and any(w.lower() == HOOKS_PATH for w in rest) and not config_read(rest):
         block("changing core.hooksPath is blocked: the project's own hooks stay on.")
     if sub == "push" and not ALLOW_PUSH:
         block("git push is blocked: the user pushes. Deliver the work as the project profile says.")

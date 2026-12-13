@@ -93,12 +93,12 @@ test('packaging: the plugin, the license and the accepted Core cards only', () =
   assert.deepEqual(cards, core);
 });
 
-const CLEAN = ['Validating plugin manifest: x', 'Hosts: raw.githubusercontent.com (declared)', 'Hosts not read for: hooks (1), skills (5)',
+const CLEAN = ['Validating plugin manifest: /r/plugin/.claude-plugin/plugin.json', 'Hosts: raw.githubusercontent.com (declared)', 'Hosts not read for: hooks (1), skills (5)',
   '√ These checks found nothing to report', 'i Advice (does not change the verdict):', '  > README.md: This README has no line that installs "dovestar" from a marketplace.', '√ Validation passed'].join('\n');
-function judge(text) {
+function judge(text, root = '/r') {
   const file = join(tempDir('dovestar-validate-'), 'out.txt');
   writeFileSync(file, `${text}\n`);
-  return sh(REPO, 'scripts/check-plugin.sh', '--output', file).status;
+  return sh(REPO, 'scripts/check-plugin.sh', '--output', file, '--root', root).status;
 }
 
 test('plugin validation: a clean pass with only advice passes', () => {
@@ -120,8 +120,38 @@ test('plugin validation: with two outputs (plugin and marketplace), every verdic
   assert.equal(judge(`${CLEAN}\n√ Validation passed with warnings`), 1);
 });
 
+test('plugin validation: a line the validator is not known to print stops the push; known notes pass', () => {
+  const known = CLEAN.replace('Hosts not read', 'Provides:\n  > hooks: PreToolUse Bash command "x"\n  > skills: dovestar:plan\n\nHosts not read')
+    .replace('√ These checks', 'Plugin directory checks for /r/plugin. The plugin directory is the catalog that plugins are submitted to; this is a subset of what it runs.\n\nAbout these checks:\n\n  > The repository root was taken to be /r, the nearest parent folder with a .git folder or file. LICENSE was taken from it, because this plugin folder has none of its own.\n\n√ These checks')
+    .replace('√ Validation passed', 'The directory also runs a safety scan and a policy review that this command does not.\n\n√ Validation passed');
+  assert.equal(judge(known), 0);
+  assert.equal(judge(CLEAN.replace('√ Validation passed', 'Note: something new the validator now says\n√ Validation passed')), 1);
+  assert.equal(judge(known.replace('  > The repository root', '  > A new note about these checks.\n  > The repository root')), 1);
+  assert.equal(judge(known.replace('  > skills: dovestar:plan', '  > widgets: something')), 1);
+  assert.equal(judge(CLEAN.replace('skills (5)', 'skills (5). Also: a new note')), 1, 'more after a known prefix');
+  assert.equal(judge(known.replace('this is a subset of what it runs.', 'this is a subset of what it runs. A new note.')), 1);
+  assert.equal(judge(CLEAN.replace('Hosts: raw.githubusercontent.com (declared)', 'Hosts: evil.example (undeclared), raw.githubusercontent.com (declared)')), 1);
+  assert.equal(judge(CLEAN.replace('plugin.json', 'plugin.json WARNING')), 1);
+  assert.equal(judge(known.replace('/r, the nearest', '/r; ERROR, the nearest')), 1);
+  assert.equal(judge(known.replace('none of its own.', 'none of its own. ERROR')), 1);
+  assert.equal(judge(known.replace('checks for /r/plugin.', 'checks for /r/plugin. ERROR: x.')), 1, 'a note inside the directory line');
+  assert.equal(judge(known.replaceAll('/r', '/my work'), '/my work'), 0, 'a repository path with a space');
+  assert.equal(judge(known, '/elsewhere'), 1, 'paths of another repository');
+  assert.equal(judge(CLEAN.replace('raw.githubusercontent.com (declared)', 'raw.githubusercontent.com (declared), evil.example (undeclared) and more')), 1, 'more after the last host');
+  assert.equal(judge(CLEAN.replace('√ These checks found nothing to report', '√ These checks found nothing to report, except one problem')), 1);
+  assert.equal(judge(known.replace('this command does not.', 'this command does not. One problem.')), 1);
+  assert.equal(judge(CLEAN.replace('i Advice (does not change the verdict):', 'i Advice that changes the verdict:')), 1, 'only the real Advice header opens advice');
+  assert.equal(judge(CLEAN.replace('√ Validation passed', '√ Validation passed\n  > a note after the verdict')), 1, 'any other line ends the advice block');
+});
+
 test('plugin validation: the verdict mark may differ by terminal, and advice may say "error"', () => {
   assert.equal(judge(CLEAN.replace('√ Validation passed', '✔ Validation passed')), 0);
+  const known = CLEAN.replace('Hosts not read', 'Provides:\n  > skills: dovestar:plan\n\nHosts not read');
+  assert.equal(judge(known.replaceAll('  > ', '  ❯ ')), 0, 'notes marked with ❯, as in some terminals');
+  assert.equal(judge(known.replace('  > skills: dovestar:plan', '  ❯ widgets: something')), 1, 'an unknown note stops it whatever its mark');
+  for (const line of ['  ✗ skills: broken', '  ERROR skills: broken', '  >skills: no space'])
+    assert.equal(judge(known.replace('  > skills: dovestar:plan', line)), 1, `only > or ❯ marks a note: ${line}`);
+  assert.equal(judge(CLEAN.replace('  > README.md', '  Error: something new\n  > README.md')), 1, 'an unmarked indented line under Advice');
   assert.equal(judge(CLEAN.replace('from a marketplace.', 'from a marketplace; an error-free install.')), 0);
 });
 

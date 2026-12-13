@@ -26,10 +26,11 @@ Ask these questions in one round (use the question tool where available). Skip a
 3. **Delivery:** how does finished work reach the user (a patch file, a branch, changes left in the working copy) and who commits and pushes? Should the exact commit command be rehearsed against the project's own commit hook first?
 4. **User interface:** does the project have one? If yes, how is a before/after comparison done (a script, screenshots), and which locales and text directions must be checked?
 5. **Extra audit checks:** anything a script should always flag in a diff (for example new allow-list entries, edits to generated files, loosened tests)? Collect them as `label | regular expression | file glob` lines.
-6. **Caps:** agents at once (default 3); models per role (defaults are in each agent's file); stall time (default 10 minutes).
-7. **Log:** where the sprint log lives (default: the end of the profile).
+6. **Caps:** any change from the ladder's Defaults (the rows changed in Caps).
+7. **Log:** where the sprint log lives, if not the ladder's Defaults.
 8. **Accepted warnings, delivery tools and commands:** which warnings from the project's checks are accepted, and why; which tools beyond the defaults (sending files, publishing artifacts, writing project documents, writing to GitHub) and which shell commands beyond the defaults (listed in the plugin README, Hooks) hand work over in this project. The delivery gate reads extra tools and commands only from `.dovestar/profile.md` on disk.
 9. **Ready and Done:** what must hold before work starts (DoR) and before it is handed over (DoD), beyond what card 0014 asks of every project.
+10. **Models:** run the Models step (`references/model-levels.md`): which vendor's models the host runs agents on, read from the vendor's pages by two readers, and confirmed by the user row by row.
 
 ## Write the profile
 
@@ -73,10 +74,15 @@ Use this shape, pointing to the project's own docs wherever they already hold th
 ## Delivery commands
 <shell commands beyond the plugin's defaults that hand work over in this project, one per "- " line (a regular expression searched in the command line); or "none">
 
+## Models
+<vendor; pages read and date; the rows `model_levels.py table` printed, with each level's start value; open rows the user decided>
+
 ## Caps
-<agents at once; model overrides; stall time>
+<changes from the ladder's Defaults (its Caps rows); or "defaults">
 
 ## Sprint log
+<the table below; or, where the project keeps the log elsewhere, one line naming where>
+
 | Date | Work | Size | Team | Estimate → actual | Misses | Note |
 |---|---|---|---|---|---|---|
 ```

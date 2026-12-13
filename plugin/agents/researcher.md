@@ -20,7 +20,6 @@ description: |
   Platform behaviour may have changed since training.
   </commentary>
   </example>
-model: sonnet
 color: blue
 tools: ["WebSearch", "WebFetch", "Read"]
 ---

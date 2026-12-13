@@ -1,0 +1,89 @@
+{
+  "anthropic": {
+    "label": "Anthropic (Claude)",
+    "docs": [
+      "https://platform.claude.com/docs/en/models/overview"
+    ],
+    "deprecations": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+    "pricing": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "list_reference": {
+      "note": "Reference only: nothing in the plugin reads it, since it needs a key.",
+      "url": "https://api.anthropic.com/v1/models",
+      "auth": "Authorization: Bearer <key> (x-api-key is the older form); anthropic-version header required",
+      "paging": "limit (up to 1000), after_id; has_more and last_id in the reply",
+      "fields": {
+        "id": "id",
+        "name": "display_name",
+        "created": "created_at",
+        "output_limit": "max_tokens",
+        "family": "line",
+        "lifecycle": "lifecycle",
+        "retires": "retires_at",
+        "capabilities": "capabilities"
+      },
+      "notes": [
+        "Reports each model's lifecycle (active, legacy, deprecated, retired) and its family (line); the family is not inferred from the ID."
+      ]
+    },
+    "start_value": "In Claude Code an agent is started with an alias, not a full ID: the model's family (its line: fable, opus, sonnet, haiku), which the host resolves to that family's current model."
+  },
+  "google": {
+    "label": "Google (Gemini API)",
+    "docs": [
+      "https://ai.google.dev/gemini-api/docs/models",
+      "https://aistudio.google.com/docs/models",
+      "https://deepmind.google/models"
+    ],
+    "deprecations": "https://ai.google.dev/gemini-api/docs/deprecations",
+    "pricing": "https://aistudio.google.com/docs/pricing",
+    "list_reference": {
+      "note": "Reference only: nothing in the plugin reads it, since it needs a key.",
+      "url": "https://generativelanguage.googleapis.com/v1beta/models",
+      "auth": "the API key, as the key query parameter (the x-goog-api-key header also works in practice)",
+      "paging": "pageSize (up to 1000), pageToken from nextPageToken",
+      "fields": {
+        "id": "name",
+        "name": "displayName",
+        "output_limit": "outputTokenLimit",
+        "can_generate": "supportedGenerationMethods contains generateContent",
+        "base": "baseModelId",
+        "version": "version"
+      },
+      "notes": [
+        "Reports no lifecycle, no family and no release date; says whether a model generates text (generateContent) but not whether it reads PDFs or images."
+      ]
+    },
+    "start_value": "Not an agent host for Dovestar today; the levels are recorded for reference.",
+    "notes": [
+      "Shutdown dates on the deprecations page are the earliest possible dates; exact notice is on the release notes.",
+      "The docs pages can lag the pricing page on a model's status."
+    ]
+  },
+  "openai": {
+    "label": "OpenAI",
+    "docs": [
+      "https://developers.openai.com/api/docs/models"
+    ],
+    "deprecations": "https://developers.openai.com/api/docs/deprecations",
+    "pricing": "https://developers.openai.com/api/docs/pricing",
+    "list_reference": {
+      "note": "Reference only: nothing in the plugin reads it, since it needs a key.",
+      "url": "https://api.openai.com/v1/models",
+      "auth": "Authorization: Bearer <key>",
+      "paging": "none documented",
+      "fields": {
+        "id": "id",
+        "created": "created",
+        "owner": "owned_by",
+        "retires": "shutdown_date"
+      },
+      "notes": [
+        "Reports IDs, creation time, owner and an optional shutdown date only."
+      ]
+    },
+    "start_value": "Not an agent host for Dovestar today; the levels are recorded for reference.",
+    "notes": [
+      "platform.openai.com addresses redirect to developers.openai.com."
+    ]
+  }
+}

@@ -20,7 +20,6 @@ description: |
   The Auditor looks for shortcuts and mock solutions.
   </commentary>
   </example>
-model: sonnet
 color: red
 tools: ["Read", "Grep", "Glob", "Bash"]
 ---

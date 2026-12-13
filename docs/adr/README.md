@@ -21,3 +21,5 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0013 | [The Sentinel on every request](0013-the-sentinel-on-every-request.md) | plugin | 2026-12-12 | Accepted |
 | 0014 | [One shell reader for both hooks](0014-one-shell-reader-for-both-hooks.md) | plugin | 2026-12-13 | Accepted |
 | 0015 | [Where each rule lives](0015-where-each-rule-lives.md) | plugin | 2026-12-13 | Accepted |
+| 0016 | [Agents run on levels, read from the vendor's pages](0016-agents-run-on-levels.md) | plugin | 2026-12-13 | Accepted |
+| 0017 | [Agent runs and check rounds are budgeted](0017-agent-runs-and-check-rounds-are-budgeted.md) | plugin | 2026-12-13 | Accepted |

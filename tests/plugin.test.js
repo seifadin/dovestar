@@ -39,11 +39,11 @@ for (const s of skills) {
 }
 
 for (const a of agents) {
-  test(`agent ${a}: header parses, with name, description, model and tools`, () => {
+  test(`agent ${a}: header parses, with name, description and tools, and names no model (ladder, Model levels)`, () => {
     const h = header(read('agents', a), a);
     assert.equal(h.name, a.replace(/\.md$/, ''));
     assert.match(h.description, /<example>/);
-    assert.ok(['inherit', 'sonnet', 'opus', 'haiku'].includes(h.model), `${a}: model ${h.model}`);
+    assert.equal(h.model, undefined, `${a}: model ${h.model}`);
     assert.ok(Array.isArray(h.tools));
   });
 }
@@ -75,9 +75,10 @@ test('the card format in the plugin matches the fields the library checks', () =
   for (const s of KINDS.practices.sections) assert.match(text, new RegExp(`^## ${s}$`, 'm'));
 });
 
-test('the manifest declares the library host the plugin reaches, and nothing else', () => {
+test('the manifest declares the hosts the plugin reaches, and nothing else: the library and the vendors\' pages', () => {
   const text = read('skills', 'plan', 'references', 'practices.md');
-  const hosts = [...new Set([...text.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map((m) => m[1]))];
+  const vendors = Object.values(JSON.parse(read('scripts', 'vendors.json'))).flatMap((v) => [...v.docs, v.deprecations, v.pricing]).join(' ');
+  const hosts = [...new Set([...`${text} ${vendors}`.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map((m) => m[1]))];
   assert.deepEqual(manifest.network?.hosts, hosts);
 });
 

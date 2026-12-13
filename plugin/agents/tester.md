@@ -20,7 +20,6 @@ description: |
   The Tester also tries to break the change.
   </commentary>
   </example>
-model: haiku
 color: yellow
 tools: ["Read", "Grep", "Glob", "Bash"]
 ---

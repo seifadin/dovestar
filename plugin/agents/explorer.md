@@ -20,7 +20,6 @@ description: |
   The Explorer finds which existing pieces to reuse and what would be new.
   </commentary>
   </example>
-model: sonnet
 color: cyan
 tools: ["Read", "Grep", "Glob", "Bash"]
 ---
