@@ -6,29 +6,31 @@ Proven ways of working, one per card. Core cards come with the plugin; the plugi
 
 ## Core
 
-| № | Practice | Category | Applies when | Status |
-|---|---|---|---|---|
-| 0001 | [Checks run by hooks](0001-checks-run-by-hooks.md) | tooling | a project has checks that must pass before work is shared | Accepted |
-| 0002 | [Guards are never loosened to pass](0002-guards-never-loosened.md) | testing | a project has tests, linters or other guards | Accepted |
-| 0003 | [Every guard has a planted case](0003-planted-case-per-guard.md) | testing | a project writes its own checks, guards or audit rules | Accepted |
-| 0004 | [Independent review](0004-independent-review.md) | review | any change is about to be shared | Accepted |
-| 0005 | [Secrets stay out of the repository](0005-secrets-out-of-the-repository.md) | security | a project uses keys, tokens or passwords | Accepted |
-| 0006 | [The human releases](0006-the-human-releases.md) | release | agents or automation work on a project | Accepted |
-| 0007 | [Each project stays self-contained](0007-projects-self-contained.md) | process | more than one project is worked on with the same tools or by the same people | Accepted |
-| 0013 | [The scope is stated before acting](0013-scope-line-first.md) | process | an assistant or agent acts on instructions from a person | Accepted |
-| 0014 | [Ready and done: open points settle first](0014-ready-and-done.md) | process | work is agreed in conversation and handed over in steps | Accepted |
+| № | Practice | Category | Applies to | Applies when | Status |
+|---|---|---|---|---|---|
+| 0001 | [Checks run by hooks](0001-checks-run-by-hooks.md) | tooling | the team and its tools | a project has checks that must pass before work is shared | Accepted |
+| 0002 | [Guards are never loosened to pass](0002-guards-never-loosened.md) | testing | whoever changes the project, people and agents | a project has tests, linters or other guards | Accepted |
+| 0003 | [Every guard has a planted case](0003-planted-case-per-guard.md) | testing | whoever writes a check, a guard or an audit rule | a project writes its own checks, guards or audit rules | Accepted |
+| 0004 | [Independent review](0004-independent-review.md) | review | the author of a change and a fresh reviewer | any change is about to be shared | Accepted |
+| 0005 | [Secrets stay out of the repository](0005-secrets-out-of-the-repository.md) | security | everyone with access to the project | a project uses keys, tokens or passwords | Accepted |
+| 0006 | [The human releases](0006-the-human-releases.md) | release | agents and automation; the human, who releases | a change is ready to be committed, pushed, published or released | Accepted |
+| 0007 | [Each project stays self-contained](0007-projects-self-contained.md) | process | people and tools that work on more than one project | more than one project is worked on with the same tools or by the same people | Accepted |
+| 0009 | [One source for everything](0009-one-source-for-everything.md) | process | whoever adds anything to the project, people and agents | anything is added to a project: code, a rule, a document, a setting, data, or similar | Accepted |
+| 0012 | [A check's whole output is read](0012-read-the-whole-output.md) | tooling | whoever runs or judges a check, people and agents | a project runs checks (tests, linters, validators, audits) whose output can hold warnings or notes beside the verdict | Accepted |
+| 0013 | [The scope is stated before acting](0013-scope-line-first.md) | process | an assistant or agent acting for a person | a request is about to be acted on | Accepted |
+| 0014 | [Definition of Ready (DoR) and Definition of Done (DoD)](0014-ready-and-done.md) | process | the work owner and everyone doing the work, people and agents | work is agreed, started, and handed over | Accepted |
+| 0015 | [Checks scaled to risk](0015-checks-scaled-to-risk.md) | process | whoever plans and runs the checks | a change is checked before it is handed over | Accepted |
+| 0016 | [Describe with 6W1H](0016-describe-with-6w1h.md) | process | whoever writes something others act on, people and agents | anything is written for others to act on: work, a card, a brief, a plan, a handoff, a request, or similar | Accepted |
 
 ## Recommended
 
-| № | Practice | Category | Applies when | Status |
-|---|---|---|---|---|
-| 0008 | [Decisions are recorded](0008-decision-records.md) | docs | a project makes design or process decisions that later work must respect | Accepted |
-| 0009 | [One place per fact](0009-one-place-per-fact.md) | docs | a project keeps documentation, configuration or rules in more than one file | Accepted |
-| 0010 | [Generated files are checked](0010-generated-files-checked.md) | tooling | a project commits files written by a script | Accepted |
-| 0012 | [A check's whole output is read](0012-read-the-whole-output.md) | tooling | a project runs checks (tests, linters, validators, audits) whose output can hold warnings or notes beside the verdict | Accepted |
+| № | Practice | Category | Applies to | Applies when | Status |
+|---|---|---|---|---|---|
+| 0008 | [Decisions are recorded](0008-decision-records.md) | docs | whoever makes a design or process decision | a project makes design or process decisions that later work must respect | Accepted |
+| 0010 | [Generated files are checked](0010-generated-files-checked.md) | tooling | whoever changes a generated file or the script that writes it | a project commits files written by a script | Accepted |
 
 ## Situational
 
-| № | Practice | Category | Applies when | Status |
-|---|---|---|---|---|
-| 0011 | [Visible changes are compared before and after](0011-before-and-after-for-visible-changes.md) | review | a change can alter what users see | Accepted |
+| № | Practice | Category | Applies to | Applies when | Status |
+|---|---|---|---|---|---|
+| 0011 | [Visible changes are compared before and after](0011-before-and-after-for-visible-changes.md) | review | whoever makes the change and whoever reviews it | a change can alter what users see | Accepted |

@@ -21,7 +21,7 @@ If you work on other projects, list their names in `.git/info/dovestar-blocked-n
 | Command | What it does |
 |---|---|
 | `npm test` | The indexes' check and every test |
-| `npm run indexes` | Writes the generated indexes (the commit hook does this too) |
+| `npm run indexes` | Writes the generated indexes and the plugin's bundled Core cards (the commit hook does this too) |
 | `npm run lint:docs` | markdownlint over the hand-written Markdown |
 | `npm run lint:style` | ruff over the plugin's Python (`ruff.toml`) and shellcheck at its strictest over every shell script |
 | `npm run check` | Everything the push hook runs: the tests, markdownlint, the style check, the names check over every file and the plugin's validation |
@@ -34,17 +34,17 @@ Every check runs from the git hooks; a failure prints its whole output and stops
 | Hook | Runs |
 |---|---|
 | commit-msg | commitlint: `type(scope): subject`, with the types, scopes and header length in `.commitlintrc.json` |
-| pre-commit | The names check; for a staged record or card, the indexes (written and added); for staged Markdown, markdownlint and the in-repo link check; for staged plugin, scripts or tests files, the tests |
+| pre-commit | The names check; for any staged file under docs/adr, practices or the bundled cards (deletions and moves included), the indexes and bundled cards (written and added; unstaged or untracked record or card edits stop the commit); a staged name with a line break stops the commit; for staged Markdown, markdownlint and the in-repo link check; for staged plugin, scripts or tests files, the tests |
 | pre-push | `npm run check`: the tests, markdownlint, ruff and shellcheck (`scripts/check-style.sh`, tools pinned in `requirements-dev.txt`), and the names check over every file; `claude plugin validate` on the plugin and the marketplace when `claude` is installed, read in full: any warning or undeclared host stops the push (`scripts/check-plugin.sh`) |
 
-A guard is never loosened to get a change through, and every guard has a planted case in the tests: a case it must catch and one it must let through.
+Guards follow cards [0002](../practices/0002-guards-never-loosened.md) (never loosened to pass) and [0003](../practices/0003-planted-case-per-guard.md) (a planted case each).
 
 ## Working rules
 
 - **Confirm first.** Every change is proposed and confirmed before it is made; a rule change is always proposed explicitly.
-- **One place per fact.** Each fact is written once; everything else points to it. Generated files are never edited by hand.
-- **Self-contained.** Nothing here names or depends on another project; examples stay generic.
-- **Decisions are recorded.** A decision that later work must respect gets a record in `docs/adr/`; a changed decision gets a new record that supersedes the old one.
+- **One source for everything** ([card 0009](../practices/0009-one-source-for-everything.md)); rules are layered as [decision 0015](adr/0015-where-each-rule-lives.md) says; generated files are never edited by hand ([card 0010](../practices/0010-generated-files-checked.md)).
+- **Self-contained** ([card 0007](../practices/0007-projects-self-contained.md)): nothing here names or depends on another project; examples stay generic.
+- **Decisions are recorded** ([card 0008](../practices/0008-decision-records.md)) in `docs/adr/`. A changed decision gets a new record that supersedes the old one; a decision that changes part of an earlier one says so in the first line of its Context ("Refines NNNN"), and the earlier record stays as it is.
 - **Plain words.** Short sentences, no jargon where a plain word works.
 - **Versions.** The plugin's version lives only in `plugin/.claude-plugin/plugin.json`, with a line in the plugin readme's version list.
 - **Delivery.** Changes arrive as a patch, applied to a fresh clone and checked there, with the commit command rehearsed against the commit hook. The maintainer commits, pushes, and moves `stable`.
@@ -70,11 +70,11 @@ A guard is never loosened to get a change through, and every guard has a planted
 
 `practices/NNNN-title.md`, numbered in order, in the format given in `plugin/skills/plan/references/practices.md` (Card format), the single place it is defined. A card:
 
-- is generic: true for projects in general, with no project's names, files or rules;
+- is generic ([card 0007](../practices/0007-projects-self-contained.md));
 - says how to check it, so `setup` can tell whether a project follows it;
 - starts as `Proposed`; becomes `Accepted` when the maintainer confirms it; becomes `Retired`, never deleted, when it no longer holds.
 
-Only `Accepted` Core cards are bundled into the packaged plugin. A card reaches users when the maintainer moves `stable`.
+Only `Accepted` Core cards are bundled into the plugin: `npm run indexes` (and the commit hook) writes them into `plugin/skills/plan/references/practices/`, which is never edited by hand. A card reaches users when the maintainer moves `stable`.
 
 ## Publishing the library
 

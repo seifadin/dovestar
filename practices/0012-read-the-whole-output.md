@@ -1,13 +1,16 @@
 # 0012. A check's whole output is read
 
-- **Priority:** Recommended
+- **Priority:** Core
 - **Category:** tooling
+- **Source:** Learned in project work
+- **Applies to:** whoever runs or judges a check, people and agents
 - **Applies when:** a project runs checks (tests, linters, validators, audits) whose output can hold warnings or notes beside the verdict
+- **Applies where:** wherever checks run: locally, in hooks, in pipelines
 - **Status:** Accepted
 
 ## Practice
 
-Every check is judged on its whole output, never on its last line or its exit status alone. Output is never shortened before it is judged; every warning and note is reported. The warnings a project accepts are listed in its profile or docs, each with its reason, and anything not on that list is a finding. Where a script can judge it, a hook fails on any warning that isn't accepted.
+Every check is judged on its whole output, never on its last line or its exit status alone. Output is never shortened before it is judged; every warning and note is reported with its line. The warnings a project accepts are listed in its profile or docs, each with its reason, and anything not on that list is a finding. Where a script can judge it, a hook fails on any warning that isn't accepted.
 
 ## Why
 

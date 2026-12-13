@@ -1,18 +1,21 @@
-# 0014. Ready and done: open points settle first
+# 0014. Definition of Ready (DoR) and Definition of Done (DoD)
 
 - **Priority:** Core
 - **Category:** process
-- **Applies when:** work is agreed in conversation and handed over in steps
+- **Source:** the Scrum Guide's Definition of Done, and the Definition of Ready commonly used with it
+- **Applies to:** the work owner and everyone doing the work, people and agents
+- **Applies when:** work is agreed, started, and handed over
+- **Applies where:** the project's profile, the conversation, and the work's open-points list
 - **Status:** Accepted
 
 ## Practice
 
-Every point raised (a question, a fix, a choice, "what about…?") goes on an open-points list and stays open until it is done, decided, or set aside by the person who owns the work. Work doesn't start while its description is unsettled (ready), and nothing is finished or handed over while a point is open (done). Where possible, a tool blocks handing over while the list has open points.
+Each project keeps two short checklists in its profile, agreed with the work owner (the person accountable for the work; an agent may own a delegated part, but only that person agrees the checklists or sets a point aside). The Definition of Ready (DoR) is met before work starts; at least, the work is described (card 0016) and its scope line is stated (card 0013). The Definition of Done (DoD) is met before work is called finished or handed over; at least, its checks pass at each part's risk level (card 0015), each judged on its whole output (card 0012). Every point raised (a question, a fix, a choice, "what about…?") goes on an open-points list, and closes only when it is done, decided, or set aside by the work owner; while a point is open, the work is neither ready nor done. Work that misses the DoD isn't finished: it goes back, and a miss found after hand-over is added to the DoD. Both lists are revised when they slow the work or let a miss through. Where possible, a tool blocks hand-over while points are open.
 
 ## Why
 
-Halfway through work, a reply to one point is easily taken as approval of the whole, and the work is finalised with other points still open. A visible list makes what is settled and what isn't plain to both sides. It is Agile's Definition of Ready and Definition of Done, applied to each point of a conversation.
+Without explicit checklists, "ready" and "done" mean something different to each person: work starts on a guess and is handed over with gaps. Halfway through, a reply to one point is easily taken as approval of the whole, and the work is finalised with other points still open.
 
 ## How to check
 
-An open-points list exists for the work in progress; hand-overs happen only with it empty; the project's tooling enforces it where it can.
+The profile holds both checklists; an open-points list exists for the work in progress; work starts only with the DoR met, and is handed over only with the DoD met and the list empty; the project's tooling enforces it where it can.

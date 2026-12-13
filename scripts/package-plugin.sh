@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/package-plugin.sh — builds dist/dovestar.plugin, the file people install: the plugin/
-# folder plus the Core practice cards from practices/, copied into the plugin's
-# skills/plan/references/practices/ (each card is kept in one place: practices/), and the license.
+# folder (which carries the Core practice cards, generated into skills/plan/references/practices/
+# by scripts/records.js) and the license.
 #
 #   npm run package                          the tests, then dist/dovestar.plugin
 #   bash scripts/package-plugin.sh <folder>  only the packaging, into <folder> (the tests use this)
@@ -18,10 +18,7 @@ cp -a plugin/. "${OUT}/dovestar/"
 find "${OUT}/dovestar" -name __pycache__ -prune -exec rm -rf {} +
 cp LICENSE "${OUT}/dovestar/"
 CARDS="${OUT}/dovestar/skills/plan/references/practices"
-mkdir -p "${CARDS}"
-allow_no_match grep -l '^- \*\*Priority:\*\* Core$' practices/[0-9][0-9][0-9][0-9]-*.md | while IFS= read -r card; do
-  if grep -q '^- \*\*Status:\*\* Accepted$' "${card}"; then cp "${card}" "${CARDS}/"; fi
-done
+node scripts/records.js --check || { echo "✗ The bundled Core cards are out of date: run npm run indexes."; exit 1; }
 COUNT=$(find "${CARDS}" -name '*.md' | wc -l)
 [[ "${COUNT}" -gt 0 ]] || { echo "✗ No Core cards found: nothing packaged."; exit 1; }
 

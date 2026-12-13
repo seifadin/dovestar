@@ -20,7 +20,7 @@ Every new session is one more chat for the user to keep track of, so don't propo
 
 ## Write
 
-Save `handoff.md` next to the profile (the project's docs, or `.dovestar/handoff.md`). Replace any older handoff for the same work. Keep it short and factual:
+Save `handoff.md` next to the profile (the project's docs, or `.dovestar/handoff.md`). Replace any older handoff for the same work. Keep it short and factual; it answers 6W1H (card 0016):
 
 ```markdown
 # Handoff — <work> — <date and time>

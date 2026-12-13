@@ -2,7 +2,10 @@
 
 - **Priority:** Recommended
 - **Category:** docs
+- **Source:** Architecture decision records (Michael Nygard)
+- **Applies to:** whoever makes a design or process decision
 - **Applies when:** a project makes design or process decisions that later work must respect
+- **Applies where:** the project's decision records
 - **Status:** Accepted
 
 ## Practice

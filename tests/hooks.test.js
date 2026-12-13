@@ -423,3 +423,10 @@ test('no safety net fired during any of these runs', () => {
     assert.equal(existsSync(log), false, existsSync(log) ? readFileSync(log, 'utf8') : '');
   }
 });
+
+test("reminder: the shell fallback prints the same line as the python fallback", () => {
+  const py = readFileSync(join(SCRIPTS, 'prompt_reminder.py'), 'utf8').match(/FALLBACK = \(([\s\S]*?)\)\n/)[1];
+  const line = [...py.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('');
+  const sh = readFileSync(join(SCRIPTS, 'prompt-reminder.sh'), 'utf8');
+  assert.ok(sh.includes(`echo "${line}"`), line);
+});

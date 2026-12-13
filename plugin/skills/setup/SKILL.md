@@ -29,6 +29,7 @@ Ask these questions in one round (use the question tool where available). Skip a
 6. **Caps:** agents at once (default 3); models per role (defaults are in each agent's file); stall time (default 10 minutes).
 7. **Log:** where the sprint log lives (default: the end of the profile).
 8. **Accepted warnings, delivery tools and commands:** which warnings from the project's checks are accepted, and why; which tools beyond the defaults (sending files, publishing artifacts, writing project documents, writing to GitHub) and which shell commands beyond the defaults (listed in the plugin README, Hooks) hand work over in this project. The delivery gate reads extra tools and commands only from `.dovestar/profile.md` on disk.
+9. **Ready and Done:** what must hold before work starts (DoR) and before it is handed over (DoD), beyond what card 0014 asks of every project.
 
 ## Write the profile
 
@@ -41,6 +42,12 @@ Use this shape, pointing to the project's own docs wherever they already hold th
 
 ## Rules
 <where the working rules live; "read before any work">
+
+## Ready
+<the Definition of Ready: what holds before work starts, beyond card 0014's minimum; or where the project's rules hold it>
+
+## Done
+<the Definition of Done: what holds before work is handed over, beyond card 0014's minimum; or where the project's rules hold it>
 
 ## Checks
 <commands; which must pass before delivery>
@@ -81,6 +88,6 @@ Show the profile to the user before saving it. Save only after they confirm.
 After the profile is saved (and whenever the user asks "is this project ready"), check the project against the practices (`${CLAUDE_PLUGIN_ROOT}/skills/plan/references/practices.md`, Using it):
 
 1. Every Core card: does the project follow it? Look for the evidence each card's "How to check" names.
-2. The library's Recommended and Situational cards whose "Applies when" matches this project.
+2. The library's Recommended and Situational cards that match this project (`practices.md`, Using it).
 
 Report a short table: card, followed or not, evidence or what adopting it would take. Suggest; adopt nothing. Record the user's decisions in the profile's Practices section.

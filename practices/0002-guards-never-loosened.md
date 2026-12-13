@@ -2,7 +2,10 @@
 
 - **Priority:** Core
 - **Category:** testing
+- **Source:** Learned in project work
+- **Applies to:** whoever changes the project, people and agents
 - **Applies when:** a project has tests, linters or other guards
+- **Applies where:** the repository: tests, linters, allow-lists and their settings
 - **Status:** Accepted
 
 ## Practice

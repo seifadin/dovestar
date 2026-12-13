@@ -1,8 +1,10 @@
-// Writes the three generated indexes from the records themselves, each time (never typed by hand):
+// Writes the generated files from the records themselves, each time (never typed by hand):
 //   docs/adr/README.md          the decision records
 //   practices/README.md         the practice cards, for people
 //   practices/index.json        the practice cards, for the plugin (it searches this online)
-// The commit hook runs it when a record is staged; tests/records.test.js and `npm test` fail when a
+//   plugin/skills/plan/references/practices/   the Accepted Core cards, bundled in the plugin so
+//                               every install carries them (each card is written once: practices/)
+// The commit hook runs it when anything under docs/adr/, practices/ or the bundle is staged; tests/records.test.js and `npm test` fail when a
 // committed index differs from what this writes.
 //
 //   node scripts/records.js            write the indexes
@@ -10,12 +12,16 @@
 //
 // Both kinds of record are NNNN-title.md files: a `# NNNN. Title` heading, `- **Field:** value`
 // lines, then fixed `## ` sections (KINDS below).
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync, existsSync, lstatSync, realpathSync } from 'node:fs';
+import { join, relative, dirname, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const REPO = join(import.meta.dirname, '..');
-const SCOPES = JSON.parse(readFileSync(join(REPO, '.commitlintrc.json'), 'utf8')).rules['scope-enum'][2];
+// A record that isn't a regular file (a pipe, a device) would hang or misdirect the read: it is never read.
+const isRegular = (p) => lstatSync(p, { throwIfNoEntry: false })?.isFile() === true;
+const COMMITLINT = join(REPO, '.commitlintrc.json');
+if (!isRegular(COMMITLINT)) throw new Error(`${COMMITLINT} is not a regular file`);
+const SCOPES = JSON.parse(readFileSync(COMMITLINT, 'utf8')).rules['scope-enum'][2];
 
 export const KINDS = {
   adr: {
@@ -32,21 +38,25 @@ export const KINDS = {
     fields: {
       Priority: /^(Core|Recommended|Situational)$/,
       Category: /^(process|review|testing|security|docs|release|tooling)$/,
+      Source: /^\S.{4,}$/,
+      'Applies to': /^\S.{4,}$/,
       'Applies when': /^\S.{9,}$/,
+      'Applies where': /^\S.{4,}$/,
       Status: /^(Proposed|Accepted|Retired)$/,
     },
     sections: ['Practice', 'Why', 'How to check'],
   },
 };
 
-const fieldKey = (name) => name.replace(/ (\w)/g, (_, c) => c.toUpperCase()).replace(/^\w/, (c) => c.toLowerCase());
+export const fieldKey = (name) => name.replace(/ (\w)/g, (_, c) => c.toUpperCase()).replace(/^\w/, (c) => c.toLowerCase());
 
-export function records(kind) {
-  const { dir, fields } = KINDS[kind];
+export function records(kind, dir = KINDS[kind].dir) {
+  const { fields } = KINDS[kind];
   return readdirSync(dir)
     .filter((f) => /^\d{4}-.+\.md$/.test(f))
     .sort()
     .map((file) => {
+      if (!isRegular(join(dir, file))) return { file, text: '', notFile: true };
       const text = readFileSync(join(dir, file), 'utf8');
       const head = text.match(/^# (\d{4})\. (.+)$/m);
       const r = { file, text, number: head?.[1], title: head?.[2].trim() };
@@ -62,6 +72,7 @@ export function problems(kind, list = records(kind)) {
   const { fields, sections } = KINDS[kind];
   const out = [];
   list.forEach((r, i) => {
+    if (r.notFile) { out.push(`${r.file}: not a regular file`); return; }
     const want = String(i + 1).padStart(4, '0');
     if (r.number !== want || !r.file.startsWith(`${want}-`)) out.push(`${r.file}: expected number ${want} (heading and file name)`);
     if (!r.title) out.push(`${r.file}: no "# NNNN. Title" heading`);
@@ -103,16 +114,23 @@ function practicesIndex(list) {
   for (const priority of ['Core', 'Recommended', 'Situational']) {
     const mine = list.filter((r) => r.priority === priority);
     if (!mine.length) continue;
-    lines.push(`## ${priority}`, '', '| № | Practice | Category | Applies when | Status |', '|---|---|---|---|---|');
-    lines.push(...mine.map((r) => `| ${r.number} | [${cell(r.title)}](${r.file}) | ${r.category} | ${cell(r.appliesWhen)} | ${r.status} |`), '');
+    lines.push(`## ${priority}`, '', '| № | Practice | Category | Applies to | Applies when | Status |', '|---|---|---|---|---|---|');
+    lines.push(...mine.map((r) => `| ${r.number} | [${cell(r.title)}](${r.file}) | ${r.category} | ${cell(r.appliesTo)} | ${cell(r.appliesWhen)} | ${r.status} |`), '');
   }
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
 function practicesJson(list) {
-  const cards = list.map(({ number, title, file, priority, category, appliesWhen, status }) => ({ number, title, file, priority, category, appliesWhen, status }));
+  const keys = ['number', 'title', 'file', ...Object.keys(KINDS.practices.fields).map(fieldKey)];
+  const cards = list.map((r) => Object.fromEntries(keys.map((k) => [k, r[k]])));
   return `${JSON.stringify(cards, null, 2)}\n`;
 }
+
+// The cards the plugin carries: Core and Accepted.
+export const BUNDLE = join(REPO, 'plugin', 'skills', 'plan', 'references', 'practices');
+export const bundled = (list) => list.filter((r) => r.priority === 'Core' && r.status === 'Accepted');
+// A bundled card is its source with a note under the heading (card 0010).
+const bundledText = (r) => r.text.replace(/^(# .+\n)/, `$1\n<!-- Generated by scripts/records.js from practices/${r.file}: never edit by hand. -->\n`);
 
 // Every generated file, path → content.
 export function outputs() {
@@ -122,7 +140,41 @@ export function outputs() {
     [join(KINDS.adr.dir, 'README.md')]: adrIndex(adr),
     [join(KINDS.practices.dir, 'README.md')]: practicesIndex(cards),
     [join(KINDS.practices.dir, 'index.json')]: practicesJson(cards),
+    ...Object.fromEntries(bundled(cards).map((r) => [join(BUNDLE, r.file), bundledText(r)])),
   };
+}
+
+// Links that would make writing the bundle reach outside the repository, one line each.
+// `files` are the other files written (the indexes): each must be a real file in a folder inside the repository.
+export function linkProblems(dir = BUNDLE, root = REPO, files = []) {
+  const out = [];
+  const real = realpathSync(root);
+  const outside = (p) => {
+    let parent = dirname(p);
+    while (!existsSync(parent)) parent = dirname(parent);
+    const where = realpathSync(parent);
+    return where !== real && !where.startsWith(real + sep);
+  };
+  if (outside(dir)) out.push(`${dir}: its folder is outside the repository (through a link)`);
+  // a hard link writes through to its other names, so it counts as a link too
+  // a pipe, socket or device would hang or misdirect the read, so it counts too
+  const linked = (st) => st && (st.isSymbolicLink() || (st.isFile() && st.nlink > 1) || st.isFIFO() || st.isSocket() || st.isCharacterDevice() || st.isBlockDevice());
+  for (const f of files) {
+    if (outside(f)) out.push(`${f}: its folder is outside the repository (through a link)`);
+    else if (linked(lstatSync(f, { throwIfNoEntry: false }))) out.push(`${f}: a link or not a regular file`);
+  }
+  if (existsSync(dir) || lstatSync(dir, { throwIfNoEntry: false })) {
+    if (lstatSync(dir).isSymbolicLink()) out.push(`${dir}: a link, not a folder`);
+    else for (const f of readdirSync(dir)) if (linked(lstatSync(join(dir, f)))) out.push(`${join(dir, f)}: a link or not a regular file`);
+  }
+  return out;
+}
+
+// Entries in the bundle folder that no card produces (a card retired, renamed or no longer Core).
+export function strays(out = outputs(), dir = BUNDLE) {
+  if (!existsSync(dir)) return [];
+  const want = new Set(Object.keys(out).filter((p) => p.startsWith(`${BUNDLE}/`)).map((p) => p.slice(BUNDLE.length + 1)));
+  return readdirSync(dir).filter((f) => !want.has(f)).map((f) => join(dir, f));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -132,8 +184,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   }
   const check = process.argv.includes('--check');
+  // Never write or delete through a link: the bundle must be a real folder inside this repository.
+  const links = linkProblems(BUNDLE, REPO, Object.keys(outputs()).filter((p) => !p.startsWith(`${BUNDLE}/`)));
+  if (links.length) {
+    console.error(`${links.join('\n')}\nReplace each with a real folder or file, then run npm run indexes.`);
+    process.exit(1);
+  }
   let stale = false;
-  for (const [path, content] of Object.entries(outputs())) {
+  const out = outputs();
+  for (const path of strays(out)) {
+    if (check) {
+      console.error(`${relative(REPO, path)} is not a bundled card: run npm run indexes`);
+      stale = true;
+    } else {
+      rmSync(path, { recursive: true, force: true });
+    }
+  }
+  if (!check) mkdirSync(BUNDLE, { recursive: true });
+  for (const [path, content] of Object.entries(out)) {
     let current = '';
     try { current = readFileSync(path, 'utf8'); } catch { /* not written yet */ }
     if (current === content) continue;

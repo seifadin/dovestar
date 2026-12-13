@@ -2,7 +2,10 @@
 
 - **Priority:** Core
 - **Category:** process
+- **Source:** Learned in project work
+- **Applies to:** people and tools that work on more than one project
 - **Applies when:** more than one project is worked on with the same tools or by the same people
+- **Applies where:** each project's files, rules and records
 - **Status:** Accepted
 
 ## Practice

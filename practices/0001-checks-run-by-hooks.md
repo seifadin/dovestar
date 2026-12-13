@@ -2,7 +2,10 @@
 
 - **Priority:** Core
 - **Category:** tooling
+- **Source:** Common engineering practice (git hooks, continuous integration)
+- **Applies to:** the team and its tools
 - **Applies when:** a project has checks that must pass before work is shared
+- **Applies where:** the repository, on commit and push
 - **Status:** Accepted
 
 ## Practice

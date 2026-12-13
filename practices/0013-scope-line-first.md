@@ -2,12 +2,15 @@
 
 - **Priority:** Core
 - **Category:** process
-- **Applies when:** an assistant or agent acts on instructions from a person
+- **Source:** Learned in project work
+- **Applies to:** an assistant or agent acting for a person
+- **Applies when:** a request is about to be acted on
+- **Applies where:** the conversation
 - **Status:** Accepted
 
 ## Practice
 
-Before acting on a request, state in one line what will be done, what won't, and where the work stops: Scope · Not · Stop. When an instruction holds an ambiguous word ("all", "fix", "continue", "finish"), state the reading taken, or ask when a wrong reading would be costly.
+Before acting on a request, state in one line what will be done, what won't, and where the work stops: Scope · Not · Stop. When an instruction holds an ambiguous word ("all", "fix", "continue", "finish"), state the reading taken, or ask when a wrong reading would be costly. A reply that only answers a question needs no scope line.
 
 ## Why
 

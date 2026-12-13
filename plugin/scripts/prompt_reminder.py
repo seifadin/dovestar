@@ -19,14 +19,15 @@ FALLBACK = ("Dovestar reminder: scope line first (Scope: … · Not: … · Stop
 def reminder(where, still_open):
     lines = [
         "Dovestar reminder:",
-        ("- Before acting, open your reply with one line: Scope: … · Not: … · Stop: … "
+        ("- Scope line (card 0013): before acting, open your reply with one line: Scope: … · Not: … · Stop: … "
          "State your reading of any ambiguous word, or ask when a wrong reading would be costly. "
          "A reply that only answers a question needs no scope line."),
-        "- Ready and Done: keep every point raised in this chat in the open-points file"
+        "- Ready and Done (card 0014): keep every point raised in this chat in the open-points file"
         + (f" {where}" if where else "")
         + ", one per line, '- [ ] point' while open, '- [x] point' once done, decided or set aside by the "
-        "user. Start no work whose description is unsettled; finish or hand over nothing while a point is open.",
-        "- Judge every check on its whole output: never shorten it, report every warning.",
+        "work owner. Start nothing before the Ready checklist is met; "
+        "finish or hand over nothing before Done is met or while a point is open.",
+        "- Whole output (card 0012): judge every check on its whole output; never shorten it, report every warning.",
     ]
     if still_open:
         shown = "; ".join(still_open[:SHOWN_POINTS]) + ("; …" if len(still_open) > SHOWN_POINTS else "")

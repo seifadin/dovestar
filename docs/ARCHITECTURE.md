@@ -7,7 +7,7 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 | Part | Where | What it does |
 |---|---|---|
 | Project profile | In each project: `dovestar-profile.md` in its documents, or `.dovestar/profile.md` | Everything specific to a project: where its rules live, its checks, how work is delivered, extra audit checks, caps, practices adopted, sprint log ([0001](adr/0001-generic-plugin-with-a-project-profile.md)) |
-| Ladder | `plugin/skills/plan/references/ladder.md` | The nine roles, the sizes XS to L, the four rules and the limits: the single source every skill and agent reads ([0002](adr/0002-nine-roles-that-scale.md)) |
+| Ladder | `plugin/skills/plan/references/ladder.md` | Dovestar's own mechanics: the nine roles, the sizes XS to L, checks by risk, the four rules, the limits and what every agent does. It points to the Core cards for the principles, and every skill and agent points to it ([0002](adr/0002-nine-roles-that-scale.md), [0015](adr/0015-where-each-rule-lives.md)) |
 | Skills | `plugin/skills/` | `setup` writes the profile and checks the project against the practices; `plan` explores, sizes and asks; `run` runs the confirmed team; `handoff` passes work to a fresh session; `log` records the sprint and proposes tuning and new cards |
 | Agents | `plugin/agents/` | One file per role that can be given to an agent. The main session is always the Sentinel ([0003](adr/0003-the-main-session-is-the-sentinel.md)) |
 | Release guard | `plugin/hooks/hooks.json` → `plugin/scripts/release-guard.sh` → `release_guard.py` | Before every shell command: blocks pushing and skipping a project's hooks for everyone, and history, publish and deploy commands for agents ([0005](adr/0005-agents-never-release.md)) |
@@ -16,7 +16,7 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 | Releases | `plugin/scripts/releases.py` | What counts as publishing or deploying, in one place: the release guard stops agents from it, and the delivery gate holds it while points are open |
 | Hook support | `plugin/scripts/hook_support.py` | The plugin's data folder, and `errors.log`, where the hooks' safety nets keep the full report of any failure (capped by `LOG_LIMIT` there) |
 | Audit script | `plugin/scripts/audit.sh` | The mechanical half of the final audit, run on every change ([0006](adr/0006-forced-final-audit.md)) |
-| Practices | `practices/`, generated `index.json` | The library the plugin searches; Core cards are bundled into the packaged plugin ([0007](adr/0007-a-library-of-practices.md)) |
+| Practices | `practices/`, generated `index.json` | The library the plugin searches; the Accepted Core cards are generated into `plugin/skills/plan/references/practices/`, so every install carries them ([0007](adr/0007-a-library-of-practices.md)) |
 
 ## A piece of work, start to finish
 

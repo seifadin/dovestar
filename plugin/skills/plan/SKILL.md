@@ -11,9 +11,9 @@ Act as **Sentinel** and **Orchestrator**: turn the request into a plan with a ri
 
 ## 1. Load the ground rules
 
-1. Read the project profile (`dovestar-profile.md` in the project's docs, or `.dovestar/profile.md`). If there is none, run the `setup` skill first.
+1. Read the project profile, where the `setup` skill looks for it. If there is none, run the `setup` skill first.
 2. Read the project's own working rules where the profile points.
-3. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/ladder.md`: the roles, the ladder, the four rules and the limits. Note the plugin folder's absolute path: every agent brief needs it (ladder, Paths). If `${CLAUDE_PLUGIN_ROOT}` isn't expanded in this session, find the folder by searching for `dovestar/skills/plan/references/ladder.md`.
+3. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/ladder.md`: the roles, the ladder, the checks by risk, the four rules, the limits and what every agent does. Note the plugin folder's absolute path: every agent brief needs it (ladder, Paths). If `${CLAUDE_PLUGIN_ROOT}` isn't expanded in this session, find the folder by searching for `dovestar/skills/plan/references/ladder.md`.
 4. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/practices.md` and the Core cards it points to.
 5. If a handoff file exists for this work (see the `handoff` skill), resume from it instead of starting over.
 
@@ -21,13 +21,7 @@ Act as **Sentinel** and **Orchestrator**: turn the request into a plan with a ri
 
 Do the Explorer duty yourself unless the work is clearly L; for L, start the `explorer` agent with the request, the profile and the project's rules (pasted or as files on disk), and wait for its map.
 
-Find:
-
-- every file and place the change touches, across all surfaces;
-- what already exists to reuse, and what would be new;
-- the approaches worth considering, each with its trade-offs, and the one you recommend;
-- the practices that apply: Core cards the work must respect, and library cards matching the work (`practices.md`, Using it);
-- every question only the user can answer: scope, wording, look, trade-offs, rule exceptions.
+Either way, the map covers everything `${CLAUDE_PLUGIN_ROOT}/agents/explorer.md` lists under "Deliver a map".
 
 Do the Researcher duty, or start one `researcher` agent per outside fact, for anything that may have changed since training (versions, release ages, advisories, platform behaviour).
 
@@ -41,14 +35,14 @@ Split developers only along independent groups of files: each file has exactly o
 
 ## 4. Present the plan
 
-Present, in this order:
+Present the plan, answering 6W1H (card 0016), in this order:
 
 1. **Scope:** what changes and what doesn't.
 2. **Files** by owner.
 3. **Approach:** the recommended approach and the alternatives set aside, in a line each.
 4. **Reuse:** each new piece and the existing source it comes from, or "new" with why nothing fits.
 5. **Size and team:** a table of agents, their roles, models and files; what runs in parallel.
-6. **Checks:** what the Tester, Visual checker, Reviewer and Auditor will check, including the profile's extra audit checks.
+6. **Checks:** each part's risk level, with what the Tester, Visual checker, Reviewer and Auditor will check at that level (ladder, Checks by risk), including the profile's extra audit checks.
 7. **Practices:** the cards that apply, and any the project doesn't follow yet (adopting one is the user's call).
 8. **Estimate:** rough time and usage: how many agents, which models, and why each is worth its cost (rule 4).
 9. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).

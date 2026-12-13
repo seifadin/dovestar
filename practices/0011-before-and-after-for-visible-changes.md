@@ -2,7 +2,10 @@
 
 - **Priority:** Situational
 - **Category:** review
+- **Source:** Visual regression testing
+- **Applies to:** whoever makes the change and whoever reviews it
 - **Applies when:** a change can alter what users see
+- **Applies where:** the interface, in every language and text direction the project supports
 - **Status:** Accepted
 
 ## Practice

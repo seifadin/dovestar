@@ -10,10 +10,7 @@ Make the ladder fit this project over time.
 
 ## Record
 
-Add one row to the profile's sprint log:
-
-| Date | Work | Size | Team | Estimate → actual | Misses | Note |
-|---|---|---|---|---|---|---|
+Add one row to the profile's Sprint log table (its columns: the `setup` skill's profile shape).
 
 If the profile's table has no Misses column yet (a profile written before 0.3.0), add it, with an empty cell in the older rows, and show the new header with the row.
 

@@ -2,7 +2,10 @@
 
 - **Priority:** Recommended
 - **Category:** tooling
+- **Source:** Learned in project work
+- **Applies to:** whoever changes a generated file or the script that writes it
 - **Applies when:** a project commits files written by a script
+- **Applies where:** the repository, its hooks and tests
 - **Status:** Accepted
 
 ## Practice

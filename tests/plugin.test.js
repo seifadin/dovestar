@@ -92,3 +92,160 @@ test("the marketplace entry takes the plugin's own description: no copy to drift
   assert.equal(entry.source, './plugin');   // a relative path: its plugin.json is read before install too
   assert.equal(entry.description, undefined);
 });
+
+// Each rule is whole in one place (card 0009, decision 0015): a Core card's text and the ladder
+// may be pointed to from the plugin's other files, never copied into them, and those files never
+// repeat each other. Text is compared as lowercase words, with formatting, list markers and
+// punctuation removed (after Unicode normalising and dropping invisible format characters), and any
+// run of RUN words shared is a copy. What this can't see: look-alike letters from other scripts, a rule
+// reworded so that no RUN words in a row survive, and rules shorter than RUN words; the review
+// catches those (card 0009, How to check).
+const RUN = 8;
+const POINTER = '**Always:** first read the ladder\'s "Every agent" section (the ladder\'s path is in your brief) and follow it.';
+// A short pointer in brackets, "(ladder, X)", "(the ladder's X)" or "(card NNNN)", is removed before
+// comparing; anything longer in brackets is compared like the rest.
+const POINTER_IN_BRACKETS = /\((?:card \d{4}|ladder, [^()]{1,40}|the ladder's [^()]{1,40})\)/g;
+const words = (text) => text.replace(/^---\n[\s\S]*?\n---\n/, '').split(POINTER).join(' ')
+  .replace(POINTER_IN_BRACKETS, ' ')
+  .normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/^\s*(?:[-*]|\d+\.)\s+/gm, ' ').replace(/[*`_]/g, '')
+  .toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').split(/\s+/).filter(Boolean);
+function runs(text) {
+  const w = words(text);
+  const out = new Set();
+  for (let i = 0; i + RUN <= w.length; i++) out.add(w.slice(i, i + RUN).join(' '));
+  return out;
+}
+const shared = (a, b) => { const rb = runs(b); return [...runs(a)].filter((r) => rb.has(r)); };
+const section = (text, heading) => (text.split(new RegExp(`^## ${heading}\\s*$`, 'm'))[1] ?? '').split(/^## /m)[0];
+
+const LADDER = join(PLUGIN, 'skills', 'plan', 'references', 'ladder.md');
+const BUNDLED = join(PLUGIN, 'skills', 'plan', 'references', 'practices');
+function pluginFiles(dir = PLUGIN) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) return p === BUNDLED ? [] : pluginFiles(p);
+    return e.name.endsWith('.md') && p !== LADDER ? [p] : [];
+  });
+}
+const name = (p) => p.split('/plugin/')[1];
+
+test('no rule is copied: Core cards into the ladder or the plugin, the ladder into the plugin', () => {
+  const lower = pluginFiles();
+  assert.ok(lower.length >= 15);
+  const practices = join(import.meta.dirname, '..', 'practices');
+  const cards = readdirSync(practices).filter((f) => /^\d{4}-.+\.md$/.test(f))
+    .map((f) => readFileSync(join(practices, f), 'utf8')).filter((t) => /^- \*\*Status:\*\* Accepted$/m.test(t));
+  assert.ok(cards.length >= 10);
+  // an agent's or skill's description (its header) is compared too
+  const header = (f) => (readFileSync(f, 'utf8').match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? '');
+  const found = [];
+  for (const card of cards) {
+    const text = ['Practice', 'Why', 'How to check'].map((s) => section(card, s)).join('\n');
+    for (const file of [LADDER, ...lower]) {
+      for (const r of shared(text, `${readFileSync(file, 'utf8')}\n${header(file)}`)) found.push(`${card.split('\n')[0]} → ${name(file)}: ${r}`);
+    }
+  }
+  const ladder = readFileSync(LADDER, 'utf8');
+  for (const file of lower) {
+    for (const r of shared(ladder, `${readFileSync(file, 'utf8')}\n${header(file)}`)) found.push(`ladder → ${name(file)}: ${r}`);
+  }
+  assert.deepEqual(found, []);
+});
+
+// the header's own prose: its keys, its <example> blocks and a skill's opening words follow a fixed form
+const head = (text) => (text.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? '').replace(/<example>[\s\S]*?<\/example>/g, '')
+  .replace(/^(?:name|description|model|color|tools):/gm, '').replace(/This skill should be used (?:when the user asks to|when|after)/g, '');
+  // an agent's or skill's description (its header) counts as its text here too
+const withHead = (text) => `${text}\n${head(text)}`;
+
+test('no rule is repeated across the plugin\'s files, and every agent carries the one pointer line', () => {
+  const files = pluginFiles().map((f) => [name(f), withHead(readFileSync(f, 'utf8'))]);
+  const found = [];
+  files.forEach(([a, ta], i) => files.slice(i + 1).forEach(([b, tb]) => {
+    for (const r of shared(ta, tb)) found.push(`${a} and ${b}: ${r}`);
+  }));
+  assert.deepEqual(found, []);
+  for (const [f, text] of files.filter(([f]) => f.startsWith('agents/'))) assert.ok(text.includes(POINTER), f);
+});
+
+test('the copy checks catch planted copies and let pointers through', () => {
+  const card = 'Every check is judged on its whole output, never on its last line or its exit status alone. The warnings a project accepts are listed in its profile or docs, each with its reason.';
+  // the ladder's bullet before decision 0015, a near-copy of card 0012
+  const before = '- **Whole output.** Every check is judged on its whole output: never shortened, every warning reported. A check is clean only when nothing in it is unexplained; the warnings a project accepts are listed in its profile, each with its reason.';
+  assert.ok(shared(card, before).length > 0);
+  assert.ok(shared(card, 'Note: every check is judged *by* its whole output, never on its last line or its exit status alone.').length > 0);
+  assert.ok(shared('- **Rule.** Flag every uncertainty and never guess; report back instead of improvising outside the task.',
+    'Always flag every uncertainty, and never guess: report back instead of improvising outside the task.').length > 0);
+  assert.deepEqual(shared(card, 'Judge and report each check as card 0012 says.'), []);
+  assert.deepEqual(shared(`${POINTER}\n`, `Intro.\n\n${POINTER}\n`), []);
+  // a pointer in brackets hides nothing around it
+  assert.ok(shared(card, 'Every check is judged on its whole output (ladder, Whole output), never on its last line or its exit status alone.').length > 0);
+  assert.deepEqual(shared('Keep it on the open-points list (ladder, Ready and Done) to the end.', 'Put them on the open-points list (ladder, Ready and Done) at once.'), []);
+  // a rule repeated in two headers' descriptions is caught too
+  const desc = '---\nname: a\ndescription: Runs each check and judges every warning with its line before anything ships.\n---\nBody.\n';
+  assert.ok(shared(withHead(desc), withHead(desc.replace('name: a', 'name: b'))).length > 0);
+  // curly quotes, invisible characters and full-width letters hide nothing: each plant shares exactly
+  // RUN words, so it is caught only if the odd character is normalised
+  const eight = "every project's check is judged on its whole";
+  assert.equal(eight.split(' ').length, RUN);
+  for (const odd of ['every project’s check is judged on its whole', 'every project\'s check is ju\u200Bdged on its whole', 'every project\'s check is ｊｕｄｇｅｄ on its whole']) {
+    assert.equal(shared(eight, odd).length, 1, odd);
+  }
+  // a whole rule inside a bracket is not a pointer
+  assert.ok(shared(card, '(card 0012: every check is judged on its whole output, never on its last line or its exit status alone)').length > 0);
+  assert.ok(shared(card, '(ladder, Whole output: every check is judged on its whole output, never on its last line or its exit status alone)').length > 0);
+});
+
+// Every pointer resolves: "card NNNN" to a card the plugin carries, "(ladder, X)" and "the ladder's X"
+// to a heading or a bold bullet in the ladder.
+function pointers(raw) {
+  const text = raw.normalize('NFKC').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[*`]/g, '');
+  const cards = [...text.matchAll(/\b(?:cards?|practices?) #?(\d{4}(?:(?:,? and |,? or |, ?| ?[-–&\/] ?| to )\d{4})*)/gi)].flatMap((m) => m[1].match(/\d{4}/g));
+  const ladder = [...text.matchAll(/\(ladder, ([^)]+)\)|the ladder's "?([\w' ]+?)"? (?:section|says|calls|call|gives|give)\b/gi)]
+    .map((m) => (m[1] ?? m[2]).trim().replace(/[.:]$/, ''));
+  const rules = [...text.matchAll(/\brules? (\d+(?:(?:,? and |,? or |, ?| ?[-–] ?| to )\d+)*)/gi)].flatMap((m) => m[1].match(/\d+/g).map(Number));
+  return { cards, ladder, rules };
+}
+const ladderTargets = (text) => new Set([
+  ...[...text.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1].trim()),
+  ...[...text.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((m) => m[1].replace(/[.:]$/, '').trim()),
+]);
+function broken(files, bundledCards, ladderText) {
+  const targets = ladderTargets(ladderText);
+  const out = [];
+  for (const [f, text] of files) {
+    const { cards, ladder, rules } = pointers(text);
+    const count = (section(ladderText, 'The four rules').match(/^\d+\. /gm) ?? []).length;
+    for (const n of rules) if (n < 1 || n > count) out.push(`${f}: rule ${n}`);
+    for (const c of cards) if (!bundledCards.some((b) => b.startsWith(`${c}-`))) out.push(`${f}: card ${c}`);
+    for (const l of ladder) if (!targets.has(l)) out.push(`${f}: ladder ${l}`);
+  }
+  return out;
+}
+
+test('every card and ladder pointer in the plugin resolves', () => {
+  const files = [LADDER, ...pluginFiles(), ...readdirSync(join(PLUGIN, 'scripts')).filter((f) => /\.(py|sh)$/.test(f)).map((f) => join(PLUGIN, 'scripts', f))]
+    .map((f) => [name(f), readFileSync(f, 'utf8')]);
+  assert.deepEqual(broken(files, readdirSync(BUNDLED), readFileSync(LADDER, 'utf8')), []);
+});
+
+test('the pointer check catches a card the plugin lacks and a ladder section that is gone', () => {
+  const ladder = '## Every agent\n\n- **Stall rule:** text.\n\n## The four rules\n\n1. **One.**\n2. **Two.**\n';
+  assert.deepEqual(broken([['a.md', 'As card 0001 says (ladder, Stall rule); the ladder\'s "Every agent" section.']], ['0001-a.md'], ladder), []);
+  assert.equal(broken([['a.md', 'As card 0002 says.']], ['0001-a.md'], ladder).length, 1);
+  assert.deepEqual(broken([['a.md', 'As rule 2 says.']], ['0001-a.md'], ladder), []);
+  assert.equal(broken([['a.md', "the ladder's rule 9: cost"]], ['0001-a.md'], ladder).length, 1);
+  assert.equal(broken([['a.md', 'Cards 0001, 0098 and 0099; practice 0097.']], ['0001-a.md'], ladder).length, 3);
+  for (const s of ['cards 0001, 0002, and 0099', 'cards 0001–0099', 'CARD #0099', 'cards 0001 & 0099']) {
+    assert.deepEqual(broken([['a.md', s]], ['0001-a.md', '0002-b.md'], ladder), ['a.md: card 0099'], s);
+  }
+  assert.equal(broken([['a.md', 'rule 0']], ['0001-a.md'], ladder).length, 1);
+  assert.equal(broken([['a.md', 'the ladder’s “Gone” section']], ['0001-a.md'], ladder).length, 1);
+  for (const s of ['**card** 0099', 'card ００９９', "the ladder's *Gone* section", "the ladder's `Gone` section", 'Rule 9', 'rules 2 and 9']) {
+    assert.ok(broken([['a.md', s]], ['0001-a.md'], ladder).length > 0, s);
+  }
+  assert.equal(broken([['a.md', '(ladder, Every agent and more)']], ['0001-a.md'], ladder).length, 1);
+  assert.equal(broken([['a.md', '(ladder, Gone rule)']], ['0001-a.md'], ladder).length, 1);
+  assert.equal(broken([['a.md', '(ladder, Stall rule of thumb)']], ['0001-a.md'], ladder).length, 1);
+  assert.equal(broken([['a.md', "as the ladder's gone section says"]], ['0001-a.md'], ladder).length, 1);
+});

@@ -12,10 +12,10 @@ Act as **Sentinel** and **Orchestrator** for the confirmed plan. Follow `${CLAUD
 ## 1. Before starting
 
 - Confirm there is a plan the user confirmed in this session or in a handoff. If not, run the `plan` skill instead.
-- Re-read the profile's Checks, Delivery and Caps.
+- Re-read the profile's Ready, Done, Checks, Delivery and Caps, and start only when its Ready checklist is met (card 0014). A profile written before 0.3.2 has no Ready or Done section yet: card 0014's minimum applies, and offer to add them.
 - Prepare what every brief carries (ladder, Paths): the profile and rules the agent needs, pasted or written to a file in the working folder; the absolute paths of the ladder, of `practices.md` beside it and of `scripts/audit.sh` (the plugin folder, resolved now); and the profile's extra audit checks written to a file, one per line.
 - Note the start time; keep a short progress list (task list where available) so the user can follow without reading the details.
-- Put the plan's open questions and every point the user raised on the open-points list (ladder, Ready and Done), and keep it current to the end: a point is ticked only when it is done, decided, or set aside by the user.
+- Put the plan's open questions and every point the user raised on the open-points list (ladder, Ready and Done), and keep it to the end as card 0014 says.
 
 ## 2. Build
 
@@ -24,23 +24,25 @@ Act as **Sentinel** and **Orchestrator** for the confirmed plan. Follow `${CLAUD
 - At L, follow the `orchestrator`'s dispatch list: start what it lists, in its order, and send each finished report back to it to merge; you keep the stall rule and every decision for the user.
 - Run independent agents in parallel, never more than the profile's cap at once.
 
-**Stall rule:** when an agent is still running past the profile's stall time (default 10 minutes) or twice its estimate, stop it, tell the user what it finished and what's left, and decide with the user whether to restart it fresh or narrow its task.
+Apply the stall rule throughout (ladder, Stall rule).
 
 **Plan changes:** when an agent reports that the plan doesn't fit (a file it doesn't own, a source that doesn't work, a new question), stop that part and bring it to the user. Never improvise a new direction.
 
 ## 3. Check, in parallel
 
-Once the developers report, start together, each fresh and within the cap:
+Once the developers report, start together, each fresh and within the cap, at the depth and on the models each part's risk calls for (ladder, Checks by risk), each brief naming the high-risk parts; set each agent's model when you start it, since an agent file's model is only its default:
 
-- `tester`: the profile's checks, plus attempts to break the change (at M, also the Visual-checker duty when the work can change what users see);
-- `visual-checker` (L, projects with a user interface, when the work can change what users see): before and after;
+- `tester`: the profile's checks, plus attempts to break the change, and the Visual-checker duty where the roles give it to the `tester` (ladder, The nine roles);
+- `visual-checker`, where the roles call for it (ladder, The nine roles): before and after;
 - `reviewer`: the diff against the plan, the reuse list and the project's rules; at S and M, also its judgment of the audit script's findings.
 
-At XS and S, run the Tester and Visual-checker duties yourself as the ladder says; the Reviewer is never the code's author.
+At XS and S, run the Tester duty yourself (ladder, The nine roles); the Reviewer is never the author (rule 1).
 
-Every check is judged on its whole output (ladder, Whole output): ask the agents for every warning, not a pass or fail alone.
+Every check is judged as card 0012 says.
 
-Check each finding before acting on it. Send a confirmed finding to the developer that owns the file; a fix that changes the plan goes to the user first. Re-run only the checks the fix touches.
+Check each finding before acting on it. Send a confirmed finding to the developer that owns the file; a fix that changes the plan goes to the user first.
+
+After fixes, re-check as the ladder's Checks by risk says.
 
 ## 4. Forced final audit
 
@@ -54,9 +56,9 @@ Never skip this step, and never deliver while a finding is unexplained.
 
 ## 5. Deliver
 
-Deliver only when the open-points list has nothing open; the delivery gate blocks it otherwise. Deliver exactly as the profile's Delivery says (a patch, a branch, or changes left in place). When the profile asks for a commit rehearsal, run the exact commit command against the project's own commit hook in a throwaway copy, without pushing, and fix the message until it passes.
+Deliver only when the profile's Done checklist is met and nothing is open (card 0014); the delivery gate blocks it while a point is open. Deliver exactly as the profile's Delivery says (a patch, a branch, or changes left in place). When the profile asks for a commit rehearsal, run the exact commit command against the project's own commit hook in a throwaway copy, without pushing, and fix the message until it passes.
 
-Agents never commit, push or release; the plugin's hook blocks it. The user does.
+The user commits, pushes and releases (ladder, Agents never commit, push or release).
 
 Summarise for the user: what changed, what was checked and what each check found, anything set aside, and the exact next step for them.
 

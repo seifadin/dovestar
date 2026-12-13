@@ -20,3 +20,4 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0012 | [The logo](0012-the-logo.md) | repo | 2026-12-12 | Accepted |
 | 0013 | [The Sentinel on every request](0013-the-sentinel-on-every-request.md) | plugin | 2026-12-12 | Accepted |
 | 0014 | [One shell reader for both hooks](0014-one-shell-reader-for-both-hooks.md) | plugin | 2026-12-13 | Accepted |
+| 0015 | [Where each rule lives](0015-where-each-rule-lives.md) | plugin | 2026-12-13 | Accepted |

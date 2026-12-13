@@ -45,6 +45,7 @@ To let agents push in a project that wants it, set `DOVESTAR_ALLOW_PUSH=1` in th
 
 ## Version
 
+- 0.3.2: checks scaled to risk (card 0015), with high-risk parts checked by the tester and reviewer on the strongest model available, any high-risk part making the work at least M; one source for everything (card 0009, now Core and covering code too), each rule whole in one place and pointed to from everywhere else; card 0012 made Core; Definition of Ready and Definition of Done (card 0014), kept in each profile; describe with 6W1H (card 0016), with the card fields to match; the Core cards now ship in every install, the marketplace one included.
 - 0.3.1: the delivery gate also covers shell hand-overs (listed under Hooks above), with a "## Delivery commands" profile section; one shell reader for both hooks, which reads script files and has a work budget instead of a depth limit; releases listed once, held by the gate while points are open, and more release and hook-skip routes closed in the guard; an error log for the hooks' safety nets; the scope line and Ready and Done cards are Core.
 - 0.3.0: the working rules on every request: a scope line, Ready and Done with an open-points list that gates handing work over, whole output for every check, and a handoff only when the next work doesn't need the session's context; a reminder hook and a delivery gate; a Misses column in the sprint log.
 - 0.2.1: declares the one host the plugin reaches (raw.githubusercontent.com, for the practices library) and names its icon.

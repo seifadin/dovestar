@@ -2,7 +2,10 @@
 
 - **Priority:** Core
 - **Category:** security
+- **Source:** The Twelve-Factor App (configuration in the environment)
+- **Applies to:** everyone with access to the project
 - **Applies when:** a project uses keys, tokens or passwords
+- **Applies where:** the repository, environment files and secret stores
 - **Status:** Accepted
 
 ## Practice

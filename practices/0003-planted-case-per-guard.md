@@ -2,7 +2,10 @@
 
 - **Priority:** Core
 - **Category:** testing
+- **Source:** Learned in project work; akin to mutation testing
+- **Applies to:** whoever writes a check, a guard or an audit rule
 - **Applies when:** a project writes its own checks, guards or audit rules
+- **Applies where:** the repository's tests
 - **Status:** Accepted
 
 ## Practice

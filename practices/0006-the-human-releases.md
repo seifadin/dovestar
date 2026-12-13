@@ -2,7 +2,10 @@
 
 - **Priority:** Core
 - **Category:** release
-- **Applies when:** agents or automation work on a project
+- **Source:** Learned in project work
+- **Applies to:** agents and automation; the human, who releases
+- **Applies when:** a change is ready to be committed, pushed, published or released
+- **Applies where:** version control and release tools
 - **Status:** Accepted
 
 ## Practice

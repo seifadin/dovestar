@@ -5,7 +5,10 @@
     "file": "0001-checks-run-by-hooks.md",
     "priority": "Core",
     "category": "tooling",
+    "source": "Common engineering practice (git hooks, continuous integration)",
+    "appliesTo": "the team and its tools",
     "appliesWhen": "a project has checks that must pass before work is shared",
+    "appliesWhere": "the repository, on commit and push",
     "status": "Accepted"
   },
   {
@@ -14,7 +17,10 @@
     "file": "0002-guards-never-loosened.md",
     "priority": "Core",
     "category": "testing",
+    "source": "Learned in project work",
+    "appliesTo": "whoever changes the project, people and agents",
     "appliesWhen": "a project has tests, linters or other guards",
+    "appliesWhere": "the repository: tests, linters, allow-lists and their settings",
     "status": "Accepted"
   },
   {
@@ -23,7 +29,10 @@
     "file": "0003-planted-case-per-guard.md",
     "priority": "Core",
     "category": "testing",
+    "source": "Learned in project work; akin to mutation testing",
+    "appliesTo": "whoever writes a check, a guard or an audit rule",
     "appliesWhen": "a project writes its own checks, guards or audit rules",
+    "appliesWhere": "the repository's tests",
     "status": "Accepted"
   },
   {
@@ -32,7 +41,10 @@
     "file": "0004-independent-review.md",
     "priority": "Core",
     "category": "review",
+    "source": "Code review, the four-eyes principle",
+    "appliesTo": "the author of a change and a fresh reviewer",
     "appliesWhen": "any change is about to be shared",
+    "appliesWhere": "wherever changes are reviewed (a review step, a pull request)",
     "status": "Accepted"
   },
   {
@@ -41,7 +53,10 @@
     "file": "0005-secrets-out-of-the-repository.md",
     "priority": "Core",
     "category": "security",
+    "source": "The Twelve-Factor App (configuration in the environment)",
+    "appliesTo": "everyone with access to the project",
     "appliesWhen": "a project uses keys, tokens or passwords",
+    "appliesWhere": "the repository, environment files and secret stores",
     "status": "Accepted"
   },
   {
@@ -50,7 +65,10 @@
     "file": "0006-the-human-releases.md",
     "priority": "Core",
     "category": "release",
-    "appliesWhen": "agents or automation work on a project",
+    "source": "Learned in project work",
+    "appliesTo": "agents and automation; the human, who releases",
+    "appliesWhen": "a change is ready to be committed, pushed, published or released",
+    "appliesWhere": "version control and release tools",
     "status": "Accepted"
   },
   {
@@ -59,7 +77,10 @@
     "file": "0007-projects-self-contained.md",
     "priority": "Core",
     "category": "process",
+    "source": "Learned in project work",
+    "appliesTo": "people and tools that work on more than one project",
     "appliesWhen": "more than one project is worked on with the same tools or by the same people",
+    "appliesWhere": "each project's files, rules and records",
     "status": "Accepted"
   },
   {
@@ -68,16 +89,22 @@
     "file": "0008-decision-records.md",
     "priority": "Recommended",
     "category": "docs",
+    "source": "Architecture decision records (Michael Nygard)",
+    "appliesTo": "whoever makes a design or process decision",
     "appliesWhen": "a project makes design or process decisions that later work must respect",
+    "appliesWhere": "the project's decision records",
     "status": "Accepted"
   },
   {
     "number": "0009",
-    "title": "One place per fact",
-    "file": "0009-one-place-per-fact.md",
-    "priority": "Recommended",
-    "category": "docs",
-    "appliesWhen": "a project keeps documentation, configuration or rules in more than one file",
+    "title": "One source for everything",
+    "file": "0009-one-source-for-everything.md",
+    "priority": "Core",
+    "category": "process",
+    "source": "“Don't repeat yourself” (The Pragmatic Programmer)",
+    "appliesTo": "whoever adds anything to the project, people and agents",
+    "appliesWhen": "anything is added to a project: code, a rule, a document, a setting, data, or similar",
+    "appliesWhere": "the whole project: code, documents, configuration, records",
     "status": "Accepted"
   },
   {
@@ -86,7 +113,10 @@
     "file": "0010-generated-files-checked.md",
     "priority": "Recommended",
     "category": "tooling",
+    "source": "Learned in project work",
+    "appliesTo": "whoever changes a generated file or the script that writes it",
     "appliesWhen": "a project commits files written by a script",
+    "appliesWhere": "the repository, its hooks and tests",
     "status": "Accepted"
   },
   {
@@ -95,16 +125,22 @@
     "file": "0011-before-and-after-for-visible-changes.md",
     "priority": "Situational",
     "category": "review",
+    "source": "Visual regression testing",
+    "appliesTo": "whoever makes the change and whoever reviews it",
     "appliesWhen": "a change can alter what users see",
+    "appliesWhere": "the interface, in every language and text direction the project supports",
     "status": "Accepted"
   },
   {
     "number": "0012",
     "title": "A check's whole output is read",
     "file": "0012-read-the-whole-output.md",
-    "priority": "Recommended",
+    "priority": "Core",
     "category": "tooling",
+    "source": "Learned in project work",
+    "appliesTo": "whoever runs or judges a check, people and agents",
     "appliesWhen": "a project runs checks (tests, linters, validators, audits) whose output can hold warnings or notes beside the verdict",
+    "appliesWhere": "wherever checks run: locally, in hooks, in pipelines",
     "status": "Accepted"
   },
   {
@@ -113,16 +149,46 @@
     "file": "0013-scope-line-first.md",
     "priority": "Core",
     "category": "process",
-    "appliesWhen": "an assistant or agent acts on instructions from a person",
+    "source": "Learned in project work",
+    "appliesTo": "an assistant or agent acting for a person",
+    "appliesWhen": "a request is about to be acted on",
+    "appliesWhere": "the conversation",
     "status": "Accepted"
   },
   {
     "number": "0014",
-    "title": "Ready and done: open points settle first",
+    "title": "Definition of Ready (DoR) and Definition of Done (DoD)",
     "file": "0014-ready-and-done.md",
     "priority": "Core",
     "category": "process",
-    "appliesWhen": "work is agreed in conversation and handed over in steps",
+    "source": "the Scrum Guide's Definition of Done, and the Definition of Ready commonly used with it",
+    "appliesTo": "the work owner and everyone doing the work, people and agents",
+    "appliesWhen": "work is agreed, started, and handed over",
+    "appliesWhere": "the project's profile, the conversation, and the work's open-points list",
+    "status": "Accepted"
+  },
+  {
+    "number": "0015",
+    "title": "Checks scaled to risk",
+    "file": "0015-checks-scaled-to-risk.md",
+    "priority": "Core",
+    "category": "process",
+    "source": "Risk-based testing (ISO/IEC/IEEE 29119)",
+    "appliesTo": "whoever plans and runs the checks",
+    "appliesWhen": "a change is checked before it is handed over",
+    "appliesWhere": "the checks before a change is handed over: tests, reviews, audits",
+    "status": "Accepted"
+  },
+  {
+    "number": "0016",
+    "title": "Describe with 6W1H",
+    "file": "0016-describe-with-6w1h.md",
+    "priority": "Core",
+    "category": "process",
+    "source": "the \"Five Ws\" of journalism and inquiry, with Whom and How (6W1H)",
+    "appliesTo": "whoever writes something others act on, people and agents",
+    "appliesWhen": "anything is written for others to act on: work, a card, a brief, a plan, a handoff, a request, or similar",
+    "appliesWhere": "wherever such things are written: the conversation, the repository, briefs and records",
     "status": "Accepted"
   }
 ]

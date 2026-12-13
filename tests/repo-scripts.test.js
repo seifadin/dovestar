@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, copyFileSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, copyFileSync, readFileSync, readdirSync, existsSync, symlinkSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -144,4 +144,150 @@ test('style check: a planted long line fails it; without the tools it fails and 
     assert.equal(bare.status, 1);
   }
   if (bare.stdout.includes('Missing')) assert.match(bare.stdout, /pip install -r requirements-dev\.txt/);
+});
+
+test('commit hook: unstaged or untracked record and card edits stop the commit before anything is generated', () => {
+  const dir = tempDir('dovestar-precommit-');
+  const git = (...a) => spawnSync('git', a, { cwd: dir, encoding: 'utf8' });
+  git('init', '-q');
+  mkdirSync(join(dir, 'scripts'));
+  for (const file of ['pre-commit-hook.sh', 'check-names.sh', 'common.sh']) copyFileSync(join(REPO, 'scripts', file), join(dir, 'scripts', file));
+  // records.js stands in for the real one and leaves a mark when it runs; the docs tools are stand-ins that pass
+  const standIn = "const fs = require('fs'); fs.writeFileSync('generated', ''); fs.writeFileSync('practices/index.json', String(Date.now())); fs.writeFileSync('plugin/skills/plan/references/practices/0001-a.md', String(Date.now()));\n";
+  writeFileSync(join(dir, 'scripts', 'records.js'), standIn);
+  writeFileSync(join(dir, 'package.json'), '{"type":"commonjs"}\n');
+  mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
+  for (const tool of ['markdownlint-cli2', 'markdown-link-check']) writeFileSync(join(dir, 'node_modules', '.bin', tool), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  for (const f of ['docs/adr/README.md', 'practices/README.md', 'practices/index.json', 'practices/0001-a.md']) {
+    mkdirSync(join(dir, f, '..'), { recursive: true });
+    writeFileSync(join(dir, f), 'staged\n');
+  }
+  mkdirSync(join(dir, 'plugin', 'skills', 'plan', 'references', 'practices'), { recursive: true });
+  git('add', 'docs', 'practices');
+  const run = () => sh(dir, 'scripts/pre-commit-hook.sh');
+
+  writeFileSync(join(dir, 'practices', '0001-a.md'), 'not staged\n');
+  let r = run();
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /Unstaged, untracked or hidden changes in the records or cards/);
+  assert.equal(existsSync(join(dir, 'generated')), false, 'generated before the stop');
+
+  writeFileSync(join(dir, 'practices', '0001-a.md'), 'staged\n');
+  writeFileSync(join(dir, 'practices', '0002-new.md'), 'untracked\n');
+  r = run();
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /Unstaged, untracked or hidden changes/);
+  assert.equal(existsSync(join(dir, 'generated')), false, 'generated before the stop');
+
+  rmSync(join(dir, 'practices', '0002-new.md'));
+  writeFileSync(join(dir, '.gitignore'), 'practices/*.tmp\n');
+  git('add', '.gitignore');
+  writeFileSync(join(dir, 'practices', 'x.tmp'), 'ignored\n');
+  r = run();
+  assert.equal(r.status, 1, 'an ignored file in the records counts too');
+  rmSync(join(dir, 'practices', 'x.tmp'));
+
+  // a staged generated file alone (no card staged) starts the records step too
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
+  writeFileSync(join(dir, 'docs', 'adr', 'README.md'), 'regenerated\n');
+  git('add', 'docs');
+  writeFileSync(join(dir, 'practices', '0001-a.md'), 'edited, not staged\n');
+  r = run();
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.equal(existsSync(join(dir, 'generated')), false, 'generated before the stop');
+  writeFileSync(join(dir, 'practices', '0001-a.md'), 'staged\n');
+
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'docs');
+  // an unstaged hand edit in the bundle or in docs/adr stops it too
+  for (const f of ['plugin/skills/plan/references/practices/0001-a.md', 'docs/adr/0001-x.md']) {
+    writeFileSync(join(dir, f), 'hand edit\n');
+    git('add', f);
+    writeFileSync(join(dir, f), 'hand edit, not staged\n');
+    r = run();
+    assert.equal(r.status, 1, `${f}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /Unstaged, untracked or hidden changes/, f);
+    git('rm', '-q', '--cached', '-f', f);
+    rmSync(join(dir, f));
+  }
+
+  // a card moved out of the folder, or a card with a non-ASCII name, starts the records step
+  mkdirSync(join(dir, 'elsewhere'));
+  git('mv', 'practices/0001-a.md', 'elsewhere/x.txt');
+  r = run();
+  assert.match(r.stdout, /Indexes and bundled cards written and added/, 'a move out of the folder');
+  git('mv', 'elsewhere/x.txt', 'practices/0001-a.md');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'back');
+  rmSync(join(dir, 'generated'), { force: true });
+  // a card whose name git would quote, and a card turned into a link, start it too
+  for (const make of [
+    () => { writeFileSync(join(dir, 'practices', '0003-say-"no".md'), 'new\n'); git('add', 'practices'); },
+    () => { rmSync(join(dir, 'practices', '0001-a.md')); symlinkSync('README.md', join(dir, 'practices', '0001-a.md')); git('add', 'practices'); },
+  ]) {
+    make();
+    r = run();
+    assert.match(r.stdout, /Indexes and bundled cards written and added/, r.stdout);
+    git('reset', '-q', '--', 'practices');
+    git('checkout', '-q', '--', 'practices');
+    git('clean', '-qf', '--', 'practices');
+  }
+  // a staged name holding a line break stops the commit before anything is generated
+  rmSync(join(dir, 'generated'), { force: true });
+  writeFileSync(join(dir, 'practices', '0004-a\nb.md'), 'new\n');
+  git('add', 'practices');
+  r = run();
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /holds a line break/);
+  assert.equal(existsSync(join(dir, 'generated')), false, 'generated before the stop');
+  git('reset', '-q', '--', 'practices');
+  rmSync(join(dir, 'practices', '0004-a\nb.md'));
+
+  writeFileSync(join(dir, 'practices', '0002-café.md'), 'new\n');
+  git('add', 'practices/0002-café.md');
+  r = run();
+  assert.match(r.stdout, /Indexes and bundled cards written and added/);
+  assert.equal(existsSync(join(dir, 'generated')), true);
+  // what it wrote is added to the commit
+  const staged = git('diff', '--cached', '--name-only').stdout;
+  assert.match(staged, /^practices\/index\.json$/m);
+  assert.match(staged, /^plugin\/skills\/plan\/references\/practices\/0001-a\.md$/m);
+
+  // a card git is told not to look at stops it, even unedited (only the mark can be seen then)
+  for (const mark of ['skip-worktree', 'assume-unchanged']) {
+    git('update-index', `--${mark}`, 'practices/0001-a.md');
+    r = run();
+    assert.equal(r.status, 1, `${mark}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /hidden changes/, mark);
+    git('update-index', `--no-${mark}`, 'practices/0001-a.md');
+  }
+
+  // a card stored with CRLF, under autocrlf, is clean: no false stop
+  writeFileSync(join(dir, 'docs', 'adr', '0002-crlf.md'), 'one\r\ntwo\r\n');
+  git('add', 'docs/adr/0002-crlf.md');
+  git('config', 'core.autocrlf', 'true');
+  r = run();
+  assert.doesNotMatch(r.stdout, /hidden changes/, `CRLF card: ${r.stdout}`);
+  git('config', '--unset', 'core.autocrlf');
+  git('rm', '-q', '--cached', '-f', 'docs/adr/0002-crlf.md');
+  rmSync(join(dir, 'docs', 'adr', '0002-crlf.md'));
+  // an edit that keeps size and time is still seen, whatever the user's stat settings
+  git('config', 'core.trustctime', 'false');
+  git('config', 'core.checkStat', 'minimal');
+  const card1 = join(dir, 'practices', '0001-a.md');
+  const past = new Date(Date.now() - 3600 * 1000);   // well before the index was written, so git trusts the stat
+  utimesSync(card1, past, past);
+  git('update-index', '--refresh');
+  writeFileSync(card1, 'STAGED\n');
+  utimesSync(card1, past, past);
+  r = run();
+  assert.equal(r.status, 1, `same-size edit: ${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /hidden changes/, 'same-size edit');
+  writeFileSync(card1, 'staged\n');   // git checkout would trust the unchanged stat and leave the edit in place
+  git('config', '--unset', 'core.trustctime');
+  git('config', '--unset', 'core.checkStat');
+
+  // records.js failing stops the commit
+  writeFileSync(join(dir, 'scripts', 'records.js'), "console.error('bad card'); process.exit(1);\n");
+  r = run();
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /can't be indexed/);
 });
