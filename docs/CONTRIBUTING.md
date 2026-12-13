@@ -8,6 +8,7 @@ Needs Node 22 or later, `python3`, `git` and `bash`.
 
 ```sh
 npm ci
+python3 -m pip install -r requirements-dev.txt
 printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts/pre-commit-hook.sh" "$@"\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
 printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts/commit-msg-hook.sh" "$@"\n' > .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
 printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts/pre-push-hook.sh" "$@"\n' > .git/hooks/pre-push && chmod +x .git/hooks/pre-push
@@ -22,17 +23,19 @@ If you work on other projects, list their names in `.git/info/dovestar-blocked-n
 | `npm test` | The indexes' check and every test |
 | `npm run indexes` | Writes the generated indexes (the commit hook does this too) |
 | `npm run lint:docs` | markdownlint over the hand-written Markdown |
+| `npm run lint:style` | ruff over the plugin's Python (`ruff.toml`) and shellcheck at its strictest over every shell script |
+| `npm run check` | Everything the push hook runs: the tests, markdownlint, the style check, the names check over every file and the plugin's validation |
 | `npm run package` | Builds `dist/dovestar.plugin` |
 
 ## Checks
 
-Every check runs from the git hooks; a failure stops the commit or the push.
+Every check runs from the git hooks; a failure prints its whole output and stops the commit or the push.
 
 | Hook | Runs |
 |---|---|
-| commit-msg | commitlint (`.commitlintrc.json`): `type(scope): subject`, header at most 100 characters. Types: feat, fix, docs, refactor, test, build, chore. Scopes: plugin, practices, docs, repo |
+| commit-msg | commitlint: `type(scope): subject`, with the types, scopes and header length in `.commitlintrc.json` |
 | pre-commit | The names check; for a staged record or card, the indexes (written and added); for staged Markdown, markdownlint and the in-repo link check; for staged plugin, scripts or tests files, the tests |
-| pre-push | The tests, markdownlint and the names check over every file; `claude plugin validate` on the plugin and the marketplace when `claude` is installed, read in full: any warning or undeclared host stops the push (`scripts/check-plugin.sh`) |
+| pre-push | `npm run check`: the tests, markdownlint, ruff and shellcheck (`scripts/check-style.sh`, tools pinned in `requirements-dev.txt`), and the names check over every file; `claude plugin validate` on the plugin and the marketplace when `claude` is installed, read in full: any warning or undeclared host stops the push (`scripts/check-plugin.sh`) |
 
 A guard is never loosened to get a change through, and every guard has a planted case in the tests: a case it must catch and one it must let through.
 
@@ -55,7 +58,7 @@ A guard is never loosened to get a change through, and every guard has a planted
 
 - **Date:** YYYY-MM-DD
 - **Status:** Proposed | Accepted | Deprecated | Superseded by [NNNN](NNNN-title.md)
-- **Topic:** plugin | practices | docs | repo
+- **Topic:** one of the commit scopes in .commitlintrc.json
 
 ## Context
 ## Decision

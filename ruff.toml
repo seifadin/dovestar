@@ -1,0 +1,13 @@
+# Style for the plugin's Python scripts (scripts/check-style.sh runs it).
+line-length = 120
+target-version = "py39"
+
+[lint]
+select = ["E", "W", "F", "B", "UP", "SIM", "PL", "RUF", "I", "PIE", "FURB", "ISC", "TRY", "BLE"]
+
+[lint.per-file-ignores]
+# Each hook's last-resort safety net catches every error on purpose: the profile's Accepted warnings
+# say why, and the tests fail if it ever fires on a normal case.
+"plugin/scripts/release_guard.py" = ["BLE001"]
+"plugin/scripts/delivery_gate.py" = ["BLE001"]
+"plugin/scripts/prompt_reminder.py" = ["BLE001"]

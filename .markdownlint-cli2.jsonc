@@ -1,4 +1,5 @@
-// The hand-written Markdown markdownlint checks (the commit hook runs it when a .md file is staged).
+// The hand-written Markdown markdownlint checks (the commit hook runs it when a .md file is staged;
+// the push hook and `npm run lint:docs` always).
 // Left out: the generated indexes and the installed packages.
 {
   "config": {

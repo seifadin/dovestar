@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { problems, outputs, records } from '../scripts/records.js';
+import { problems, outputs, records, KINDS } from '../scripts/records.js';
 
 for (const kind of ['adr', 'practices']) {
   test(`every ${kind} record is readable`, () => {
@@ -31,8 +31,7 @@ const card = (over = {}) => ({
   text: '\n## Practice\n\n## Why\n\n## How to check\n', ...over,
 });
 
-test('the decision-record template in CONTRIBUTING.md matches the fields the index checks', async () => {
-  const { KINDS } = await import('../scripts/records.js');
+test('the decision-record template in CONTRIBUTING.md matches the fields the index checks', () => {
   const text = readFileSync(new URL('../docs/CONTRIBUTING.md', import.meta.url), 'utf8');
   const template = text.slice(text.indexOf('## Decision records'), text.indexOf('## Practice cards'));
   for (const field of Object.keys(KINDS.adr.fields)) assert.match(template, new RegExp(`\\*\\*${field}:\\*\\*`));

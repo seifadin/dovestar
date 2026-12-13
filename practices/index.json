@@ -111,18 +111,18 @@
     "number": "0013",
     "title": "The scope is stated before acting",
     "file": "0013-scope-line-first.md",
-    "priority": "Recommended",
+    "priority": "Core",
     "category": "process",
     "appliesWhen": "an assistant or agent acts on instructions from a person",
-    "status": "Proposed"
+    "status": "Accepted"
   },
   {
     "number": "0014",
     "title": "Ready and done: open points settle first",
     "file": "0014-ready-and-done.md",
-    "priority": "Recommended",
+    "priority": "Core",
     "category": "process",
     "appliesWhen": "work is agreed in conversation and handed over in steps",
-    "status": "Proposed"
+    "status": "Accepted"
   }
 ]

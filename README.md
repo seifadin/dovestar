@@ -10,11 +10,11 @@ Small work runs in one session wearing every role; large work spreads the roles 
 
 | Folder | What it holds |
 |---|---|
-| [`plugin/`](plugin/README.md) | The plugin: its skills, agents, hook and scripts. How to use it is in its own readme |
+| [`plugin/`](plugin/README.md) | The plugin: its skills, agents, hooks and scripts. How to use it is in its own readme |
 | [`practices/`](practices/README.md) | The library of practices: short cards of proven ways of working, which the plugin searches |
 | [`docs/`](docs/ARCHITECTURE.md) | How Dovestar is built ([ARCHITECTURE.md](docs/ARCHITECTURE.md)), how to work on it ([CONTRIBUTING.md](docs/CONTRIBUTING.md)), and why it is the way it is ([decision records](docs/adr/README.md)) |
-| `tests/` | The tests for the plugin's hook and audit script, the records and the plugin's files |
-| `scripts/` | The repository's git hooks, the index generator and the packaging script |
+| `tests/` | The tests for the plugin's hooks, its shell reading and audit script, the records, the plugin's files and the repository's scripts |
+| `scripts/` | The repository's git hooks, the names, plugin and style checks, the index generator and the packaging script |
 
 ## Install
 

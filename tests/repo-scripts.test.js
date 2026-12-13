@@ -1,20 +1,28 @@
 // The repository's own guards and packaging: the names check, the commit-message check and the
 // packaged plugin, each with a case it must catch and one it must let through (practice 0003).
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, copyFileSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, copyFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+const made = [];
+after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
 
 const REPO = join(import.meta.dirname, '..');
 const sh = (cwd, ...args) => spawnSync('bash', args, { cwd, encoding: 'utf8' });
 
 function namesRepo(list) {
-  const dir = mkdtempSync(join(tmpdir(), 'dovestar-names-'));
+  const dir = tempDir('dovestar-names-');
   spawnSync('git', ['init', '-q'], { cwd: dir });
   mkdirSync(join(dir, 'scripts'));
-  copyFileSync(join(REPO, 'scripts', 'check-names.sh'), join(dir, 'scripts', 'check-names.sh'));
+  for (const file of ['check-names.sh', 'common.sh']) copyFileSync(join(REPO, 'scripts', file), join(dir, 'scripts', file));
   if (list !== undefined) writeFileSync(join(dir, '.git', 'info', 'dovestar-blocked-names'), list);
   const stage = (file, text) => {
     writeFileSync(join(dir, file), text);
@@ -57,7 +65,7 @@ test('names check --all: finds a name in a committed file', () => {
 });
 
 test('commit message: a valid header passes; an unknown scope or a long header fails', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'dovestar-msg-'));
+  const dir = tempDir('dovestar-msg-');
   const message = (text) => {
     const file = join(dir, 'MSG');
     writeFileSync(file, `${text}\n`);
@@ -70,7 +78,7 @@ test('commit message: a valid header passes; an unknown scope or a long header f
 });
 
 test('packaging: the plugin, the license and the accepted Core cards only', () => {
-  const out = mkdtempSync(join(tmpdir(), 'dovestar-pkg-'));
+  const out = tempDir('dovestar-pkg-');
   const r = sh(REPO, 'scripts/package-plugin.sh', out);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const list = spawnSync('python3', ['-c', 'import sys,zipfile;print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))', join(out, 'dovestar.plugin')], { encoding: 'utf8' }).stdout.split('\n');
@@ -88,7 +96,7 @@ test('packaging: the plugin, the license and the accepted Core cards only', () =
 const CLEAN = ['Validating plugin manifest: x', 'Hosts: raw.githubusercontent.com (declared)', 'Hosts not read for: hooks (1), skills (5)',
   '√ These checks found nothing to report', 'i Advice (does not change the verdict):', '  > README.md: This README has no line that installs "dovestar" from a marketplace.', '√ Validation passed'].join('\n');
 function judge(text) {
-  const file = join(mkdtempSync(join(tmpdir(), 'dovestar-validate-')), 'out.txt');
+  const file = join(tempDir('dovestar-validate-'), 'out.txt');
   writeFileSync(file, `${text}\n`);
   return sh(REPO, 'scripts/check-plugin.sh', '--output', file).status;
 }
@@ -115,4 +123,25 @@ test('plugin validation: with two outputs (plugin and marketplace), every verdic
 test('plugin validation: the verdict mark may differ by terminal, and advice may say "error"', () => {
   assert.equal(judge(CLEAN.replace('√ Validation passed', '✔ Validation passed')), 0);
   assert.equal(judge(CLEAN.replace('from a marketplace.', 'from a marketplace; an error-free install.')), 0);
+});
+
+test('style check: a planted long line fails it; without the tools it fails and says how to install them', () => {
+  const dir = tempDir('dovestar-style-');
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  mkdirSync(join(dir, 'scripts'));
+  mkdirSync(join(dir, 'plugin', 'scripts'), { recursive: true });
+  copyFileSync(join(REPO, 'scripts', 'check-style.sh'), join(dir, 'scripts', 'check-style.sh'));
+  copyFileSync(join(REPO, 'ruff.toml'), join(dir, 'ruff.toml'));
+  writeFileSync(join(dir, 'plugin', 'scripts', 'planted.py'), `X = "${'x'.repeat(130)}"\n`);
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  const bare = spawnSync('bash', ['scripts/check-style.sh'], { cwd: dir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
+  const tools = spawnSync('bash', ['-c', 'command -v ruff && command -v shellcheck'], { encoding: 'utf8' }).status === 0;
+  if (tools) {
+    const r = spawnSync('bash', ['scripts/check-style.sh'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /E501/);
+  } else {
+    assert.equal(bare.status, 1);
+  }
+  if (bare.stdout.includes('Missing')) assert.match(bare.stdout, /pip install -r requirements-dev\.txt/);
 });

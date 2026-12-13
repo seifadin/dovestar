@@ -1,18 +1,26 @@
 // The plugin's audit script (plugin/scripts/audit.sh): each check catches a planted case and lets a
 // clean one through (practice 0003). The planted text is assembled at run time, so this file itself
 // never trips the audit when Dovestar's own changes are audited.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
+
+const made = [];
+after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
 
 const AUDIT = join(import.meta.dirname, '..', 'plugin', 'scripts', 'audit.sh');
 const j = (...parts) => parts.join('');
 
 function repo(files) {
-  const dir = mkdtempSync(join(tmpdir(), 'dovestar-audit-'));
+  const dir = tempDir('dovestar-audit-');
   const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
   git('init', '-q');
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');

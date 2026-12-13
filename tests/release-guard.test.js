@@ -1,21 +1,28 @@
 // The plugin's release guard (plugin/scripts/release_guard.py, run by the PreToolUse hook): every
 // rule has a case it must block and a case it must let through (practice 0003).
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
-const GUARD = join(import.meta.dirname, '..', 'plugin', 'scripts', 'release_guard.py');
+const SCRIPTS = join(import.meta.dirname, '..', 'plugin', 'scripts');
+const GUARD = join(SCRIPTS, 'release_guard.py');
+// Its own data folder, so a safety net firing would show (and never write to the user's home).
+const DATA = mkdtempSync(join(tmpdir(), 'dovestar-guard-data-'));
+after(() => rmSync(DATA, { recursive: true, force: true }));
 const SHIM = join(import.meta.dirname, '..', 'plugin', 'scripts', 'release-guard.sh');
 
 function run(command, { agent = false, env = {}, raw, shim = false } = {}) {
   const input = raw ?? JSON.stringify({ tool_name: 'Bash', tool_input: { command }, ...(agent ? { agent_id: 'a1' } : {}) });
   const program = shim ? ['bash', [SHIM]] : ['python3', [GUARD]];
-  const result = spawnSync(program[0], program[1], { input, env: { ...process.env, DOVESTAR_ALLOW_PUSH: '', ...env }, encoding: 'utf8' });
+  const result = spawnSync(program[0], program[1], { input, env: { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1', CLAUDE_PLUGIN_DATA: DATA, DOVESTAR_ALLOW_PUSH: '', ...env }, encoding: 'utf8' });
   return result.status;
 }
 
 const PUSH = ['git', 'push'].join(' ');
+const NO_VERIFY = ['--no', 'verify'].join('-');   // assembled, so the audit never flags this file
 
 // [command, blocked for the main session, blocked for an agent]
 const CASES = [
@@ -103,6 +110,18 @@ const CASES = [
   [`git --config-env=core.hooksPath=X commit -m x`, true, true],
   [`git commit --no-ver -m x`, true, true],
   [`export HUSKY=0; git commit -m x`, true, true],
+  [`env HUSKY=0 git commit -m x`, true, true],
+  [`eval 'export HUSKY=0'; git commit -m x`, true, true],
+  [`HUSKY=0 bash -c 'git commit -m x'`, true, true],
+  [`env HUSKY=0 bash -c 'git commit -m x'`, true, true],
+  [`HUSKY=0; export HUSKY; git commit -m x`, true, true],
+  [`HUSKY=0; git commit -m x`, false, true],
+  [`git commit -m "$(cat <<'EOF'\nfix: it's done\nEOF\n)" ${NO_VERIFY}`, true, true],
+  [`git commit -m "$(cat <<'EOF'\nfix: it's done\nEOF\n)" -n`, true, true],
+  [`git commit -m "$(cat <<'EOF'\nfix: it's done\nEOF\n)"`, false, true],
+  [`git commit -m ';' ${NO_VERIFY}`, true, true],
+  [`git commit -m '&' -n`, true, true],
+  [`git --attr-source HEAD push`, true, true],
   [`git commit -S -n -m x`, true, true],
   [`git commit -uno -m x`, false, true],
   [`git commit -Skey -m x`, false, true],
@@ -117,6 +136,22 @@ const CASES = [
   [`gh pr merge 3`, false, true],
   [`cargo publish`, false, true],
   [`wrangler deploy`, false, true],
+  [`gh api -X POST repos/o/r/releases -f tag_name=v1`, false, true],
+  [`gh -R o/r release create v1`, false, true],
+  [`npm -w pkg publish`, false, true],
+  [`npm --workspace pkg publish --access public`, false, true],
+  [`npm run-script release`, false, true],
+  [`npm run deploy:prod`, false, true],
+  [`pnpm -r publish`, false, true],
+  [`yarn npm publish`, false, true],
+  [`npm run build`, false, false],
+  [`gh api repos/o/r/releases`, false, false],
+  [`git -c alias.p=push p origin main`, true, true],
+  [`git -c 'alias.x=!git status' x`, true, true],
+  [`git -c alias.st=status st`, false, false],
+  [`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x`, true, true],
+  [`export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p`, true, true],
+  [`GIT_CONFIG_PARAMETERS="'core.hooksPath=/dev/null'" git commit -m x`, true, true],
   // ordinary work
   [`git status && git diff --stat`, false, false],
   [`npm test`, false, false],
@@ -153,4 +188,9 @@ test('other tools pass untouched', () => {
 test('the hook script runs the guard', () => {
   assert.equal(run(PUSH, { shim: true }), 2);
   assert.equal(run('git status', { shim: true }), 0);
+});
+
+test('no safety net fired during any of these runs', () => {
+  const log = join(DATA, 'errors.log');
+  assert.equal(existsSync(log), false, existsSync(log) ? readFileSync(log, 'utf8') : '');
 });

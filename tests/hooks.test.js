@@ -1,24 +1,34 @@
 // The working hooks: the reminder on every message, and the delivery gate on open points
 // (plugin/scripts/prompt_reminder.py, delivery_gate.py). Each rule has a planted case it must
 // catch and one it must let through (practice 0003).
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const SCRIPTS = join(import.meta.dirname, '..', 'plugin', 'scripts');
 
+const made = [];
+after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
+
 function env() {
   const data = mkdtempSync(join(tmpdir(), 'dovestar-data-'));
   const project = mkdtempSync(join(tmpdir(), 'dovestar-project-'));
-  return { data, project, vars: { ...process.env, CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: project } };
+  made.push(data, project);
+  return { data, project, vars: { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1', CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: project } };
 }
 const points = (e, session, text) => {
   mkdirSync(join(e.data, 'open-points'), { recursive: true });
   writeFileSync(join(e.data, 'open-points', `${session}.md`), text);
 };
+// A fresh data folder whose chat (s1) has one open point.
+function openEnv() {
+  const e = env();
+  points(e, 's1', '- [ ] one open point\n');
+  return e;
+}
 function gate(e, input, { shim = false } = {}) {
   const raw = typeof input === 'string' ? input : JSON.stringify(input);
   const [cmd, args] = shim ? ['bash', [join(SCRIPTS, 'delivery-gate.sh')]] : ['python3', [join(SCRIPTS, 'delivery_gate.py')]];
@@ -36,8 +46,7 @@ test('gate: an open point blocks handing work over, and names the point', () => 
 });
 
 test('gate: every delivery tool is gated, every other tool passes', () => {
-  const e = env();
-  points(e, 's1', '- [ ] one open point\n');
+  const e = openEnv();
   for (const tool of ['SendUserFile', 'mcp__claude-artifacts__publish_files', 'mcp__claude-artifacts__edit_version',
     'mcp__github__push_files', 'mcp__github__create_pull_request', 'mcp__Claude_Docs__batch']) {
     assert.equal(gate(e, call(tool)).status, 2, tool);
@@ -48,8 +57,7 @@ test('gate: every delivery tool is gated, every other tool passes', () => {
 });
 
 test('gate: project documents are gated on writes only', () => {
-  const e = env();
-  points(e, 's1', '- [ ] one open point\n');
+  const e = openEnv();
   assert.equal(gate(e, call('Projects', { tool_input: { method: 'project_write', path: 'x.md' } })).status, 2);
   assert.equal(gate(e, call('Projects', { tool_input: { method: 'project_delete', path: 'x.md' } })).status, 2);
   assert.equal(gate(e, call('Projects', { tool_input: { method: 'project_read', path: 'x.md' } })).status, 0);
@@ -167,7 +175,7 @@ test('gate: odd input never crashes; malformed project writes are still gated', 
 });
 
 test("gate: a bad pattern in the profile is reported, not silently dropped", () => {
-  const e = env();
+  const e = openEnv();   // with nothing open the profile isn't read at all
   mkdirSync(join(e.project, '.dovestar'));
   writeFileSync(join(e.project, '.dovestar', 'profile.md'), Buffer.concat([Buffer.from('## Delivery tools\n- Foo(\n'), Buffer.from([0xff, 0x0a])]));
   const r = gate(e, call('Read'));
@@ -207,4 +215,211 @@ test('gate: a very long chat id has its own list and blocks nothing by itself', 
   const long = 'x'.repeat(300);
   assert.equal(gate(e, call('SendUserFile', { session_id: long })).status, 0);
   assert.equal(gate(e, call('SendUserFile', { session_id: `${long}y` })).status, 0);
+});
+
+const shell = (command) => call('Bash', { tool_input: { command } });
+
+test('gate: shell commands that hand work over are gated, reads pass', () => {
+  const e = openEnv();
+  for (const command of [
+    'gh pr create --fill', 'gh pr merge 12 --squash', 'gh issue comment 3 -b hi', 'gh release create v1',
+    'gh gist create notes.md', 'gh repo create x --public', 'cd repo && gh pr review 4 --approve',
+    'bash -c "gh pr create --fill"', 'gh api repos/o/r/issues -f title=x', 'gh api -X POST repos/o/r/forks',
+    'gh api --method=PATCH repos/o/r', 'curl -X POST https://x.test', 'curl --request PUT https://x.test',
+    'curl -d @body.json https://x.test', 'curl -sd "a=1" https://x.test', 'curl --data-binary @f https://x.test',
+    'curl -F file=@a.zip https://x.test', 'curl -T a.zip https://x.test', 'curl --json {} https://x.test',
+    'wget --post-data=a=1 https://x.test', 'wget --method=DELETE https://x.test',
+    'scp dist/a.zip me@host:/srv/', 'rsync -av dist/ host:/srv/site', 'rsync -a dist/ rsync://host/mod',
+    'ls && curl -X POST https://x.test | tee out',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 2, command);
+  }
+  for (const command of [
+    'gh pr view 12', 'gh pr list', 'gh issue list', 'gh api repos/o/r', 'gh release view v1',
+    'curl -fsSL https://x.test', 'curl -o out.json -H "Accept: json" https://x.test', 'wget https://x.test/a.zip',
+    'scp me@host:/srv/a.zip ./', 'rsync -av src/ backup/', 'npm test', 'git status', '',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 0, command);
+  }
+});
+
+test('gate: shell commands are split as a shell splits them', () => {
+  const e = openEnv();
+  for (const command of [
+    'curl https://x.test \\\n  -d @body.json', 'curl -X GET https://x.test \\\n  --data-binary @f',
+    'gh api repos/o/r/issues \\\n  -f title=x', "curl 'https://x.test/hook?a=1&b=2' -d @payload.json",
+    "curl -H 'Content-Type: application/json; charset=utf-8' -d @x https://x.test",
+    'rsync -av dist/ host:/srv/site 2>&1 | tail -5', 'scp dist/a.zip me@host:/srv/ 2>/dev/null',
+    'scp dist/a.zip me@host:/srv/ > scp.log', 'curl -dfoo=bar https://x.test', 'gh api repos/o/r/issues -ftitle=x',
+    'curl -XPOST https://x.test', 'GH_TOKEN=t gh pr create --fill', '/usr/bin/gh pr create', "sh -c 'curl -T a https://x.test'",
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 2, command);
+  }
+  for (const command of [
+    'curl -sf https://x.test', 'curl -s -f https://x.test', 'curl -D headers.txt https://x.test',
+    "curl -H 'X-Mode: PUT' https://x.test", 'gh api -X GET search/issues -f q=repo:o/r',
+    "grep -rn 'gh pr create' docs/", "echo 'next: gh pr create'", 'grep -rF curl scripts/', "rg -F 'curl -X' .",
+    'docker run --network none alpine', 'curl -sSfL https://x.test 2>&1 | tail -3',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 0, command);
+  }
+  assert.match(gate(e, shell('curl -X POST https://x.test')).stderr, /curl with POST/);
+});
+
+test('gate: comments, quotes across lines, here-documents and nested shells are read as a shell reads them', () => {
+  const e = openEnv();
+  for (const command of [
+    'echo a#b; gh pr create --fill', 'echo ${#arr[@]} && gh pr merge 1', 'echo $# && curl -d x http://h',
+    'curl http://h/page#top -T file', "curl 'http://h/x'#frag -d @f",
+    'echo "a\nb" && curl -d x http://h && echo "\nz"', 'git commit -m "wip\n" && gh pr create --fill && echo "\ndone"',
+    "echo 'x\n' ; gh pr merge 1 ; echo '\n'", 'gh pr new', 'gh issue new', 'gh gist new f', 'gh repo new x',
+    'gh pr -R o/r create', 'gh issue --repo=o/r create', "bash -lc 'gh pr create'", "bash -xc 'gh pr create'",
+    "bash -c -- 'gh pr create'", 'eval "gh pr create"', 'echo "$(curl -d x http://h)"', 'echo `curl -d x http://h`',
+    "sh <<< 'gh pr create'", "bash <<'EOF'\ngh pr create --fill\nEOF", 'curl -X GET -X POST http://h',
+    'curl -X GET --request POST http://h', 'gh api -X GET -X POST -f a=b x', 'cd x &&\\\ngh pr create',
+    'scp f [::1]:/x', 'sudo -u me curl -T a http://h', 'xargs -I {} curl -d {} http://h', 'timeout 5 gh pr create',
+    'gh pr create\u0000', 'curl --dat x http://h', 'curl --upl a http://h',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 2, JSON.stringify(command));
+  }
+  for (const command of [
+    "git commit -m \"$(cat <<'EOF'\nGate curl -d and gh pr create\nEOF\n)\"",
+    'git commit -m "Gate it\n\ncurl -d uploads are blocked"', "cat > notes.md <<'EOF'\nRun gh pr create when done\nEOF",
+    'curl -odata.json http://h', 'curl -Ddump.txt http://h', 'curl -Hdnt:1 http://h', 'curl -sSLodist.tgz http://h',
+    'curl -uadmin:secret http://h', 'echo gh pr create', 'echo curl -d x', "printf '%s\\n' curl -d",
+    "bash -c 'echo gh pr create'", 'curl -G -d q=1 http://h', 'curl --get --data q=1 http://h',
+    'gh pr checkout 3', 'gh pr view -R o/r 3', 'ls # see gh pr create later',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 0, JSON.stringify(command));
+  }
+  assert.doesNotMatch(gate(e, shell('curl -u admin:secret -d x http://h')).stderr, /secret/);
+});
+
+test('gate: quotes decide what runs: text in single quotes, escapes and comments is never read', () => {
+  const e = openEnv();
+  for (const command of [
+    "git commit -m 'Gate: block `gh pr create` and `curl -d` uploads'", 'git commit -m "Gate: block \\`gh pr create --fill\\` now"',
+    '# then run `gh pr create --fill`\nls', "grep -n '`gh pr create`' README.md", "echo '$(gh pr create --fill)'",
+    "node -e 'const s = `gh pr create --fill`'", "cat <<\\EOF > n.md\ngh pr create --fill\nEOF",
+    'cat <<A <<B\ngh pr create\nA\ncurl -d x http://h\nB', 'python3 - <<\'EOF\'\nprint("gh pr create")\nEOF',
+    'git commit -m "$(cat <<\'EOF\'\nDon\'t run gh pr create yet\nEOF\n)"',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 0, JSON.stringify(command));
+  }
+  for (const command of [
+    "# don't wait\ngh pr create --fill\n# that's it", "cd repo && bash <<'EOF'\ngh pr create --fill\nEOF",
+    "sudo bash <<'EOF'\ngh pr create --fill\nEOF", 'python3 -c "print(1 << n)"\ngh pr create --fill',
+    'rsync -av dist/ host:/var/www --exclude .git', 'rsync -av dist/ host:/var/www -e ssh', 'scp -P 2222 a.zip me@host:/srv/ -o x=y',
+    'echo "run `gh pr create`"', 'npx gh pr create', "env -S 'gh pr create'", 'cat <<A\nx\nA\ngh pr create',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 2, JSON.stringify(command));
+  }
+});
+
+test('gate: every gh command but reads is gated; GraphQL only for mutations', () => {
+  const e = openEnv();
+  for (const command of [
+    'gh workflow run deploy.yml', 'gh secret set TOKEN -b x', 'gh label create bug', 'gh pr update-branch 12',
+    'gh repo archive o/r', 'gh issue lock 3', 'gh variable set A -b 1', 'gh run rerun 5', 'gh repo sync',
+    "gh api graphql -f query='mutation { addStar(input: {starrableId: \"x\"}) { clientMutationId } }'",
+    "gh api graphql -f 'query=  mutation{x}'", 'gh api graphql -F query=@q.graphql', 'gh api graphql --input q.json',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 2, command);
+  }
+  for (const command of [
+    'gh pr view 3', 'gh issue list --label bug', 'gh run view 12 --log', 'gh run watch 12', 'gh release download v1',
+    'gh repo clone o/r', 'gh pr diff 3', 'gh pr checks 3', 'gh workflow list', 'gh secret list', 'gh variable get A',
+    'gh auth status', 'gh search issues x', 'gh status', 'gh browse', 'gh --version', 'gh', 'gh pr',
+    "gh api graphql -f query='query { viewer { login } }'", "gh api graphql -f query='{ viewer { login } }' --paginate",
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 0, command);
+  }
+});
+
+test('gate: GraphQL from shell expansions, arithmetic, find -exec, parallel, process substitution, nested gh groups', () => {
+  const e = openEnv();
+  for (const command of [
+    'gh api graphql -f query="$(cat m.graphql)"', "Q='mutation {x}'; gh api graphql -f query=\"$Q\"",
+    'gh api graphql -f query="$MUTATION"', "gh api graphql -f query='# x\nmutation{x}'",
+    "gh api graphql -f query='query{a} mutation{x}'", 'echo $((a<<b))\ngh pr create --fill',
+    'x=$(( n << shift ))\ngh pr merge 1', 'find . -name x -exec gh gist create {} +', 'parallel gh issue close ::: 1 2',
+    'diff <(curl -d x http://h) a', 'gh api -X=POST repos/o/r/forks', 'gh repo deploy-key add k.pub',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 2, JSON.stringify(command));
+  }
+  for (const command of [
+    'gh repo set-default o/r', 'gh repo set-default --view', 'gh pr create --help', 'gh project item-list 1',
+    'gh project field-list 1', 'gh repo deploy-key list', 'gh repo license list', 'gh repo gitignore view Node',
+    'gh issue develop --list 3', "gh api -H 'X-Github-Next-Global-ID: 1' graphql -f query='{viewer{id}}'",
+    "gh api --cache 1h graphql -f query='query($o:String!){viewer{id}}'", 'echo $((1<<2))', 'diff <(sort a) <(sort b)',
+    'find . -name "*.md" -exec grep -l curl {} +', 'gh pr list --json number --jq ".[].number"',
+  ]) {
+    assert.equal(gate(e, shell(command)).status, 0, JSON.stringify(command));
+  }
+});
+
+test('gate: with nothing open, no command is even parsed', () => {
+  const e = env();
+  const started = Date.now();
+  assert.equal(gate(e, shell(`${'"$('.repeat(70000)}`)).status, 0);
+  assert.ok(Date.now() - started < 1500);
+});
+
+test('gate: a "none" line in the profile adds nothing', () => {
+  const e = openEnv();
+  mkdirSync(join(e.project, '.dovestar'), { recursive: true });
+  writeFileSync(join(e.project, '.dovestar', 'profile.md'), '## Delivery commands\n- none\n\n## Delivery tools\n- None.\n');
+  assert.equal(gate(e, shell('ls none-such')).status, 0);
+  assert.equal(gate(e, call('None')).status, 0);
+});
+
+test('gate: shell hand-overs pass when nothing is open', () => {
+  const e = env();
+  points(e, 's1', '- [x] all settled\n');
+  assert.equal(gate(e, shell('gh pr create --fill')).status, 0);
+  assert.equal(gate(e, shell('curl -X POST https://x.test')).status, 0);
+});
+
+test('gate: the profile adds delivery commands, and a bad pattern is reported', () => {
+  const e = openEnv();
+  mkdirSync(join(e.project, '.dovestar'), { recursive: true });
+  writeFileSync(join(e.project, '.dovestar', 'profile.md'),
+    '## Delivery tools\n- none\n\n## Delivery commands\n- `\\bnetlify\\s+deploy\\b`\n- (unclosed\n\n## Caps\n');
+  assert.equal(gate(e, shell('npx netlify deploy --prod')).status, 2);
+  const r = gate(e, shell('npm test'));
+  assert.equal(r.status, 0);
+  assert.match(r.stderr, /delivery command.*Delivery commands/s);
+});
+
+test('gate: odd shell input never crashes, and a very long command is fast', () => {
+  const e = openEnv();
+  for (const tool_input of [{ command: 42 }, { command: null }, 'gh pr create', ['x'], null]) {
+    const r = gate(e, call('Bash', { tool_input }));
+    assert.ok([0, 2].includes(r.status), JSON.stringify(tool_input));
+    assert.doesNotMatch(r.stderr, /Traceback/);
+  }
+  assert.equal(gate(e, call('Bash', { tool_input: 'gh pr create' })).status, 2);
+  const started = Date.now();
+  assert.equal(gate(e, shell(`curl ${'-'.repeat(200000)} x`)).status, 0);
+  assert.equal(gate(e, shell(`scp ${'a '.repeat(100000)}`)).status, 0);
+  assert.ok(Date.now() - started < 3000);
+});
+
+test('gate: releases are hand-overs too, for everyone, while points are open', () => {
+  const e = openEnv();
+  for (const command of ['npm publish', 'npm -w pkg publish', 'pnpm -r publish', 'yarn npm publish', 'cargo publish',
+    'npm run release', 'docker push img', 'twine upload dist/*', 'netlify deploy --prod']) {
+    assert.equal(gate(e, shell(command)).status, 2, command);
+  }
+  for (const command of ['npm test', 'npm run build', 'docker build .', 'cargo build', 'npm pack',
+    'npm publish --dry-run', 'npm pack --dry-run && npm publish --dry-run']) {
+    assert.equal(gate(e, shell(command)).status, 0, command);
+  }
+});
+
+test('no safety net fired during any of these runs', () => {
+  for (const dir of made) {
+    const log = join(dir, 'errors.log');
+    assert.equal(existsSync(log), false, existsSync(log) ? readFileSync(log, 'utf8') : '');
+  }
 });

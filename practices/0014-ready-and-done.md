@@ -1,9 +1,9 @@
 # 0014. Ready and done: open points settle first
 
-- **Priority:** Recommended
+- **Priority:** Core
 - **Category:** process
 - **Applies when:** work is agreed in conversation and handed over in steps
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Practice
 
@@ -11,7 +11,7 @@ Every point raised (a question, a fix, a choice, "what about…?") goes on an op
 
 ## Why
 
-Halfway through work, a reply to one point is easily taken as approval of the whole, and the work is finalised with other points still open. A visible list makes what is settled and what isn't plain to both sides.
+Halfway through work, a reply to one point is easily taken as approval of the whole, and the work is finalised with other points still open. A visible list makes what is settled and what isn't plain to both sides. It is Agile's Definition of Ready and Definition of Done, applied to each point of a conversation.
 
 ## How to check
 

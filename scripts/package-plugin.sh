@@ -7,24 +7,26 @@
 #   bash scripts/package-plugin.sh <folder>  only the packaging, into <folder> (the tests use this)
 
 set -euo pipefail
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-cd "$REPO_ROOT"
+cd "${REPO_ROOT}"
 
-OUT="${1:-$REPO_ROOT/dist}"
-rm -rf "$OUT/dovestar" "$OUT/dovestar.plugin" && mkdir -p "$OUT/dovestar"
-cp -a plugin/. "$OUT/dovestar/"
-find "$OUT/dovestar" -name __pycache__ -prune -exec rm -rf {} +
-cp LICENSE "$OUT/dovestar/"
-CARDS="$OUT/dovestar/skills/plan/references/practices"
-mkdir -p "$CARDS"
-{ grep -l '^- \*\*Priority:\*\* Core$' practices/[0-9][0-9][0-9][0-9]-*.md || true; } | while IFS= read -r card; do
-  if grep -q '^- \*\*Status:\*\* Accepted$' "$card"; then cp "$card" "$CARDS/"; fi
+OUT="${1:-${REPO_ROOT}/dist}"
+rm -rf "${OUT}/dovestar" "${OUT}/dovestar.plugin" && mkdir -p "${OUT}/dovestar"
+cp -a plugin/. "${OUT}/dovestar/"
+find "${OUT}/dovestar" -name __pycache__ -prune -exec rm -rf {} +
+cp LICENSE "${OUT}/dovestar/"
+CARDS="${OUT}/dovestar/skills/plan/references/practices"
+mkdir -p "${CARDS}"
+allow_no_match grep -l '^- \*\*Priority:\*\* Core$' practices/[0-9][0-9][0-9][0-9]-*.md | while IFS= read -r card; do
+  if grep -q '^- \*\*Status:\*\* Accepted$' "${card}"; then cp "${card}" "${CARDS}/"; fi
 done
-COUNT=$(find "$CARDS" -name '*.md' | wc -l)
-[ "$COUNT" -gt 0 ] || { echo "✗ No Core cards found: nothing packaged."; exit 1; }
+COUNT=$(find "${CARDS}" -name '*.md' | wc -l)
+[[ "${COUNT}" -gt 0 ]] || { echo "✗ No Core cards found: nothing packaged."; exit 1; }
 
 # A zip with the plugin's files at its top level, as the installer expects.
-python3 - "$OUT/dovestar" "$OUT/dovestar.plugin" <<'EOF'
+python3 - "${OUT}/dovestar" "${OUT}/dovestar.plugin" <<'EOF'
 import os, sys, zipfile
 root, target = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
@@ -36,4 +38,4 @@ with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
                 z.writestr(info, f.read(), zipfile.ZIP_DEFLATED)
 EOF
 VERSION=$(node -p "require('./plugin/.claude-plugin/plugin.json').version")
-echo "✓ $OUT/dovestar.plugin: Dovestar $VERSION with $COUNT Core cards."
+echo "✓ ${OUT}/dovestar.plugin: Dovestar ${VERSION} with ${COUNT} Core cards."

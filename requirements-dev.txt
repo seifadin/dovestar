@@ -1,0 +1,4 @@
+# The repository's Python-installed check tools (run by `npm run check`, so by the push hook).
+# Install once per clone: python3 -m pip install -r requirements-dev.txt
+ruff==0.16.9
+shellcheck-py==0.11.0.1

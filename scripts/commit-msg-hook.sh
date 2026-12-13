@@ -4,10 +4,10 @@
 # .commitlintrc.json (the allowed types and scopes); a message that fails stops the commit.
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-COMMITLINT="$REPO_ROOT/node_modules/.bin/commitlint"
+COMMITLINT="${REPO_ROOT}/node_modules/.bin/commitlint"
 
-if [ ! -x "$COMMITLINT" ]; then
+if [[ ! -x "${COMMITLINT}" ]]; then
   echo "✗ commitlint is missing: run npm ci, then commit again."
   exit 1
 fi
-"$COMMITLINT" --config "$REPO_ROOT/.commitlintrc.json" --edit "$1"
+"${COMMITLINT}" --config "${REPO_ROOT}/.commitlintrc.json" --edit "$1"

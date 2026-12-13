@@ -8,30 +8,33 @@
 #   bash scripts/check-names.sh --all      check every tracked file (after adding a name to the list)
 
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+TOP=$(git rev-parse --show-toplevel)
+cd "${TOP}"
 LIST="$(git rev-parse --git-path info/dovestar-blocked-names)"
 
-if [ ! -s "$LIST" ]; then
-  echo "  (No names to block: $LIST is empty or missing.)"
+if [[ ! -s "${LIST}" ]]; then
+  echo "  (No names to block: ${LIST} is empty or missing.)"
   exit 0
 fi
 PATTERNS=$(mktemp); trap 'rm -f "$PATTERNS"' EXIT
-grep -v '^[[:space:]]*\(#\|$\)' "$LIST" > "$PATTERNS" || exit 0
+grep -v '^[[:space:]]*\(#\|$\)' "${LIST}" > "${PATTERNS}" || exit 0
 
-if [ "${1:-}" = "--all" ]; then
+if [[ "${1:-}" = "--all" ]]; then
   FOUND=$( {
-    git ls-files | grep -iF -f "$PATTERNS" | sed 's/^/path: /' || true
-    git ls-files -z | xargs -0 grep -n -I -i -F -f "$PATTERNS" -- 2>/dev/null || true
+    git ls-files | allow_no_match grep -iF -f "${PATTERNS}" | sed 's/^/path: /'
+    allow_no_match git grep -n -I -i -F -f "${PATTERNS}"
   } )
 else
   FOUND=$( {
-    git diff --cached --name-only | grep -iF -f "$PATTERNS" | sed 's/^/path: /' || true
-    git diff --cached -U0 --no-color | grep -E '^\+' | grep -vE '^\+\+\+ ' | grep -iF -f "$PATTERNS" || true
+    git diff --cached --name-only | allow_no_match grep -iF -f "${PATTERNS}" | sed 's/^/path: /'
+    git diff --cached -U0 --no-color | allow_no_match grep -E '^\+' | allow_no_match grep -vE '^\+\+\+ ' | allow_no_match grep -iF -f "${PATTERNS}"
   } )
 fi
 
-if [ -n "$FOUND" ]; then
-  printf '%s\n' "$FOUND" | sed 's/^/    /'
+if [[ -n "${FOUND}" ]]; then
+  printf '%s\n' "${FOUND}" | sed 's/^/    /'
   echo "✗ The above names another project (.git/info/dovestar-blocked-names): Dovestar stays self-contained."
   exit 1
 fi

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import { KINDS } from '../scripts/records.js';
 
 const PLUGIN = join(import.meta.dirname, '..', 'plugin');
 const read = (...p) => readFileSync(join(PLUGIN, ...p), 'utf8');
@@ -68,8 +69,7 @@ test('the practices reference points to this repository\'s stable index', () => 
   assert.match(text, /https:\/\/raw\.githubusercontent\.com\/seifadin\/dovestar\/stable\/practices\/index\.json/);
 });
 
-test('the card format in the plugin matches the fields the library checks', async () => {
-  const { KINDS } = await import('../scripts/records.js');
+test('the card format in the plugin matches the fields the library checks', () => {
   const text = read('skills', 'plan', 'references', 'practices.md');
   for (const field of Object.keys(KINDS.practices.fields)) assert.match(text, new RegExp(`\\*\\*${field}:\\*\\*`));
   for (const s of KINDS.practices.sections) assert.match(text, new RegExp(`^## ${s}$`, 'm'));
@@ -84,4 +84,11 @@ test('the manifest declares the library host the plugin reaches, and nothing els
 test('the manifest names an icon that exists in the plugin', () => {
   assert.ok(manifest.icon, 'no icon in plugin.json');
   assert.ok(existsSync(join(PLUGIN, manifest.icon)), manifest.icon);
+});
+
+test("the marketplace entry takes the plugin's own description: no copy to drift", () => {
+  const market = JSON.parse(readFileSync(join(import.meta.dirname, '..', '.claude-plugin', 'marketplace.json'), 'utf8'));
+  const entry = market.plugins.find((p) => p.name === 'dovestar');
+  assert.equal(entry.source, './plugin');   // a relative path: its plugin.json is read before install too
+  assert.equal(entry.description, undefined);
 });

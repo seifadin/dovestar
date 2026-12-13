@@ -1,0 +1,759 @@
+"""Dovestar shell reading, shared by the release guard and the delivery gate: what a Bash command
+line will run, read the way the shell reads it. It only reads; each hook decides what to do with
+the commands, and what to do when a command can't be read (the guard blocks, the gate judges what
+it could read and lets the rest through with a note).
+
+simple_commands(command, cwd) lists every simple command the line runs, as words without
+redirections, inner commands included:
+  - lines, `;`, `&&`, `||`, `|`, `&`, sub-shells and groups; line continuations; `$'…'` quoting;
+    NUL bytes dropped, as bash drops them from its input; punctuation inside quotes stays a word;
+  - comments (a `#` starting a word, outside quotes), here-document bodies (data, unless fed to a
+    shell; their `$(…)` and backticks run when the delimiter isn't quoted), arithmetic `$((…))`;
+  - `$(…)`, backticks and `<(…)`/`>(…)` outside single quotes, read on their own (in the outer
+    command each becomes one placeholder word, SUB, since what it prints can't be known);
+  - `bash -c "…"`, `bash -s`, `eval` and `source` (read in place, since they run in the current
+    shell), here-strings and here-documents fed to a shell (directly, behind a wrapper or through a
+    pipe), `echo`/`printf`/`cat` output piped into a shell, `find -exec`, `env -S`, `npx -c`; the
+    assignments in front of a command carry into the shells it starts;
+  - script files that exist when the hook runs: `bash x.sh`, `bash < x.sh`, `source x.sh`,
+    `cat x.sh | sh`, and a text file run by its path (with a shell on its `#!` line, or none); a
+    `cd` earlier on the line, `~`, `$HOME` and `$PWD` are followed when finding them.
+command_word(words) gives the program a simple command runs, past assignments, shell keywords and
+wrappers (`env`, `sudo`, `xargs`, `timeout`, `npx`, …), with the assignments made in front of it.
+
+It reads within limits rather than to a depth: a command longer than COMMAND_LIMIT characters isn't
+read, substitutions nest at most NESTING_LIMIT deep, and inner texts are read from a queue up to a
+work budget (ten times the command's length, at least three script files' worth). Past a limit, or on a script file that
+can't be read, Unreadable is raised, carrying the commands read so far. What it can't know: a file
+the same line writes first, a path built from other variables, a command built while running
+(`git $(echo push)`, `$CMD push`), the output of a command run as a script (`bash <(…)`), a
+here-document piped on a later line (`cat <<EOF |` with the shell after the body), a here-document
+fed to a group (`{ …; } <<EOF`), and programs it doesn't know that run other commands
+(`python -c`, `ssh host …`).
+"""
+import os
+import re
+import shlex
+from collections import deque
+
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+SUB = "__dovestar_substitution__"
+ARITHMETIC = "0"   # what $((…)) stands for in the outer command
+PUNCTUATION = "();<>|&\n"
+# Punctuation inside quotes is written as these stand-ins while splitting, then restored in each word.
+STAND_IN = {c: chr(0xE000 + k) for k, c in enumerate(PUNCTUATION)}
+RESTORE = str.maketrans({v: k for k, v in STAND_IN.items()})
+HIDE = str.maketrans(STAND_IN)
+KEYWORDS = {"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "{", "}", "!", "function", "coproc"}
+# Wrappers that run the rest of their words as a command: their options that take the next word as a
+# value, and how many plain words come before the command (timeout's duration).
+WRAPPERS = {
+    "env": ({"-u", "--unset", "-C", "--chdir"}, 0),
+    "command": (set(), 0),
+    "builtin": (set(), 0),
+    "exec": ({"-a"}, 0),
+    "nohup": (set(), 0),
+    "time": ({"-f", "-o", "--format", "--output"}, 0),
+    "sudo": ({"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"}, 0),
+    "doas": ({"-u", "-C"}, 0),
+    "nice": ({"-n", "--adjustment"}, 0),
+    "ionice": ({"-c", "-n", "-p"}, 0),
+    "timeout": ({"-s", "--signal", "-k", "--kill-after"}, 1),
+    "stdbuf": ({"-i", "-o", "-e"}, 0),
+    "setsid": (set(), 0),
+    "watch": ({"-n", "--interval"}, 0),
+    "xargs": ({"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "--max-args", "--max-procs", "--delimiter",
+               "--arg-file", "--max-lines", "--max-chars", "--eof"}, 0),
+    "npx": ({"-p", "--package"}, 0),
+    "parallel": ({"-j", "--jobs", "-S", "--sshlogin", "--joblog", "--results"}, 0),
+}
+# Wrapper options whose value is itself a command line.
+COMMAND_OPTIONS = {"env": {"-S", "--split-string"}, "npx": {"-c", "--call"}}
+SHELL_VALUE_OPTIONS = {"-O", "+O", "-o", "+o", "--rcfile", "--init-file"}
+STDIN_PATHS = {"/dev/stdin", "/dev/fd/0", "-"}
+COMMAND_LIMIT = 200_000   # characters; a longer command isn't read
+NESTING_LIMIT = 30   # substitutions inside substitutions
+FILE_LIMIT = 1024 * 1024   # a script file larger than this is judged unreadable (configure scripts fit)
+FIRST_LINE = 256   # bytes read to see whether a file run by its path is a script
+BUDGET_FACTOR, BUDGET_MIN = 10, 3 * FILE_LIMIT
+HEAD_CHARS = 400   # how much of a simple command is read to find its program
+MARKER_CHARS = 300   # how far a here-document marker is read (its delimiter is short)
+INLINE_DEPTH = 20   # eval/source nesting read in place; deeper ones are queued
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=", re.ASCII)
+HEREDOC_AT = re.compile(r"<<(-?)[ \t]*\\?(['\"]?)([A-Za-z_][\w.-]*)\2")
+SEPARATOR_CHARS = ";&|()\n"   # where a new simple command may start (a case pattern ends with ")")
+
+
+class Unreadable(Exception):
+    """The command line can't be read within the limits, or runs a script that can't be read.
+    commands holds the simple commands read before it stopped."""
+
+    commands = ()
+
+
+class TooLarge(Unreadable):
+    def __init__(self):
+        super().__init__("the command is too large or too deeply nested to read")
+
+
+class ScriptUnreadable(Unreadable):
+    def __init__(self, path, why):
+        super().__init__(f"the script {path} {why}")
+
+
+class Unclosed(Unreadable):
+    def __init__(self):
+        super().__init__("a substitution in the command is never closed")
+
+
+class Budget:
+    """How much text may still be read: BUDGET_FACTOR times the command's length, at least BUDGET_MIN."""
+
+    def __init__(self, command):
+        self.left = max(BUDGET_FACTOR * len(command), BUDGET_MIN)
+
+    def spend(self, text):
+        self.left -= len(text)
+        if self.left < 0:
+            raise TooLarge
+
+
+# --- Small text helpers ------------------------------------------------------------------------
+
+def decode_ansi(body):
+    """The text of a $'…' word: its backslash escapes decoded."""
+    try:
+        return body.encode("latin-1", "backslashreplace").decode("unicode_escape")
+    except (UnicodeDecodeError, ValueError):
+        return body
+
+
+def closing_paren(text, start):
+    """The index of the ) closing the ( at start, counting parentheses only (for arithmetic), or -1."""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def closing_backtick(text, start):
+    """The index of the ` closing the one at start (escaped ones skipped), or -1."""
+    i = start + 1
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == "`":
+            return i
+        i += 1
+    return -1
+
+
+def closing_ansi(text, start):
+    """The index of the ' closing a $'…' whose body starts at start (\\' doesn't close it), or -1."""
+    i = start
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == "'":
+            return i
+        i += 1
+    return -1
+
+
+def arithmetic_end(text, i):
+    """For $(( at i: the index of its closing )) when it is arithmetic, or -1 when it is a command
+    substitution of a sub-shell, such as $((cd x) ) (bash's own rule: the (( must close with ))."""
+    inner = closing_paren(text, i + 2)
+    return inner + 1 if inner > 0 and text.startswith(")", inner + 1) else -1
+
+
+def without_continuations(text):
+    """text with its line continuations (an odd run of \\ before a new line) removed."""
+    return re.sub(r"(?<!\\)((?:\\\\)*)\\\n", r"\1", text)
+
+
+def logical(text, start, stop_at_newline):
+    """(text from start with continuations removed, up to the end of the logical line or
+    MARKER_CHARS characters, and the raw index for each character of it)."""
+    out, where, i = [], [], start
+    while i < len(text) and (stop_at_newline or len(out) < MARKER_CHARS):
+        if text.startswith("\\\n", i):
+            i += 2
+            continue
+        if stop_at_newline and text[i] == "\n":
+            break
+        out.append(text[i])
+        where.append(i)
+        i += 1
+    where.append(i)
+    return "".join(out), where
+
+
+def substitutions_in(body):
+    """The $(…) and `…` of an unquoted here-document body: the shell runs them, quotes or not."""
+    found, i = [], 0
+    while i < len(body):
+        if body[i] == "\\":
+            i += 2
+            continue
+        if body.startswith("$((", i) and arithmetic_end(body, i) > 0:
+            i = arithmetic_end(body, i) + 1
+            continue
+        if body.startswith("$(", i) or body[i] == "`":
+            end = closing_paren(body, i + 1) if body[i] == "$" else closing_backtick(body, i)
+            if end < 0:
+                found.append(body[i + (2 if body[i] == "$" else 1):])
+                break
+            found.append(body[i + 2:end] if body[i] == "$" else body[i + 1:end])
+            i = end + 1
+            continue
+        i += 1
+    return found
+
+
+# --- Reading one text --------------------------------------------------------------------------
+
+class Scanner:
+    """One pass over a text that reads quotes as a shell does. Builds the text with comments,
+    line continuations, here-document bodies and substitutions taken out (punctuation in quotes
+    hidden as stand-ins), and collects the texts run inside it. With closing=True it reads the
+    inside of a $( … ) and stops at its closing parenthesis (end is then its index, or -1)."""
+
+    def __init__(self, text, start=0, closing=False, nesting=0):
+        if nesting > NESTING_LIMIT:
+            raise TooLarge
+        self.text, self.out, self.inner, self.pending = text, [], [], []
+        self.i, self.quote, self.word_start, self.segment = start, None, True, 0
+        self.closing, self.nesting, self.parens, self.end, self.cases = closing, nesting, 0, -1, 0
+        self.judged = (-1, False)
+        self.piped = (-1, False)
+
+    def run(self):
+        text = self.text
+        while self.i < len(text) and self.end < 0:
+            if self.quote == "'":
+                self.quoted("'")
+            elif text.startswith("\\\n", self.i):   # a line continuation: gone, outside single quotes
+                self.i += 2
+            elif text[self.i] == "\\" and self.i + 1 < len(text):
+                self.emit("\\" + text[self.i + 1].translate(HIDE))
+                self.i += 2
+            elif self.substitution():
+                continue
+            elif self.quote == '"':
+                self.quoted('"')
+            else:
+                self.unquoted()
+        return "".join(self.out), self.inner
+
+    def emit(self, piece, word_start=False):
+        self.out.append(piece)
+        self.word_start = word_start
+
+    def quoted(self, quote):
+        c = self.text[self.i]
+        self.emit(c.translate(HIDE) if c != quote else c)
+        if c == quote:
+            self.quote = None
+        self.i += 1
+
+    def substitution(self):
+        """$((…)) arithmetic as one word; $(…), `…`, <(…), >(…) read on their own, SUB in their place."""
+        text, i = self.text, self.i
+        if text.startswith("$((", i):
+            end = arithmetic_end(text, i)
+            if end > 0:   # arithmetic: one word, and its << is a shift
+                self.inner.extend(substitutions_in(text[i + 3:end - 1]))
+                self.emit(ARITHMETIC)
+                self.i = end + 1
+                return True
+        process = self.quote is None and text.startswith(("<(", ">("), i)
+        if text[i] == "`":
+            end = closing_backtick(text, i)
+            if end < 0:
+                raise Unclosed
+            self.inner.append(text[i + 1:end])
+        elif process or text.startswith("$(", i):
+            inside = Scanner(text, i + 2, closing=True, nesting=self.nesting + 1)
+            inside.run()
+            end = inside.end
+            if end < 0:
+                raise Unclosed
+            self.inner.append(text[i + 2:end])
+        else:
+            return False
+        self.emit(" " + SUB + " " if process else SUB)
+        self.i = end + 1
+        return True
+
+    def unquoted(self):
+        text, i, c = self.text, self.i, self.text[self.i]
+        if c in "'\"":
+            self.quote = c
+            self.emit(c)
+            self.i += 1
+        elif text.startswith("$'", i):   # $'…': decoded, and kept as one quoted word
+            end = closing_ansi(text, i + 2)
+            end = len(text) if end < 0 else end
+            self.emit(shlex.quote(decode_ansi(text[i + 2:end]).translate(HIDE)))
+            self.i = end + 1
+        elif c == "#" and self.word_start:
+            end = text.find("\n", i)
+            self.i = len(text) if end < 0 else end
+        elif text.startswith("<<<", i):   # a here-string: one piece, never a here-document
+            self.emit("<<<", word_start=True)
+            self.i += 3
+        elif text.startswith("<<", i) and self.heredoc_marker():
+            pass
+        elif c == "\n" and self.pending:
+            self.emit("\n", word_start=True)
+            self.i += 1
+            self.heredoc_bodies()
+            self.segment = len(self.out)
+        elif self.closing and c in "()" and not (c == ")" and self.cases):
+            self.parens += 1 if c == "(" else -1
+            if self.parens < 0:   # the parenthesis that closes the substitution
+                self.end = i
+                return
+            self.emit(c, word_start=True)
+            self.segment = len(self.out)
+            self.i += 1
+        elif self.closing and self.at_command_start() and re.match(r"(?:case|esac)(?![\w-])", text[i:i + 5]):
+            self.cases += 1 if text.startswith("case", i) else -1   # a case pattern's ) closes nothing
+            self.emit(text[i:i + 4])
+            self.i += 4
+        else:
+            self.emit(c, word_start=c in " \t\n;&|()<>")
+            if c in SEPARATOR_CHARS:
+                self.segment = len(self.out)
+            self.i += 1
+
+    def at_command_start(self):
+        """Whether nothing but blanks has been written since the current simple command began."""
+        return not "".join(self.out[self.segment:]).strip()
+
+    def heredoc_marker(self):
+        """A here-document marker at self.i, read across line continuations; False if none."""
+        marker, where = logical(self.text, self.i, stop_at_newline=False)
+        m = HEREDOC_AT.match(marker)
+        if not m:
+            return False
+        if self.judged[0] != self.segment:   # once per simple command: is it a shell?
+            head = "".join(self.out[self.segment:self.segment + HEAD_CHARS])
+            self.judged = (self.segment, runs_a_shell(head.translate(RESTORE)))
+        after = where[m.end()]
+        if after >= self.piped[0]:   # once per logical line: does the rest of it pipe into a shell?
+            rest, rest_where = logical(self.text, after, stop_at_newline=True)
+            self.piped = (rest_where[-1], piped_into_shell(rest))
+        self.pending.append((m.group(3), m.group(1) == "-", bool(m.group(2)), self.judged[1] or self.piped[1]))
+        self.emit(self.text[self.i:after])
+        self.i = after
+        return True
+
+    def heredoc_bodies(self):
+        """The bodies of this line's here-documents, in order, from self.i."""
+        text = self.text
+        for delimiter, strip, quoted, fed in self.pending:
+            start, body_end = self.i, None
+            while self.i < len(text):
+                line_start = self.i
+                end = text.find("\n", self.i)
+                end = len(text) if end < 0 else end
+                while not quoted and end < len(text) and odd_backslashes(text, line_start, end):
+                    end = text.find("\n", end + 1)   # a continuation joins the next line
+                    end = len(text) if end < 0 else end
+                line = text[line_start:end]
+                if not quoted:
+                    line = without_continuations(line)
+                self.i = end + 1
+                if (line.lstrip("\t") if strip else line) == delimiter:
+                    body_end = line_start
+                    break
+            closed = body_end is not None
+            body = text[start:body_end if closed else len(text)]
+            if fed or not closed:   # fed to a shell, or never closed: read as commands
+                self.inner.append(body)
+            elif not quoted:
+                self.inner.extend(substitutions_in(body))
+        self.pending = []
+        self.i = min(self.i, len(text))
+
+
+def odd_backslashes(text, start, end):
+    """Whether the line text[start:end] ends with an odd run of backslashes."""
+    line = text[start:end]
+    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
+
+
+def runs_a_shell(text):
+    """Whether the simple command at the start of text runs a shell (or sources its input)."""
+    try:
+        outer, _ = Scanner(text).run()
+        entries = split(outer)
+    except (ValueError, Unreadable):
+        return False
+    name, args, _ = command_word(entries[0][0] if entries else [])
+    return name in SHELLS or (name in ("source", ".") and args[:1] != [] and args[0] in STDIN_PATHS)
+
+
+def piped_into_shell(rest_of_line):
+    """Whether the rest of a logical line pipes into a command that runs a shell (sudo bash, …)."""
+    return any(runs_a_shell(part) for part in re.split(r"\|&?", rest_of_line)[1:])
+
+
+def words_of(text):
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    return list(lexer)
+
+
+def split(text):
+    """The simple commands of an already scanned text: (words, the separator after them, the
+    files fed to them with <)."""
+    try:
+        tokens = words_of(text)
+    except ValueError:   # unbalanced quotes: a plain split, line by line and at every separator
+        tokens = re.findall(r"[^ \t\r]+", re.sub(r"([;&|()\n])", r" \1 ", text))
+    found, words, inputs, here = [], [], [], None
+    skip = False
+    for token in tokens:
+        punctuation = bool(token) and all(c in PUNCTUATION for c in token)
+        word = token.translate(RESTORE)
+        if skip:
+            skip = False
+            if here == "<<<":
+                words.append("<<<" + word)
+            elif here == "<":
+                inputs.append(word)
+            continue
+        if not punctuation:
+            words.append(word)
+            continue
+        at = min((token.index(c) for c in "<>" if c in token), default=len(token))
+        if token[:at]:   # a separator (or the & of &>): the simple command ends
+            found.append((words, token[:at].strip("\n") or token[:at], inputs))
+            words, inputs = [], []
+        if at < len(token):   # a redirection: dropped with its descriptor number and its target
+            if words and words[-1].isdigit():
+                words.pop()
+            redirection = token[at:]
+            here = "<<<" if redirection.startswith("<<<") else "<" if redirection == "<" else None
+            skip = True
+    found.append((words, "", inputs))
+    return [entry for entry in found if entry[0]]
+
+
+# --- Which program a simple command runs -------------------------------------------------------
+
+def command_word(words):
+    """(program base name, its arguments, the assignments made in front of it)."""
+    name, args, assignments, _ = locate(words)
+    return name, args, assignments
+
+
+def locate(words):
+    """command_word, plus the program word as written (a path, perhaps)."""
+    assignments = {}
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if ASSIGNMENT.match(word):
+            name, _, value = word.partition("=")
+            assignments[name] = value
+            i += 1
+        elif word == "coproc":   # coproc NAME { …; } or coproc command
+            i += 2 if i + 2 < len(words) and words[i + 2] == "{" else 1
+        elif word == SUB or word in KEYWORDS:
+            i += 2 if word == "function" else 1
+        elif os.path.basename(word) in WRAPPERS:
+            i, command_at = past_wrapper(words, i, assignments)
+            if command_at is not None:   # env -S 'command', npx -c 'command': its words put in place
+                words, i = split_string(words, command_at), 0
+        else:
+            return os.path.basename(word), words[i + 1:], assignments, word
+    return "", [], assignments, ""
+
+
+def takes_value(option, with_value):
+    """Whether an option (or a cluster of short options, as in sudo -iu) takes the next word."""
+    if option in with_value:
+        return True
+    letters = {o[1] for o in with_value if len(o) == len("-x")}
+    return len(option) > len("-x") and not option.startswith("--") and option[-1] in letters
+
+
+def past_wrapper(words, i, assignments):
+    """(index of the first word after a wrapper and its options, or the index of an option value
+    that is itself a command line); the wrapper's own assignments (env A=1) are recorded."""
+    name = os.path.basename(words[i])
+    with_value, plain = WRAPPERS[name]
+    i += 1
+    while i < len(words) and ((words[i].startswith("-") and words[i] != "-") or ASSIGNMENT.match(words[i])):
+        option = words[i]
+        i += 1
+        if ASSIGNMENT.match(option):
+            key, _, value = option.partition("=")
+            assignments[key] = value
+            continue
+        if option == "--":
+            break
+        if option.split("=", 1)[0] in COMMAND_OPTIONS.get(name, ()):
+            if "=" in option:   # the value is attached (--split-string=…): split_string takes it off
+                return i, i - 1
+            if i < len(words):
+                return i, i
+        if takes_value(option, with_value):
+            i += 1
+    return i + plain, None
+
+
+def split_string(words, at):
+    value = words[at]
+    if value.startswith("-") and "=" in value:   # --split-string=…, --call=…
+        value = value.split("=", 1)[1]
+    try:
+        return words_of(value) + words[at + 1:]
+    except ValueError:
+        return value.split() + words[at + 1:]
+
+
+def positional(args, value_options):
+    """A program's plain words (its subcommands and operands), past options and their values."""
+    found, i = [], 0
+    while i < len(args):
+        if args[i] in value_options:
+            i += 2
+            continue
+        if not args[i].startswith("-"):
+            found.append(args[i])
+        i += 1
+    return found
+
+
+def last_value(args, shorts, longs):
+    """The last value given with one of the options (curl, gh and wget use the last)."""
+    value = None
+    for i, arg in enumerate(args):
+        following = args[i + 1] if i + 1 < len(args) else None
+        if arg in shorts or arg in longs:
+            value = following
+        elif any(arg.startswith(long + "=") for long in longs):
+            value = arg.split("=", 1)[1]
+        elif arg.startswith("-") and not arg.startswith("--"):
+            for short in shorts:   # in a cluster of letters (-sX POST, -XPOST, -X=POST)
+                m = re.fullmatch(r"-[A-Za-z]*?" + re.escape(short[1:]) + r"(.*)", arg, re.DOTALL)
+                if m:
+                    value = m.group(1).lstrip("=") or following
+    return value.strip().upper() if isinstance(value, str) else None
+
+
+# --- Inner commands ---------------------------------------------------------------------------
+
+def resolve(path, cwd):
+    """A script path as the shell would find it: ~, $HOME and $PWD expanded, relative to cwd."""
+    home, here = os.path.expanduser("~"), cwd or os.getcwd()
+    path = os.path.expanduser(path)
+    for name, value in (("HOME", home), ("PWD", here)):
+        path = path.replace("${" + name + "}", value).replace("$" + name, value)
+    return path if os.path.isabs(path) else os.path.join(here, path)
+
+
+def read_file(path, cwd):
+    """The text of a file the command runs, if it is a regular file now; None when it isn't there.
+    Unreadable if it can't be read or is larger than FILE_LIMIT."""
+    full = resolve(path, cwd)
+    if not os.path.isfile(full):
+        return None
+    try:
+        with open(full, "rb") as f:
+            data = f.read(FILE_LIMIT + 1)
+    except OSError as error:
+        raise ScriptUnreadable(path, "can't be read") from error
+    if len(data) > FILE_LIMIT:
+        raise ScriptUnreadable(path, f"is larger than {FILE_LIMIT // 1024} KB, too large to read")
+    return data.decode("utf-8", "replace")
+
+
+def files(paths, cwd):
+    return [text for text in (read_file(path, cwd) for path in paths) if text is not None]
+
+
+def shell_inner(args, inputs, cwd):
+    """What a shell runs: its -c text, its script file, its here-string or its input file."""
+    reads_stdin = False
+    i = 0
+    while i < len(args):
+        word = args[i]
+        short = word.startswith("-") and not word.startswith("--")
+        if word.startswith("<<<"):
+            return [word[3:]]
+        if word in SHELL_VALUE_OPTIONS:
+            i += 2
+            continue
+        if word == "--":
+            i += 1
+            continue
+        if short and "c" in word[1:]:
+            rest = [w for w in args[i + 1:] if w != "--"]
+            return rest[:1]
+        if (short and "s" in word[1:]) or word in STDIN_PATHS:
+            reads_stdin = True   # the script is the shell's input: a here-string or a file
+        elif not word.startswith(("-", "+")) and not reads_stdin:
+            text = read_file(word, cwd)
+            return [text] if text is not None else []
+        i += 1
+    return files(inputs, cwd)
+
+
+def script_by_path(word, cwd):
+    """A text file run by its path (./deploy.sh): a script when its #! line names a shell, or when it
+    has none (bash then runs it itself). Any other program run by its path (/usr/bin/git) isn't
+    read beyond its first bytes."""
+    if "/" not in word:
+        return None
+    full = resolve(word, cwd)
+    if not os.path.isfile(full):
+        return None
+    try:
+        with open(full, "rb") as f:
+            head = f.read(FIRST_LINE)
+    except OSError:
+        return None   # not readable: it can't be run either
+    first = head.split(b"\n", 1)[0].decode("utf-8", "replace")
+    if first.startswith("#!"):
+        return read_file(word, cwd) if re.search(r"\b(?:" + "|".join(SHELLS) + r")\b", first) else None
+    if b"\0" in head or not os.access(full, os.X_OK):
+        return None   # a binary program, or a file that can't be run
+    return read_file(word, cwd)
+
+
+def piped_text(previous, previous_inputs, cwd):
+    """What echo/printf print, or cat prints (its files, here-string or input), into a pipe."""
+    name, args, _ = command_word(previous)
+    plain = [a for a in args if not a.startswith(("-", "<<<"))]
+    if name in ("echo", "printf"):
+        text = " ".join(plain)
+        return [text.replace("\\n", "\n") if name == "printf" or "-e" in args else text]
+    if name == "cat":
+        return [w[3:] for w in args if w.startswith("<<<")] + files(plain, cwd) + files(previous_inputs, cwd)
+    return []
+
+
+def find_exec(args):
+    found = []
+    for i, arg in enumerate(args):
+        if arg in ("-exec", "-execdir", "-ok", "-okdir"):
+            command = []
+            for word in args[i + 1:]:
+                if word in (";", "+"):
+                    break
+                if word != "{}":
+                    command.append(word)
+            if command:
+                found.append(" ".join(shlex.quote(w) for w in command))
+    return found
+
+
+def inner_texts(words, inputs, piped, cwd):
+    """(texts run in the current shell, read in place; texts run in a new one, queued). piped is
+    (the command piping into this one, its input files), or None."""
+    name, args, _, program = locate(words)
+    fed = piped_text(*piped, cwd) if piped else []
+    if name in SHELLS:
+        return [], shell_inner(args, inputs, cwd) + fed
+    if name == "eval":
+        return [" ".join(args)], []
+    if name in ("source", "."):
+        if args and args[0] not in STDIN_PATHS:
+            text = read_file(args[0], cwd)
+            return ([text] if text is not None else []), []
+        return [w[3:] for w in args if w.startswith("<<<")] + files(inputs, cwd) + fed, []
+    if name == "find":
+        return [], find_exec(args)
+    text = script_by_path(program, cwd)
+    return [], [text] if text is not None else []
+
+
+def changed_directory(words, cwd):
+    """The directory a `cd` moves to, for finding the scripts run after it."""
+    name, args, _ = command_word(words)
+    if name != "cd" or not args or args[0].startswith("-") or SUB in args[0]:
+        return cwd
+    return os.path.normpath(resolve(args[0], cwd))
+
+
+def with_assignments(text, assignments):
+    """A shell's text, with the assignments made in front of the shell exported first."""
+    if not assignments:
+        return text
+    exports = " ".join(shlex.quote(f"{k}={v}") for k, v in assignments.items())
+    return f"export {exports}; {text}"
+
+
+# --- The whole command line ---------------------------------------------------------------------
+
+class Reader:
+    def __init__(self, command, cwd):
+        self.budget, self.seen, self.result, self.unreadable = Budget(command), set(), [], None
+        self.queue = deque([(command, cwd)])
+
+    def read_all(self):
+        try:
+            while self.queue:
+                text, cwd = self.queue.popleft()
+                self.read(text, cwd, 0)
+        except Unreadable as error:
+            error.commands = list(self.result)
+            raise
+        if self.unreadable:
+            self.unreadable.commands = list(self.result)
+            raise self.unreadable
+        return self.result
+
+    def read(self, text, cwd, depth):
+        if (text, cwd) in self.seen:   # each distinct text once
+            return
+        self.seen.add((text, cwd))
+        self.budget.spend(text)
+        outer, inner = Scanner(text.replace("\0", "")).run()
+        if len(outer) > 2 * max(len(text), COMMAND_LIMIT):   # placeholders can grow a text: keep it bounded
+            raise TooLarge
+        self.queue.extend((t, cwd) for t in inner)
+        previous = None
+        for words, after, inputs in split(outer):
+            self.result.append(words)
+            here, queued = self.inside(words, inputs, previous, cwd)
+            for text_here in here:   # eval and source run in this shell: read them now, in order
+                if depth < INLINE_DEPTH:
+                    self.read(text_here, cwd, depth + 1)
+                else:
+                    self.queue.append((text_here, cwd))
+            assignments = command_word(words)[2]
+            self.queue.extend((with_assignments(t, assignments), cwd) for t in queued)
+            cwd = changed_directory(words, cwd)
+            previous = (words, inputs) if after in ("|", "|&") else None
+
+    def inside(self, words, inputs, piped, cwd):
+        """inner_texts; a script that can't be read is noted, and reading goes on."""
+        try:
+            return inner_texts(words, inputs, piped, cwd)
+        except ScriptUnreadable as error:
+            self.unreadable = self.unreadable or error
+            return [], []
+
+
+def simple_commands(command, cwd=None):
+    """Every simple command the line runs, inner ones included; eval and source in place.
+    Raises Unreadable (with the commands read so far) past a limit or on an unreadable script."""
+    if len(command) > COMMAND_LIMIT:
+        raise TooLarge
+    return Reader(command, cwd).read_all()

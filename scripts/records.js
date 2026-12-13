@@ -1,4 +1,4 @@
-// Writes the two generated indexes from the records themselves, each time (never typed by hand):
+// Writes the three generated indexes from the records themselves, each time (never typed by hand):
 //   docs/adr/README.md          the decision records
 //   practices/README.md         the practice cards, for people
 //   practices/index.json        the practice cards, for the plugin (it searches this online)

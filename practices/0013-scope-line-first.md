@@ -1,9 +1,9 @@
 # 0013. The scope is stated before acting
 
-- **Priority:** Recommended
+- **Priority:** Core
 - **Category:** process
 - **Applies when:** an assistant or agent acts on instructions from a person
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Practice
 

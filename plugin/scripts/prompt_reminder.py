@@ -7,8 +7,31 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from open_points import path_for, folder, open_points
+from hook_support import record_error
+from open_points import folder, open_points, path_for
+
+SHOWN_POINTS = 5   # open points named in the reminder
+# Printed when the full reminder can't be (prompt-reminder.sh prints the same line without python3).
+FALLBACK = ("Dovestar reminder: scope line first (Scope: … · Not: … · Stop: …); settle open points before "
+            "handing anything over; read whole outputs.")
+
+
+def reminder(where, still_open):
+    lines = [
+        "Dovestar reminder:",
+        ("- Before acting, open your reply with one line: Scope: … · Not: … · Stop: … "
+         "State your reading of any ambiguous word, or ask when a wrong reading would be costly. "
+         "A reply that only answers a question needs no scope line."),
+        "- Ready and Done: keep every point raised in this chat in the open-points file"
+        + (f" {where}" if where else "")
+        + ", one per line, '- [ ] point' while open, '- [x] point' once done, decided or set aside by the "
+        "user. Start no work whose description is unsettled; finish or hand over nothing while a point is open.",
+        "- Judge every check on its whole output: never shorten it, report every warning.",
+    ]
+    if still_open:
+        shown = "; ".join(still_open[:SHOWN_POINTS]) + ("; …" if len(still_open) > SHOWN_POINTS else "")
+        lines.append(f"- Open now ({len(still_open)}): {shown}")
+    return "\n".join(lines)
 
 
 def main():
@@ -22,24 +45,12 @@ def main():
         os.makedirs(folder(), exist_ok=True)
         where = path_for(session)
         still_open = open_points(session)
-    lines = [
-        "Dovestar reminder:",
-        "- Before acting, open your reply with one line: Scope: … · Not: … · Stop: … "
-        "State your reading of any ambiguous word, or ask when a wrong reading would be costly. "
-        "A reply that only answers a question needs no scope line.",
-        "- Ready and Done: keep every point raised in this chat in the open-points file"
-        + (f" {where}" if where else "")
-        + ", one per line, '- [ ] point' while open, '- [x] point' once done, decided or set aside by the user. "
-        "Start no work whose description is unsettled; finish or hand over nothing while a point is open.",
-        "- Judge every check on its whole output: never shorten it, report every warning.",
-    ]
-    if still_open:
-        lines.append(f"- Open now ({len(still_open)}): " + "; ".join(still_open[:5]) + ("; …" if len(still_open) > 5 else ""))
-    print("\n".join(lines))
+    print(reminder(where, still_open))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception:  # a reminder must never stop the user's message
-        print("Dovestar reminder: scope line first; settle open points before handing anything over; read whole outputs.")
+    except Exception:  # the safety net: a reminder must never stop the user's message
+        log = record_error("reminder")
+        print(FALLBACK + (f" (The reminder failed; details: {log}.)" if log else ""))

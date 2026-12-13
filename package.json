@@ -11,7 +11,9 @@
     "indexes": "node scripts/records.js",
     "test": "node scripts/records.js --check && node --test 'tests/*.test.js'",
     "lint:docs": "markdownlint-cli2",
-    "package": "npm test && bash scripts/package-plugin.sh"
+    "check": "npm test && markdownlint-cli2 && bash scripts/check-style.sh && bash scripts/check-names.sh --all && bash scripts/check-plugin.sh",
+    "package": "npm test && bash scripts/package-plugin.sh",
+    "lint:style": "bash scripts/check-style.sh"
   },
   "devDependencies": {
     "@commitlint/cli": "21.2.4",

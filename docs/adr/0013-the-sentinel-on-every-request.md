@@ -26,4 +26,4 @@ Two hooks carry them into every turn. A reminder on each message repeats the rul
 - Every acting reply starts with a scope line; every hand-over waits for the list to be empty.
 - A point forgotten unticked blocks a hand-over until it is settled, which is the point.
 - The reminder adds a few lines of context to each message.
-- Work handed over by a shell command (`gh pr create`, `curl`) isn't gated; the release guard covers pushes, publishing and deploying.
+- Since 0.3.1, shell commands that hand work over are gated too (the plugin README, Hooks, lists them), and a project adds its own under "## Delivery commands". Publishing and deploying count as handing over too, for the main session as well as agents (`plugin/scripts/releases.py` lists them). They are read as [0014](0014-one-shell-reader-for-both-hooks.md) describes; the release guard stays the hard stop for pushes, publishing and deploying.
