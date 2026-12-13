@@ -23,3 +23,4 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0015 | [Where each rule lives](0015-where-each-rule-lives.md) | plugin | 2026-12-13 | Accepted |
 | 0016 | [Agents run on levels, read from the vendor's pages](0016-agents-run-on-levels.md) | plugin | 2026-12-13 | Accepted |
 | 0017 | [Agent runs and check rounds are budgeted](0017-agent-runs-and-check-rounds-are-budgeted.md) | plugin | 2026-12-13 | Accepted |
+| 0018 | [Fixes are re-checked until clean, each by its own role](0018-re-check-until-clean.md) | plugin | 2026-12-13 | Accepted |

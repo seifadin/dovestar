@@ -66,7 +66,7 @@ Card 0015 sets the risk levels and the checks each calls for. Dovestar staffs th
 | **Normal** | Whoever holds the Tester role, and the `reviewer`, as the size says |
 | **High** | The `tester` and the `reviewer`, at M and up, at the level Model levels gives; each brief names the high-risk parts |
 
-Checks are grouped: in each round, one agent per role and model level, never one per part. All the parts it checks share one brief, each still checked at its own depth; a few lighter parts left over join a run already going rather than starting their own. Every confirmed finding of a round is fixed before anything is checked again, and one re-check covers all the fixes (card 0015 says what it covers); any agent for it is started fresh, and its brief carries only the fixes, the findings they answer and the paths it needs, not the whole change again. Any further round follows the Budget rule; a finding the human agrees is minor, which no check of the Done list needs, goes on the open-points list, where the human may set it aside for later work (card 0014), rather than starting a round of its own.
+Checks are grouped: in each round, one agent per role and model level, never one per part. All the parts it checks share one brief, each still checked at its own depth; a few lighter parts left over join a run already going rather than starting their own. Every confirmed finding of a round is fixed before anything is checked again; then the fixes are re-checked (card 0015 says what a re-check covers), each by the role whose finding it answers, and again after each later set of fixes, until a round finds nothing blocking. A fix to a high-risk part also gets card 0015's attempts to get past it and its comparison of old and new behaviour, in the medium the part lives in: by the `tester` where the part can be run or exercised (code, hooks, configuration, settings), by the `reviewer` where it is text agents follow, by both where it is both. Every re-check agent is started fresh, and its brief carries only the fixes, what they touch, the findings they answer and the paths it needs, not the whole change again; a finding the human agrees is minor, which no check of the Done list needs, goes on the open-points list, where the human may set it aside for later work (card 0014), rather than starting a round of its own.
 
 ## The four rules
 
@@ -87,8 +87,8 @@ These hold on every request, not only inside a plan: the plugin's reminder hook 
 - **Every question for the human is asked in the plan**, before work starts.
 - **Agents never commit, push or release** (card 0006). The plugin's release guard blocks it; delivery follows the profile.
 - **One owner per file.** Two parts needing one file are one part. A developer that finds it needs another's file stops and reports.
-- **Caps** (from the profile, else the defaults below): agents running at once, the main session not counted; a fresh agent per task; a role moved to another level; check rounds; agent runs.
-- **Budget rule:** the confirmed plan's Estimate counts the agent runs the work should take. Before starting a run beyond that count, or a check round beyond the Caps, the Sentinel stops and asks the human, saying what the runs so far found and what the next would cost.
+- **Caps** (from the profile, else the defaults below): agents running at once, the main session not counted; a fresh agent per task; a role moved to another level; agent runs.
+- **Budget rule:** the Agent runs cap (Caps) counts the agent runs the work should take. Before starting a run beyond that count, re-checks included, the Sentinel stops and asks the human, saying what the runs so far found and what the next would cost.
 - **Stall rule:** start agents in the background where the product allows, and watch their elapsed time. An agent still running past the stall time (Caps) or twice its estimate is stopped; the Sentinel reports what it finished and what's left, and decides with the human whether to restart it fresh or narrow its task.
 - **Paths:** agents may not see the plugin's folder variable or the project's documents. Every brief answers 6W1H (card 0016) and carries what the agent needs: the relevant parts of the profile and rules (pasted, or as files on disk), each part's risk level, and absolute paths to this ladder, to `scripts/audit.sh` and to the practices (`practices.md`).
 - **Self-contained projects** (card 0007). Dovestar works inside one project at a time; what it learns is shared only as a generic practice card, after the human confirms.
@@ -102,8 +102,7 @@ Each adjustable setting's default, written here once; a project changes it in it
 |---|---|---|
 | Agents running at once | 3 | Caps |
 | Stall time | 10 minutes | Caps |
-| Check rounds | the first round and one re-check | Caps |
-| Agent runs | as the confirmed plan's Estimate counts them | Caps |
+| Agent runs | the number in the confirmed plan's Estimate, re-check runs included; with no number there, the agent runs the plan's team lists plus one re-check run for each checking role in it | Caps |
 | Level of each role | as Model levels says | Caps |
 | Models for each level | none: read by the `setup` skill's Models step | Models |
 | Practices library | Dovestar's own, as `practices.md` says | Practices |

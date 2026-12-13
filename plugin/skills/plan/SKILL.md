@@ -45,7 +45,7 @@ Present the plan, answering 6W1H (card 0016), in this order:
 5. **Size and team:** a table of agents, their roles, levels (ladder, Model levels) and files; what runs in parallel.
 6. **Checks:** each part's risk level, with what the Tester, Visual checker, Reviewer and Auditor will check at that level (ladder, Checks by risk), including the profile's extra audit checks.
 7. **Practices:** the cards that apply, and any the project doesn't follow yet (adopting one is the user's call).
-8. **Estimate:** rough time and usage: how many agent runs, the check rounds included (ladder, Budget rule), at which levels (and their models from the profile), and why each is worth its cost (rule 4).
+8. **Estimate:** rough time and usage: how many agent runs, as a whole number (ladder, Defaults) that the budget rule holds to (ladder, Budget rule), at which levels (and their models from the profile), and why each is worth its cost (rule 4).
 9. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).
 
 Then stop. Start nothing until the user confirms the plan, including the team. If the answers change the scope or size, present the revised plan and stop again.

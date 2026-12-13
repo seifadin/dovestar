@@ -10,7 +10,7 @@ Building 0.3.3, four check rounds each started a fresh tester and reviewer on th
 
 ## Decision
 
-- The plan's Estimate counts the agent runs the work should take, check rounds included. Before a run beyond that count, or a round beyond one re-check, the Sentinel stops and asks the human (the ladder's Budget rule; its Defaults table holds both limits).
+- The plan's Estimate counts the agent runs the work should take, check rounds included. Before a run beyond that count, or a round beyond one re-check, the Sentinel stops and asks the human (the ladder's Budget rule; its Defaults table holds both limits). The limit of one re-check was changed by decision [0018](0018-re-check-until-clean.md).
 - A re-check brief carries only the fixes and the findings they answer.
 - A minor finding no Done check needs goes on the open-points list, where the human may set it aside for later work, instead of starting a round.
 
