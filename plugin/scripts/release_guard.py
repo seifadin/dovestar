@@ -1,6 +1,6 @@
-"""Dovestar release guard: the logic behind scripts/release-guard.sh (PreToolUse, Bash).
+"""Dovestar release guard: the body of the `release_guard` check (stage shell, PreToolUse on Bash).
 
-Reads the hook's JSON on stdin and exits 2 (reason on stderr) to block:
+judge(data) takes the hook's input and returns the reason to block, or None. It blocks:
   - anyone: git push (unless DOVESTAR_ALLOW_PUSH=1); skipping a project's own hooks
     (--no-verify, commit -n, core.hooksPath, HUSKY=0);
   - agents (a subagent: agent_id present): history-changing git commands and release commands.
@@ -9,18 +9,15 @@ The main session may commit, for example to rehearse a commit message in a throw
 The command line is read by shell_commands.py, so words inside messages, quotes, file names and
 here-documents that are only data never trigger a block, and commands inside it (`bash -c`,
 `$(…)`, a script file that exists, …) are judged too; that module lists what it reads. A command
-that can't be read, input it can't read, or a failure of the guard itself blocks the command.
+that can't be read, or input it can't read, blocks the command; so does a failure of the check itself
+(the check is registered fail-closed, and has no override: the human releases himself).
 """
-import json
 import os
 import re
-import sys
 
-from hook_support import record_error
 from releases import release_reason
 from shell_commands import Unreadable, command_word, simple_commands
 
-ALLOW_PUSH = os.environ.get("DOVESTAR_ALLOW_PUSH") == "1"
 GIT_GLOBAL_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix",
                          "--config-env", "--attr-source", "--list-cmds"}
 AGENT_GIT = {"commit", "tag", "merge", "rebase", "cherry-pick", "am", "revert", "commit-tree", "update-ref", "pull",
@@ -34,9 +31,16 @@ COMMIT_VALUE_LONG = {"--message", "--file", "--reuse-message", "--reedit-message
 HOOKS_PATH = "core.hookspath"
 
 
+class Blocked(Exception):
+    """The reason a command is blocked."""
+
+
 def block(reason):
-    sys.stderr.write("Dovestar: " + reason + "\n")
-    sys.exit(2)
+    raise Blocked(reason)
+
+
+def allow_push():
+    return os.environ.get("DOVESTAR_ALLOW_PUSH") == "1"
 
 
 def config_setting(setting, aliases):
@@ -133,7 +137,7 @@ def check_git(args, env, agent):
         block("removing or renaming the core section is blocked: it holds core.hooksPath.")
     if sub == "config" and any(w.lower() == HOOKS_PATH for w in rest) and not config_read(rest):
         block("changing core.hooksPath is blocked: the project's own hooks stay on.")
-    if sub == "push" and not ALLOW_PUSH:
+    if sub == "push" and not allow_push():
         block("git push is blocked: the user pushes. Deliver the work as the project profile says.")
     if sub == "commit" and commit_skips_hooks(rest):
         block("skipping the project's own hooks is blocked (commit -n).")
@@ -162,36 +166,28 @@ def check(words, agent, state):
               "report back to the Sentinel instead.")
 
 
-def main():
-    try:
-        data = json.loads(sys.stdin.read())
-    except ValueError:
-        block("the hook could not read its input, so the command was blocked to be safe.")
+UNREADABLE_INPUT = "the hook could not read its input, so the command was blocked to be safe."
+
+
+def judge(data):
+    """The reason this Bash call is blocked, or None."""
     if not isinstance(data, dict):
-        block("the hook could not read its input, so the command was blocked to be safe.")
+        return UNREADABLE_INPUT
     if data.get("tool_name") not in (None, "Bash"):
-        return
+        return None
     tool_input = data.get("tool_input") or {}
     command = tool_input.get("command", "") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
-        block("the hook could not read the command, so it was blocked to be safe.")
+        return "the hook could not read the command, so it was blocked to be safe."
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
     agent = bool(data.get("agent_id"))
     try:
         commands = simple_commands(command, cwd)
+        state = {}
+        for words in commands:
+            check(words, agent, state)
     except Unreadable as reason:
-        block(f"{reason}, so the command was blocked to be safe.")
-    state = {}
-    for words in commands:
-        check(words, agent, state)
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except SystemExit:
-        raise
-    except Exception as error:  # the safety net: a failure must never let a command through
-        log = record_error("release guard")
-        where = f" Details: {log}." if log else ""
-        block(f"the hook failed ({error.__class__.__name__}), so the command was blocked to be safe.{where}")
+        return f"{reason}, so the command was blocked to be safe."
+    except Blocked as reason:
+        return str(reason)
+    return None

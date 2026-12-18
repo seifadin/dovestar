@@ -1,0 +1,1705 @@
+// The guard engine and its checks (plugin/scripts/guard_engine.py, checks/): the registry against the
+// guards file, the profile adopting and dropping a card, warn against block, fail open and closed, the
+// 🔴 y/N question passing once, the confirmation words and their negations, and every check with one
+// planted case it must catch and one it must let through (practice 0003).
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { SCRIPTS, TABLE, cleanup, diskProfile, guardsJson, makeWorld, plan, run, seed } from './guard-helpers.js';
+
+const made = [];
+after(() => cleanup(made));
+const world = (options) => makeWorld(made, options);
+const j = (...parts) => parts.join('');
+
+const planPath = (w) => join(w.data, 'plans', `${w.session}.json`);
+const statePath = (w) => join(w.data, 'state', `${w.session}.json`);
+const readPlan = (w) => JSON.parse(readFileSync(planPath(w), 'utf8'));
+const readState = (w) => JSON.parse(readFileSync(statePath(w), 'utf8'));
+const putPlan = (w, extra = {}, profile) => seed(w, 'plans', `${w.session}.json`, { ...plan(extra), ...(profile ? { profile } : {}) });
+const putState = (w, state) => seed(w, 'state', `${w.session}.json`, state);
+const mergeState = (w, extra) => putState(w, { ...(existsSync(statePath(w)) ? readState(w) : {}), ...extra });
+const git = (dir, ...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+const gitRepo = (w, files = {}) => {
+  git(w.project, 'init', '-q');
+  appendFileSync(join(w.project, '.git', 'info', 'exclude'), '.dovestar/\n');   // the world's profile file is not part of the change
+  git(w.project, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(w.project, path, '..'), { recursive: true });
+    writeFileSync(join(w.project, path), text);
+  }
+};
+const BLOCKS = Object.fromEntries(TABLE.filter((r) => r[3] === 'block').map((r) => [r[1], { mode: 'block' }]));
+const profile = (extra = {}) => ({ source: 'snapshot', commandsByPath: [], fullCommands: [], uiPaths: [], sharedPaths: [], otherProjects: [], acceptedWarnings: [], extraAudit: [], deliveryTools: [], deliveryCommands: [], practices: {}, guardModes: BLOCKS, models: {}, ...extra });
+
+const write = (w, path, content = 'x', extra = {}) => run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.project, path), content }, ...extra });
+const bash = (w, command, extra = {}, env = {}) => run(w, 'shell', { tool_name: 'Bash', tool_input: { command }, ...extra }, { env });
+const agent = (w, tool_input, extra = {}) => run(w, 'agent-start', { tool_name: 'Agent', tool_use_id: 'tu1', tool_input, ...extra });
+const prompt = (w, text, extra = {}) => run(w, 'prompt', { prompt: text, prompt_id: 'p1', ...extra });
+const handover = (w, extra = {}, options = {}) => run(w, 'delivery', { tool_name: 'SendUserFile', tool_input: {}, ...extra }, options);
+
+// ---------------------------------------------------------------- the registry and the guards file
+
+test('registry: every guard has a function in its stage module, every function a guard, nowhere twice', () => {
+  const r = spawnSync('python3', ['-B', join(SCRIPTS, 'guard_engine.py'), '--registry'], { env: { ...process.env, PYTHONPATH: SCRIPTS, CLAUDE_PLUGIN_DATA: world().data }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const registry = JSON.parse(r.stdout);
+  const check = (guards, label) => {
+    for (const g of guards) {
+      assert.ok(registry[g.check], `${label}: ${g.check} has no function`);
+      assert.equal(registry[g.check].module, g.stage.replaceAll('-', '_'), `${label}: ${g.check} is in the wrong module`);
+    }
+    assert.deepEqual(Object.keys(registry).sort(), [...new Set(guards.map((g) => g.check))].sort(), `${label}: functions and guards differ`);
+  };
+  check(guardsJson().guards, 'fixture');
+  const real = join(SCRIPTS, 'guards.json');
+  if (existsSync(real)) check(JSON.parse(readFileSync(real, 'utf8')).guards, 'guards.json');
+  assert.deepEqual(Object.keys(registry).filter((n) => registry[n].failClosed).sort(), ['done_gate', 'guard_data_protected', 'guard_data_protected_shell', 'ready_gate', 'ready_gate_agents', 'release_guard']);
+  assert.deepEqual(Object.keys(registry).filter((n) => !registry[n].override).sort(), ['guard_data_protected', 'guard_data_protected_shell', 'release_guard']);
+});
+
+test('registry: a function registered in two modules stops the engine loading', () => {
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-dup-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  writeFileSync(join(copy, 'checks', 'compaction.py'), `${readFileSync(join(copy, 'checks', 'compaction.py'), 'utf8')}\n\n@check()\ndef done_gate(ctx):\n    return None\n`);
+  const data = world().data;
+  const r = spawnSync('python3', ['-B', join(copy, 'guard_engine.py'), '--registry'], { env: { ...process.env, PYTHONPATH: copy, CLAUDE_PLUGIN_DATA: data }, encoding: 'utf8' });
+  assert.notEqual(r.status, 0);
+  assert.match(readFileSync(join(data, 'errors.log'), 'utf8'), /check done_gate is registered twice/);
+});
+
+test('the stages file lists the stages in order, and nothing in the engine names a card', () => {
+  const stages = JSON.parse(readFileSync(join(SCRIPTS, 'stages.json'), 'utf8')).stages;
+  assert.deepEqual(stages.map((s) => s.name), ['session-start', 'prompt', 'write', 'agent-start', 'shell', 'after-check', 'agent-stop', 'delivery', 'compaction']);
+  assert.deepEqual(stages.filter((s) => s.failClosed).map((s) => s.name), ['shell']);
+  assert.deepEqual(stages.filter((s) => s.canBlock).map((s) => s.name), ['write', 'agent-start', 'shell', 'delivery']);
+  const stop = stages.find((s) => s.name === 'agent-stop');
+  assert.deepEqual([stop.event, stop.matcher, stop.failClosed], ['SubagentStop', null, false]);
+  const files = ['guard_engine.py', 'guard_context.py', 'guard_state.py', 'plan_file.py', 'check_selector.py', 'profile_snapshot.py', 'prompt_reminder.py',
+    ...readdirSync(join(SCRIPTS, 'checks')).filter((f) => f.endsWith('.py')).map((f) => join('checks', f))];
+  for (const file of files) assert.doesNotMatch(readFileSync(join(SCRIPTS, file), 'utf8'), /\b(?:card|practice) 00\d\d|"00\d\d"/, `${file} names a card`);
+});
+
+test('a profile adopts a card to run its guard, and drops it to stop it (a card outside the Core)', () => {
+  const w = world();
+  gitRepo(w, { 'docs/adr/0001-x.md': 'A record that names nothing.\n', 'src/a.js': 'x\n' });
+  putPlan(w, { state: 'building' }, profile({ practices: { '0008': true } }));
+  mergeState(w, { misses: [{ none: true, at: 1 }] });
+  const adopted = handover(w);
+  assert.equal(adopted.status, 2, adopted.all);
+  assert.match(adopted.all, /records_linked: .*not linked to a path/s);
+  putPlan(w, { state: 'building' }, profile({ practices: { '0008': false } }));
+  assert.equal(handover(w).status, 0);
+  putPlan(w, { state: 'building' }, profile({ practices: {} }));
+  assert.equal(handover(w).status, 0);
+});
+
+test('without guards.json the registered checks of the stage run, with a warning; unknown stage and bad input are handled', () => {
+  const w = world();
+  const r = run(w, 'shell', { tool_name: 'Bash', tool_input: { command: 'git push' } }, { env: { DOVESTAR_GUARDS_FILE: join(w.data, 'absent.json') } });
+  assert.equal(r.status, 2);
+  assert.match(r.err, /release_guard/);
+  assert.match(r.all, /guards\.json can't be read/);
+  assert.equal(run(w, 'nowhere', {}).status, 0);
+  assert.equal(run(w, 'shell', {}, { raw: '[]' }).status, 2);
+  assert.equal(run(w, 'write', {}, { raw: '[]' }).status, 0);
+});
+
+// ---------------------------------------------------------------- the y/N flow, warn against block
+
+test('a blocked call asks a 🔴 question; the next message passes it once only on a yes', () => {
+  const w = world();
+  const first = write(w, 'src/a/x.js');
+  assert.equal(first.status, 2);
+  assert.match(first.err, /^🔴 ready_gate: .*Suggested fix: .*Let this one through\? \(y\/N\)\nShow the user this question exactly as written/s);
+  assert.doesNotMatch(first.err, /Seif/);
+  assert.equal(readState(w).pending.check, 'ready_gate');
+  for (const yes of ['y', 'Y', 'غ', 'yes', 'Yes', 'نعم']) {
+    write(w, 'src/a/x.js');
+    prompt(w, yes);
+    assert.deepEqual(readState(w).passes.map((p) => p.check), ['ready_gate'], yes);
+    assert.equal(readState(w).pending, null);
+    const through = write(w, 'src/a/x.js');
+    assert.equal(through.status, 0, through.all);
+    assert.match(through.all, /ready_gate let this one through/);
+    assert.equal(write(w, 'src/a/x.js').status, 2, 'a pass is used once');
+  }
+});
+
+test('anything but a yes passes nothing and clears the question (a bare no too); the next block asks again', () => {
+  for (const answer of ['ok', 'no', 'n', 'N', 'No', 'لا', 'y please', '', 'yy', 'proceed', 'YES', 'yes.', `${'x'.repeat(301)}<task-notification>far past the start</task-notification>`]) {
+    const w = world();
+    write(w, 'src/a/x.js');
+    prompt(w, answer);
+    assert.deepEqual(readState(w).passes, [], answer);
+    assert.equal(readState(w).pending, null, `${answer}: a message that is not a yes means no, and clears the question`);
+    assert.equal(write(w, 'src/a/x.js').status, 2, answer);
+    assert.equal(readState(w).pending.check, 'ready_gate', `${answer}: the block asks again`);
+  }
+  const w = world();
+  write(w, 'src/a/x.js');
+  prompt(w, 'n');
+  prompt(w, 'y');
+  assert.equal(write(w, 'src/a/x.js').status, 2, 'a yes after the no answers nothing: the question was cleared');
+  assert.equal(readState(w).pending.check, 'ready_gate');
+  write(w, 'src/a/first.js');
+  write(w, 'src/a/second.js');
+  assert.match(readState(w).pending.key, /second\.js$/, 'the next block replaces the question');
+});
+
+test('a background notification answers, clears and expires nothing; the work owner\'s next message still does', () => {
+  const marks = ['<task-notification>an agent finished</task-notification>', 'Another Claude session sent a message: hello', '[SYSTEM NOTIFICATION] build done'];
+  for (const mark of marks) {
+    const w = world();
+    write(w, 'src/a/x.js');
+    prompt(w, mark);
+    assert.equal(readState(w).pending.check, 'ready_gate', `${mark}: the question stays`);
+    assert.deepEqual(readState(w).passes, []);
+    prompt(w, 'y');
+    prompt(w, mark);
+    assert.deepEqual(readState(w).passes.map((p) => p.check), ['ready_gate'], `${mark}: a pass does not expire at a notification`);
+    assert.equal(write(w, 'src/a/x.js').status, 0, mark);
+    write(w, 'src/a/x.js');
+    prompt(w, `${mark} y`);
+    assert.equal(readState(w).pending.check, 'ready_gate', 'a notification that ends in a y is not a yes');
+    prompt(w, 'y');
+    assert.equal(write(w, 'src/a/x.js').status, 0, 'a yes after notifications still answers the question');
+  }
+  const w = world();
+  putPlan(w);
+  prompt(w, '<task-notification>y</task-notification>');
+  assert.equal(readPlan(w).state, 'planned', 'a notification never confirms the plan');
+});
+
+test('a pass expires with the next message', () => {
+  const w = world();
+  write(w, 'src/a/x.js');
+  prompt(w, 'y');
+  assert.equal(readState(w).passes.length, 1);
+  prompt(w, 'something else');
+  assert.deepEqual(readState(w).passes, []);
+  assert.equal(write(w, 'src/a/x.js').status, 2, 'the unused pass is gone');
+  write(w, 'src/a/x.js');
+  prompt(w, 'y');
+  prompt(w, 'n');
+  assert.deepEqual(readState(w).passes, [], 'a no expires it too');
+});
+
+test('a pass is for the write tools as one family and the absolute path', () => {
+  const w = world();
+  const as = (tool, file_path) => run(w, 'write', { tool_name: tool, tool_input: { file_path, content: 'x', new_string: 'x' } });
+  assert.equal(as('Write', 'src/a/x.js').status, 2);
+  prompt(w, 'y');
+  assert.equal(as('Edit', join(w.project, 'src/a/x.js')).status, 0, 'a relative path asked, the absolute one passes, by another tool of the family');
+});
+
+test('a pass is for the same check and the same target only', () => {
+  const w = world();
+  write(w, 'src/a/x.js');
+  prompt(w, 'y');
+  assert.equal(write(w, 'src/a/other.js').status, 2);
+  assert.equal(write(w, 'src/a/x.js').status, 0, 'the pass for x.js is still there, unused');
+});
+
+test('warn never denies; block does; the profile sets the mode, but not for the release guard', () => {
+  const w = world();
+  putPlan(w, {}, profile({ guardModes: { ready_gate: { mode: 'warn', sprintsLeft: 2 }, release_guard: { mode: 'warn' } } }));
+  const warned = write(w, 'src/a/x.js');
+  assert.equal(warned.status, 0, warned.all);
+  assert.match(warned.out, /additionalContext.*ready_gate/s);
+  assert.equal(readState(w).pending, null);
+  assert.equal(bash(w, 'git push').status, 2, 'the release guard cannot be lowered');
+  putPlan(w, {}, profile({ guardModes: { ready_gate: { mode: 'block' } } }));
+  assert.equal(write(w, 'src/a/x.js').status, 2);
+});
+
+test('the release guard never asks: no question, no pass', () => {
+  const w = world();
+  const r = bash(w, 'git push');
+  assert.equal(r.status, 2);
+  assert.doesNotMatch(r.all, /🔴|y\/N/);
+  assert.equal(readState(w).pending, null);
+});
+
+// ---------------------------------------------------------------- fail open and fail closed
+
+function broken(replacements) {
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-broken-checks-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  for (const [file, from, to] of replacements) {
+    const p = join(copy, 'checks', file);
+    const text = readFileSync(p, 'utf8');
+    assert.ok(text.includes(from), from);
+    writeFileSync(p, text.replace(from, to));
+  }
+  return copy;
+}
+
+test('a failing check lets the call through with a warning, unless the check is fail-closed', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  const event = { tool_name: 'Write', tool_input: { file_path: join(w.project, 'a.txt'), content: 'x' } };
+  const copy = broken([['write.py', 'def secrets_in_write(ctx):\n', "def secrets_in_write(ctx):\n    raise RuntimeError('planted')\n"]]);
+  const open = run(w, 'write', event, { scripts: copy });
+  assert.equal(open.status, 0, open.all);
+  assert.match(open.all, /secrets_in_write failed \(RuntimeError; details: .*errors\.log\)/);
+  assert.match(readFileSync(join(w.data, 'errors.log'), 'utf8'), /planted/);
+  const closed = broken([['write.py', 'def ready_gate(ctx):\n', "def ready_gate(ctx):\n    raise RuntimeError('planted')\n"]]);
+  const denied = run(w, 'write', event, { scripts: closed });
+  assert.equal(denied.status, 2);
+  assert.match(denied.err, /ready_gate failed \(RuntimeError.*denied to be safe/s);
+});
+
+test('a missing field makes a fail-closed check deny', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { content: 'x' } }).status, 2, 'no file named');
+  assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.project, 'a.txt') } }).status, 0);
+});
+
+test('the stage time is recorded in the state, per stage', () => {
+  const w = world();
+  bash(w, 'ls');
+  bash(w, 'ls');
+  const t = readState(w).timings.shell;
+  assert.equal(t.runs, 2);
+  assert.ok(t.totalMs >= 0 && t.maxMs <= t.totalMs);
+});
+
+// ---------------------------------------------------------------- session start
+
+test('self_integrity: looks fully only when the plugin, the guards, their files or the Claude Code version changes; saves only when clean', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'dovestar-claude-'));
+  made.push(bin);
+  const fake = (v) => { writeFileSync(join(bin, 'claude'), `#!/usr/bin/env bash\necho "${v} (Claude Code)"\n`); chmodSync(join(bin, 'claude'), 0o755); };
+  const env = { PATH: `${bin}:${process.env.PATH}`, CLAUDE_PLUGIN_ROOT: join(SCRIPTS, '..') };
+  fake('9.9.1');
+  const broken = world({ table: TABLE.filter((r) => r[1] !== 'done_gate') });
+  assert.match(run(broken, 'session-start', { source: 'startup' }, { env }).all, /function done_gate has no guard/);
+  assert.equal(existsSync(join(broken.data, 'integrity.json')), false, 'a look that found something is not saved');
+  assert.match(run(broken, 'session-start', { source: 'resume' }, { env }).all, /function done_gate has no guard/, 'so it looks again, and says so again');
+  const w = world();
+  const first = run(w, 'session-start', { source: 'startup' }, { env });
+  assert.doesNotMatch(first.all, /self_integrity/);
+  const saved = JSON.parse(readFileSync(join(w.data, 'integrity.json'), 'utf8'));
+  assert.equal(saved.claudeVersion, '9.9.1 (Claude Code)');
+  assert.match(saved.filesHash, /^[0-9a-f]{64}$/);
+  const stamp = (text) => writeFileSync(join(w.data, 'integrity.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(w.data, 'integrity.json'), 'utf8')), checkedAt: text }));
+  const stamped = () => JSON.parse(readFileSync(join(w.data, 'integrity.json'), 'utf8')).checkedAt;
+  stamp('marker');
+  run(w, 'session-start', { source: 'resume' }, { env });
+  assert.equal(stamped(), 'marker', 'unchanged: not looked at again');
+  fake('9.9.2');
+  run(w, 'session-start', { source: 'startup' }, { env });
+  assert.notEqual(stamped(), 'marker', 'a new Claude Code version looks again');
+  stamp('marker');
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-watched-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  const watched = join(copy, 'defaults.json');
+  run(w, 'session-start', { source: 'startup' }, { env, scripts: copy });
+  stamp('marker');
+  writeFileSync(watched, `${readFileSync(watched, 'utf8')}\n`);
+  run(w, 'session-start', { source: 'startup' }, { env, scripts: copy });
+  assert.notEqual(stamped(), 'marker', 'a change in defaults.json looks again');
+});
+
+test('self_integrity: a defaults.json that lacks a key the code reads is a finding', () => {
+  const w = world();
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-defaults-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  const file = join(copy, 'defaults.json');
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  delete data.quietWarningPatterns;
+  writeFileSync(file, JSON.stringify(data));
+  const r = run(w, 'session-start', { source: 'startup' }, { scripts: copy, env: { CLAUDE_PLUGIN_ROOT: join(SCRIPTS, '..') } });
+  assert.match(r.all, /self_integrity.*defaults\.json lacks quietWarningPatterns/s);
+  assert.equal(existsSync(join(w.data, 'integrity.json')), false);
+});
+
+test('self_integrity: no Claude Code version is recorded as none, with a warning', () => {
+  const w = world();
+  const bin = mkdtempSync(join(tmpdir(), 'dovestar-noclaude-'));
+  made.push(bin);
+  writeFileSync(join(bin, 'claude'), '#!/usr/bin/env bash\nexit 1\n');
+  chmodSync(join(bin, 'claude'), 0o755);
+  const r = run(w, 'session-start', { source: 'startup' }, { env: { PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(r.status, 0);
+  assert.match(r.all, /claude --version/);
+  assert.equal(JSON.parse(readFileSync(join(w.data, 'integrity.json'), 'utf8')).claudeVersion, null);
+});
+
+test('hooks_wired: a repository with no hooks installed is a finding; one with a hook, or core.hooksPath, is not', () => {
+  const w = world();
+  assert.match(run(w, 'session-start', { source: 'startup' }).all, /hooks_wired.*not a git repository/s);
+  gitRepo(w);
+  assert.match(run(w, 'session-start', { source: 'startup' }).all, /hooks_wired.*no git hook is installed/s);
+  const hook = join(w.project, '.git', 'hooks', 'pre-commit');
+  writeFileSync(hook, '#!/bin/sh\n');
+  chmodSync(hook, 0o755);
+  assert.doesNotMatch(run(w, 'session-start', { source: 'startup' }).all, /hooks_wired/);
+  rmSync(hook);
+  git(w.project, 'config', 'core.hooksPath', 'tools');
+  assert.match(run(w, 'session-start', { source: 'startup' }).all, /hooks_wired.*does not exist/s);
+  mkdirSync(join(w.project, 'tools'));
+  assert.doesNotMatch(run(w, 'session-start', { source: 'startup' }).all, /hooks_wired/);
+});
+
+test('profile_health: a profile with no checks, a bad pattern or an unknown guard mode is a finding', () => {
+  const w = world();
+  putPlan(w, {}, profile({ fullCommands: ['npm test'], deliveryTools: ['Foo('], guardModes: { nonsense: { mode: 'warn' } }, extraAudit: ['no separators'] }));
+  const r = run(w, 'session-start', { source: 'startup' });
+  assert.match(r.all, /profile_health.*'Foo\(' under deliveryTools.*no separators.*nonsense/s);
+  putPlan(w, {}, profile({ fullCommands: ['npm test'] }));
+  assert.doesNotMatch(run(w, 'session-start', { source: 'startup' }).all, /profile_health/);
+  putPlan(w, {}, profile());
+  assert.match(run(w, 'session-start', { source: 'startup' }).all, /lists no checks/);
+});
+
+test('profile_health: blocking guards with no Guard modes line are listed; block at a stage that cannot deny is refused', () => {
+  const w = world();
+  putPlan(w, {}, profile({ fullCommands: ['npm test'], guardModes: { ready_gate: { mode: 'block' } } }));
+  const missing = run(w, 'session-start', { source: 'startup' }).all;
+  assert.match(missing, /profile_health.*no Guard modes line for .*agent_budget.*each warns until a line sets it to block/s);
+  assert.doesNotMatch(missing, /no Guard modes line for [^;]*\bready_gate\b/, 'a guard with its line is not listed');
+  assert.doesNotMatch(missing, /no Guard modes line for [^;]*\b(release_guard|guard_data_protected)\b/, 'a check that cannot be overridden needs no line');
+  putPlan(w, {}, profile({ fullCommands: ['npm test'], guardModes: { ...BLOCKS, record_confirmation: { mode: 'block' }, hook_time_share: { mode: 'warn' } } }));
+  const refused = run(w, 'session-start', { source: 'startup' }).all;
+  assert.match(refused, /record_confirmation to block, but its stage \(prompt\) cannot deny anything/);
+  assert.doesNotMatch(refused, /hook_time_share to block/);
+});
+
+test('snapshot_restored: after a compaction the saved snapshot comes back; without one it is a finding', () => {
+  const w = world();
+  assert.match(run(w, 'session-start', { source: 'compact' }).all, /no snapshot was saved/);
+  putPlan(w, { state: 'building' });
+  seed(w, 'open-points', 's1.md', '- [ ] decide the star style\n');
+  run(w, 'compaction', { trigger: 'auto' });
+  const back = run(w, 'session-start', { source: 'compact' });
+  assert.match(back.out, /Dovestar snapshot[\s\S]*a: D1[\s\S]*decide the star style/);
+  assert.equal(run(w, 'session-start', { source: 'startup' }).out.includes('Dovestar snapshot'), false);
+});
+
+// ---------------------------------------------------------------- compaction
+
+test('compaction: a snapshot file is written, and the summary is told what to keep', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  seed(w, 'open-points', 's1.md', '- [ ] one open\n- [x] done\n');
+  const r = run(w, 'compaction', { trigger: 'manual' });
+  assert.equal(r.status, 0);
+  assert.match(r.out, /keep.*open point.*Open now: one open/s);
+  assert.match(readFileSync(join(w.data, 'snapshots', 's1.md'), 'utf8'), /Plan file:.*building[\s\S]*a: D1[\s\S]*- one open/);
+});
+
+// ---------------------------------------------------------------- prompt: confirmation
+
+test("record_confirmation: only the owner's own message confirms: a lone yes, or the word with no negation", () => {
+  const confirms = ['y', 'Y', 'غ', 'yes', 'Yes', 'نعم', ' yes ', ' y '];
+  const refuses = ['proceed', 'Please PROCEED now', "don't proceed", 'ok, proceed.', 'YES', 'yes please', 'yes.', 'ok', 'y please', 'sure', 'no', 'لا', 'نعم نعم'];
+  for (const text of confirms) {
+    const w = world();
+    putPlan(w);
+    prompt(w, text, { prompt_id: 'pX' });
+    const p = readPlan(w);
+    assert.equal(p.state, 'confirmed', text);
+    assert.equal(p.confirmedBy.promptId, 'pX');
+    assert.ok(readState(w).confirmedAt > 0);
+  }
+  for (const text of refuses) {
+    const w = world();
+    putPlan(w);
+    prompt(w, text);
+    assert.equal(readPlan(w).state, 'planned', text);
+    assert.equal(readPlan(w).confirmedBy, null);
+  }
+});
+
+test('record_confirmation: confirmation words are data: the default list is empty, a list in defaults.json works with its negations', () => {
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-words-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  const file = join(copy, 'defaults.json');
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(data.confirmation.words, []);
+  assert.deepEqual(data.yes, ['y', 'Y', 'غ', 'yes', 'Yes', 'نعم']);
+  writeFileSync(file, JSON.stringify({ ...data, confirmation: { ...data.confirmation, words: ['proceed'] } }));
+  for (const [text, state] of [['ok, proceed.', 'confirmed'], ["don't proceed", 'planned'], ['proceeding', 'planned']]) {
+    const w = world();
+    putPlan(w);
+    run(w, 'prompt', { prompt: text, prompt_id: 'p1' }, { scripts: copy });
+    assert.equal(readPlan(w).state, state, text);
+  }
+});
+
+test('record_confirmation: a yes confirms a planned plan when none is pending or the ready gate\'s is; another question gets the yes instead', () => {
+  const w = world();
+  putPlan(w);
+  write(w, 'src/a/x.js');
+  assert.equal(readState(w).pending.check, 'ready_gate');
+  prompt(w, 'y');
+  assert.equal(readPlan(w).state, 'confirmed', 'y while planned with a ready_gate question pending confirms the plan');
+  assert.equal(readState(w).pending, null, 'and drops that question');
+  assert.deepEqual(readState(w).passes, []);
+  assert.equal(write(w, 'src/a/x.js').status, 0);
+  const agents = world();
+  putPlan(agents);
+  assert.equal(agent(agents, { subagent_type: 'developer', prompt: 'x' }).status, 2);
+  assert.equal(readState(agents).pending.check, 'ready_gate_agents');
+  prompt(agents, 'نعم');
+  assert.equal(readPlan(agents).state, 'confirmed', 'the agent gate\'s question too');
+  const other = world();
+  putPlan(other);
+  mergeState(other, { pending: { check: 'agent_budget', key: 'agent_budget|Agent|x', message: 'm' } });
+  prompt(other, 'y');
+  assert.equal(readPlan(other).state, 'planned', 'a question that is not the ready gate\'s takes the yes');
+  assert.deepEqual(readState(other).passes.map((p) => p.check), ['agent_budget']);
+  const denied = world();
+  putPlan(denied);
+  write(denied, 'src/a/x.js');
+  prompt(denied, 'n');
+  assert.equal(readPlan(denied).state, 'planned', 'a no confirms nothing');
+  assert.equal(readState(denied).pending, null);
+  prompt(denied, 'y');
+  assert.equal(readPlan(denied).state, 'confirmed', 'a yes with nothing pending confirms');
+  putPlan(w, { state: 'building' });
+  prompt(w, 'proceed');
+  assert.equal(readPlan(w).state, 'building');
+});
+
+// ---------------------------------------------------------------- write
+
+test('ready_gate: nothing in the project is written before the plan is confirmed; scratch places are free', () => {
+  const w = world();
+  assert.equal(write(w, 'src/a/x.js').status, 2, 'no plan file');
+  putPlan(w);
+  assert.equal(write(w, 'src/a/x.js').status, 2, 'planned');
+  const notebook = run(w, 'write', { tool_name: 'NotebookEdit', tool_input: { notebook_path: join(w.project, 'n.ipynb'), new_source: 'x' } });
+  assert.equal(notebook.status, 2);
+  const to = (file_path, extra = {}) => run(w, 'write', { tool_name: 'Write', tool_input: { file_path, content: 'x' }, ...extra }).status;
+  assert.equal(to(join(w.data, 'notes.md')), 0, 'the data folder');
+  assert.equal(to('/tmp/elsewhere-scratch.txt'), 0, 'tmp, outside the project');
+  assert.equal(to('/home/other/place.txt'), 0, 'outside the project');
+  const scratchpad_dir = join(w.project, 'scratch');
+  assert.equal(to(join(w.project, 'p.md'), { scratchpad_dir }), 2);
+  assert.equal(to(join(scratchpad_dir, 'p.md'), { scratchpad_dir }), 0, 'the session scratchpad');
+});
+
+test('ready_gate: a confirmed plan lets writes through and moves to building; ready_gate_agents does the same for agents', () => {
+  const w = world();
+  putPlan(w, { state: 'confirmed', confirmedBy: { promptId: 'p', at: 'now' } });
+  assert.equal(write(w, 'src/a/x.js').status, 0);
+  assert.equal(readPlan(w).state, 'building');
+  assert.ok(readState(w).lastEditAt > 0);
+  const v = world();
+  assert.equal(agent(v, { subagent_type: 'developer', prompt: 'x' }).status, 2, 'no plan');
+  putPlan(v, { state: 'confirmed' });
+  assert.equal(agent(v, { subagent_type: 'developer', prompt: GOOD, description: 'build' }).status, 0);
+  assert.equal(readPlan(v).state, 'building');
+});
+
+test('secrets_in_write: a key-like value is caught in Write, Edit and NotebookEdit; ordinary text is not', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  const key = j('const api_key = "', 'abcdefghijklmnop1234', '";');
+  for (const [tool, input] of [['Write', { content: key }], ['Edit', { new_string: key }], ['NotebookEdit', { new_source: key }], ['MultiEdit', { edits: [{ new_string: key }] }]]) {
+    const r = run(w, 'write', { tool_name: tool, tool_input: { file_path: join(w.project, 'a.js'), notebook_path: join(w.project, 'a.js'), ...input } });
+    assert.equal(r.status, 2, tool);
+    assert.match(r.err, /secrets_in_write: line 1 of what is written looks like a secret \(key or password assignment\)/);
+    assert.doesNotMatch(r.err, /abcdefghijklmnop1234/, 'the value is never echoed');
+  }
+  assert.equal(write(w, 'a.js', 'export const name = "taskforce-selection-of-things";\n').status, 0);
+  assert.equal(write(w, 'a.js', j('-----BEGIN RSA PRIV', 'ATE KEY-----')).status, 2);
+});
+
+test("one_owner_per_file: an agent writes only its own part's files; unknown agents fail open with one warning", () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  mergeState(w, { agents: { a1: { owner: 'D1', role: 'developer' } } });
+  const as = (id, path) => run(w, 'write', { tool_name: 'Edit', agent_id: id, tool_input: { file_path: join(w.project, path), new_string: 'x' } });
+  assert.equal(as('a1', 'src/a/file.js').status, 0);
+  const wrong = as('a1', 'src/b/file.js');
+  assert.equal(wrong.status, 2);
+  assert.match(wrong.err, /one_owner_per_file: src\/b\/file\.js belongs to D2, and D1 is writing it/);
+  assert.equal(as('a1', 'docs/other.md').status, 0, "a file in no part is the audit's business");
+  assert.equal(write(w, 'src/b/file.js').status, 0, 'the main session has no owner');
+  const unknown = as('zz', 'src/b/file.js');
+  assert.equal(unknown.status, 0);
+  assert.match(unknown.out, /owner is unknown/);
+  assert.doesNotMatch(as('zz', 'src/b/file.js').out, /owner is unknown/, 'said once');
+});
+
+test('one_owner_per_file: an agent not yet linked is linked by its first call only when its type is the pending role', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  mergeState(w, { pendingAgents: { tu9: { owner: 'D2', role: 'developer' } } });
+  const edit = (id, type, path = 'src/a/f.js') => run(w, 'write', { tool_name: 'Edit', agent_id: id, ...(type ? { agent_type: type } : {}), tool_input: { file_path: join(w.project, path), new_string: 'x' } });
+  const reader = edit('t1', 'tester');
+  assert.equal(reader.status, 0, 'another role is not linked to the developer, whatever the order');
+  assert.deepEqual(readState(w).agents, {});
+  assert.equal(Object.keys(readState(w).pendingAgents).length, 1, 'the developer is still waiting for its own first call');
+  assert.equal(edit('n1', null).status, 0, 'no agent_type: not linked');
+  const r = edit('new1', 'developer');
+  assert.equal(r.status, 2);
+  assert.match(r.err, /belongs to D1, and D2 is writing/);
+  assert.equal(readState(w).agents.new1.owner, 'D2');
+  assert.deepEqual(readState(w).pendingAgents, {});
+});
+
+test('one_owner_per_file: several pending agents are linked each to its own role, never by order; two of one role stay unlinked', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  mergeState(w, { pendingAgents: { t1: { owner: 'D1', role: 'developer' }, t2: { owner: 'X', role: 'tester' }, t3: { owner: 'R', role: 'reviewer' } } });
+  const edit = (id, type, path) => run(w, 'write', { tool_name: 'Edit', agent_id: id, agent_type: type, tool_input: { file_path: join(w.project, path), new_string: 'x' } });
+  const rev = edit('rev', 'reviewer', 'src/a/f.js');
+  assert.match(rev.err, /belongs to D1, and R is writing/, 'the reviewer is the reviewer, not the first one pending');
+  assert.equal(readState(w).agents.rev.owner, 'R');
+  const dev = edit('dev', 'developer', 'src/b/f.js');
+  assert.equal(dev.status, 2, 'the developer is D1, so src/b is not its file');
+  assert.match(dev.err, /belongs to D2, and D1 is writing/);
+  assert.deepEqual(Object.keys(readState(w).pendingAgents), ['t2']);
+  const two = world();
+  putPlan(two, { state: 'building' });
+  mergeState(two, { pendingAgents: { t1: { owner: 'D1', role: 'developer' }, t2: { owner: 'D2', role: 'developer' } } });
+  const first = run(two, 'write', { tool_name: 'Edit', agent_id: 'x', agent_type: 'developer', tool_input: { file_path: join(two.project, 'src/b/f.js'), new_string: 'x' } });
+  assert.equal(first.status, 0, first.all);
+  assert.match(first.out, /owner is unknown/, 'two developers pending: it cannot tell which this is, so it says so (once)');
+  assert.deepEqual(readState(two).agents, {});
+  assert.equal(Object.keys(readState(two).pendingAgents).length, 2);
+});
+
+// ---------------------------------------------------------------- agent start
+
+const GOOD = 'Owner: D1\nWho: developer D1\nWhat: build\nWhy: because\nWhere: /home/x/repo/src\nWhen: now\nHow: carefully\n';
+const planned = (w, extra = {}, prof) => putPlan(w, { state: 'building', ...extra }, prof);
+
+test("agent_budget: the plan's agent runs are counted, and one past them asks", () => {
+  const w = world();
+  planned(w, { estimate: { agentRuns: 2 } });
+  for (let i = 0; i < 2; i += 1) assert.equal(agent(w, { subagent_type: 'developer', prompt: GOOD, description: `n${i}` }).status, 0);
+  assert.equal(readState(w).agentRuns, 2);
+  assert.equal(readState(w).agentStarts.developer, 2);
+  const third = agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'n3' });
+  assert.equal(third.status, 2);
+  assert.match(third.err, /agent_budget: this would be agent run 3; the confirmed plan allows 2/);
+  const xs = world();
+  planned(xs, { size: 'XS', estimate: {} });
+  assert.equal(agent(xs, { subagent_type: 'developer', prompt: GOOD }).status, 2, 'XS allows no agents');
+  const m = world();
+  planned(m, { size: 'M', estimate: {} });
+  assert.equal(agent(m, { subagent_type: 'developer', prompt: GOOD }).status, 0, 'the size row, when the estimate has no number');
+});
+
+test("agent_level: the model must be the one of the role's planned level", () => {
+  const models = { entry: { model: 'claude-sonnet-x', start: 'sonnet' }, middle: { model: 'claude-opus-x', start: 'opus' } };
+  const w = world();
+  planned(w, {}, profile({ models }));
+  const as = (model) => agent(w, { subagent_type: 'developer', prompt: GOOD, description: String(model), ...(model ? { model } : {}) });
+  assert.equal(as('sonnet').status, 0);
+  assert.equal(as('claude-sonnet-x').status, 0);
+  const wrong = as('opus');
+  assert.equal(wrong.status, 2);
+  assert.match(wrong.err, /agent_level: the developer is planned on level entry \(sonnet\), but it is started on opus/);
+  assert.match(as(null).err, /names no model/);
+  const none = world();
+  planned(none, {}, profile());
+  assert.equal(agent(none, { subagent_type: 'developer', prompt: GOOD }).status, 0, 'no Models in the profile: nothing to judge');
+});
+
+test('brief_6w1h: a brief answers who, what, why, where, when and how, names an owner and a path', () => {
+  const w = world();
+  planned(w);
+  const ask = (text) => agent(w, { subagent_type: 'developer', prompt: text, description: text.slice(0, 8) });
+  assert.equal(ask(GOOD).status, 0);
+  const bad = ask('Owner: D1\nWho: me\nWhat: it\nWhere: /a/b/c\n');
+  assert.equal(bad.status, 2);
+  assert.match(bad.err, /brief_6w1h: the brief for the developer lacks why, when, how\./);
+  assert.match(ask(GOOD.replace('Owner: D1\n', '')).err, /an Owner line/);
+  assert.match(ask(GOOD.replace('/home/x/repo/src', 'the repo')).err, /an absolute path/);
+  const reader = agent(w, { subagent_type: 'researcher', prompt: GOOD.replace('Owner: D1\n', ''), description: 'r' });
+  assert.equal(reader.status, 0, 'only developers need an Owner line');
+  agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'ok' });
+  assert.equal(readState(w).pendingAgents.tu1.owner, 'D1', "the brief's owner is recorded under the tool call");
+});
+
+// ---------------------------------------------------------------- shell stage
+
+const checked = (extra = {}) => profile({ fullCommands: ['npm test'], commandsByPath: [{ paths: ['src/**'], commands: ['npm test', 'node --test tests/a.test.js'] }], ...extra });
+
+test('pipes_hide_output: a check piped into a cutter is caught; tee, quotes and other commands are not', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked());
+  for (const command of ['npm test | tail -5', 'npm test 2>&1 | grep -v ok', 'CI=1 npm test | head', 'cd x && npm test |tail', 'node --test tests/a.test.js | wc -l']) {
+    const r = bash(w, command);
+    assert.equal(r.status, 2, command);
+    assert.match(r.err, /pipes_hide_output: .* is piped into `(tail|grep|head|wc)`/, command);
+  }
+  for (const command of ['npm test 2>&1 | tee out.log', "echo 'npm test | tail'", 'ls | head', 'npm test > out.log', 'npm test && ls | head', 'git log | head']) {
+    assert.equal(bash(w, command).status, 0, command);
+  }
+  assert.equal(bash(world(), 'npm test | tail').status, 0, 'no known check commands: nothing to judge');
+});
+
+test('check_run_budget and record_passing_code: the same command on unchanged files asks; changed files, a failure or delivery do not', () => {
+  const w = world();
+  mkdirSync(join(w.project, 'src'), { recursive: true });
+  writeFileSync(join(w.project, 'src', 'a.js'), 'one\n');
+  putPlan(w, { state: 'building', size: 'L' }, checked());
+  const pass = (command, response = { stdout: 'ok' }) => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command }, tool_response: response });
+  assert.equal(bash(w, 'npm test').status, 0);
+  pass('npm test');
+  assert.ok(readState(w).passed['npm test']);
+  const again = bash(w, 'npm test');
+  assert.equal(again.status, 2);
+  assert.match(again.err, /check_run_budget: `npm test` already passed on these exact files/);
+  writeFileSync(join(w.project, 'src', 'a.js'), 'two\n');
+  assert.equal(bash(w, 'npm test').status, 0, 'changed files');
+  const before = readState(w).passed['npm test'];
+  pass('npm test', { stdout: 'x', exit_code: 1 });
+  assert.equal(readState(w).passed['npm test'], before, 'a failing run is not recorded as passing');
+  assert.equal(bash(w, 'node --test tests/a.test.js').status, 0, 'another command has its own record');
+  assert.equal(readState(w).checkRuns['npm test'], 2);
+  pass('npm test');
+  putPlan(w, { state: 'delivering', size: 'L' }, checked());
+  assert.equal(bash(w, 'npm test').status, 0, 'the full set runs again at delivery');
+});
+
+test('record_passing_code: a line whose exit status may not be the check\'s own records nothing; one && chain does', () => {
+  const w = world();
+  putPlan(w, { state: 'building', size: 'L' }, checked());
+  const pass = (command) => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: 'ok' } });
+  for (const command of ['npm test; echo done', 'npm test > out.log 2>&1; echo "exit $?"', 'npm test || true', 'npm test | tee out.log', 'npm test\necho done']) {
+    pass(command);
+    assert.equal(readState(w).passed['npm test'], undefined, command);
+  }
+  pass('cd . && npm test');
+  assert.ok(readState(w).passed['npm test']);
+});
+
+test('the project folder is the nearest one holding the profile, above CLAUDE_PROJECT_DIR or the working folder', () => {
+  const top = mkdtempSync(join(tmpdir(), 'dovestar-root-'));
+  made.push(top);
+  const repo = join(top, 'src', 'proj');
+  mkdirSync(join(repo, '.dovestar'), { recursive: true });
+  mkdirSync(join(repo, 'plugin', 'scripts'), { recursive: true });
+  writeFileSync(join(repo, '.dovestar', 'profile.md'), '# p\n');
+  const root = (projectDir, cwd) => spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import profile_snapshot as p; print(p.project_root(sys.argv[2]))', SCRIPTS, cwd],
+    { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir } }).stdout.trim();
+  assert.equal(root(top, join(repo, 'plugin', 'scripts')), repo, 'a session started above the clone');
+  assert.equal(root(repo, top), repo, 'CLAUDE_PROJECT_DIR holds the profile');
+  assert.equal(root(top, top), top, 'no profile: CLAUDE_PROJECT_DIR');
+});
+
+test("check_run_budget: past the size's check runs, or its re-check rounds, it asks", () => {
+  const w = world();
+  putPlan(w, { state: 'building', size: 'XS' }, checked());
+  mkdirSync(join(w.project, 'src'), { recursive: true });
+  for (let i = 0; i < 2; i += 1) {
+    writeFileSync(join(w.project, 'src', 'a.js'), `v${i}\n`);
+    assert.equal(bash(w, 'npm test').status, 0, `run ${i}`);
+  }
+  const third = bash(w, 'npm test');
+  assert.equal(third.status, 2);
+  assert.match(third.err, /this would be check run 3; the plan's size allows 2/);
+  const r = world();
+  putPlan(r, { state: 'building', size: 'S' }, checked());
+  mergeState(r, { rounds: 2 });
+  assert.match(bash(r, 'npm test').err, /2 re-check rounds have run; the plan's size allows 1/);
+  assert.equal(bash(r, 'ls').status, 0, 'only check commands are counted');
+});
+
+test('read_only_roles: a read-only role may read and run checks, never write', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked());
+  const as = (agent_type, command, extra = {}) => bash(w, command, { agent_id: 'a9', agent_type, ...extra });
+  for (const command of ['rm -rf build', 'echo x > out.txt', 'touch f', 'sed -i s/a/b/ f', 'git add .', 'npm install left-pad', 'find . -delete', 'cp a b && ls', 'tee f', 'git checkout main']) {
+    const r = as('tester', command);
+    assert.equal(r.status, 2, command);
+    assert.match(r.err, /read_only_roles: the tester may only read/);
+  }
+  for (const command of ['cat README.md', 'git diff HEAD', 'git log --oneline', 'ls 2>/dev/null', 'npm test', 'grep -rn x src', 'echo a 2>&1', 'git -C /x status', "echo 'a > b'"]) {
+    assert.equal(as('tester', command).status, 0, command);
+  }
+  assert.equal(as('developer', 'rm -rf build').status, 0, 'a role that writes');
+  assert.equal(bash(w, 'rm -rf build').status, 0, 'the main session');
+  mergeState(w, { agents: { a8: { owner: 'D1', role: 'reviewer' } } });
+  assert.equal(bash(w, 'rm x', { agent_id: 'a8' }).status, 2, "the role from the brief's link when agent_type is missing");
+});
+
+test('read_only_roles: a missing agent_type is said once', () => {
+  const w = world();
+  const first = bash(w, 'ls', { agent_id: 'a1' });
+  assert.match(first.out, /names no agent_type/);
+  assert.doesNotMatch(bash(w, 'ls', { agent_id: 'a1' }).out, /agent_type/);
+  assert.equal(readState(w).fieldsSeen.agent_type, false);
+});
+
+// ---------------------------------------------------------------- after a check
+
+test('accepted_warnings_listed: a warning the profile does not accept is reported; an accepted one, or another command, is not', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked({ acceptedWarnings: ['`npm test`: "Hosts not read for: hooks (N)". The validator can\'t read them.'] }));
+  const after = (command, stdout) => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout, stderr: '' } });
+  const bad = after('npm test', 'ok 1\nWARNING: deprecated thing\n');
+  assert.equal(bad.status, 0);
+  assert.match(bad.out, /accepted_warnings_listed.*printed 1 warning line\(s\).*deprecated thing.*Suggested fix/s);
+  assert.doesNotMatch(after('npm test', 'Hosts not read for: hooks (3)\nok').out, /accepted_warnings_listed/);
+  assert.doesNotMatch(after('ls', 'warning: x').out, /accepted_warnings_listed/);
+  assert.doesNotMatch(after('npm test', 'all ok').out, /accepted_warnings_listed/);
+});
+
+test("record_agent_owner: the brief's owner is linked to the agent id in the Agent tool's response; reviews and comparisons are noted", () => {
+  const w = world();
+  planned(w);
+  agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'd' });
+  run(w, 'after-check', { tool_name: 'Agent', tool_use_id: 'tu1', tool_input: { subagent_type: 'developer' }, tool_response: { agentId: 'ag-7' } });
+  assert.deepEqual(readState(w).agents['ag-7'], { owner: 'D1', role: 'developer' });
+  assert.deepEqual(readState(w).pendingAgents, {});
+  run(w, 'after-check', { tool_name: 'Agent', tool_use_id: 'tu2', tool_input: { subagent_type: 'reviewer' }, tool_response: { agentId: 'ag-8' } });
+  assert.ok(readState(w).reviewedAt > 0);
+  assert.equal(readState(w).comparedAt, null);
+  run(w, 'after-check', { tool_name: 'Agent', tool_use_id: 'tu3', tool_input: { subagent_type: 'visual-checker' }, tool_response: { agentId: 'ag-9' } });
+  assert.ok(readState(w).comparedAt > 0);
+  const lost = world();
+  const none = run(lost, 'after-check', { tool_name: 'Agent', tool_use_id: 'tu4', tool_input: { subagent_type: 'developer' }, tool_response: {} });
+  assert.match(none.out, /carries no agentId/);
+});
+
+test('hook_time_share: hooks that took more than their share of the time since the plan was confirmed are flagged', () => {
+  const w = world();
+  const now = Date.now() / 1000;
+  const after = () => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: {} });
+  mergeState(w, { confirmedAt: now - 1000, timings: { shell: { runs: 50, totalMs: 100000, maxMs: 3000 } } });
+  assert.match(after().out, /hook_time_share \(card 0015\): the hooks took 100s of the 1000s.*shell 100\.0s over 50 runs/);
+  mergeState(w, { confirmedAt: now - 1000, timings: { shell: { runs: 50, totalMs: 1000, maxMs: 30 } } });
+  assert.doesNotMatch(after().out, /hook_time_share/);
+  mergeState(w, { confirmedAt: now - 5, timings: { shell: { runs: 5, totalMs: 4000, maxMs: 900 } } });
+  assert.doesNotMatch(after().out, /hook_time_share/, 'too early to judge');
+});
+
+// ---------------------------------------------------------------- delivery
+
+test('done_gate: the hand-over question can be passed once with a yes', () => {
+  const w = world();
+  seed(w, 'open-points', 's1.md', '- [ ] one open point\n');
+  const first = handover(w);
+  assert.equal(first.status, 2);
+  assert.match(first.err, /🔴 done_gate: SendUserFile hands work over, but 1 point\(s\) are still open in .*one open point.*Let this one through\? \(y\/N\)/s);
+  prompt(w, 'y');
+  assert.equal(handover(w).status, 0);
+  assert.equal(handover(w).status, 2);
+});
+
+test("misses_logged: at any hand-over once the plan is confirmed, the sprint's Misses entry is needed", () => {
+  const w = world();
+  putPlan(w, { state: 'delivering' });
+  const r = handover(w);
+  assert.equal(r.status, 2);
+  assert.match(r.err, /misses_logged: the sprint's Misses entry is not recorded.*guard_state\.py miss/s);
+  const cli = (...args) => spawnSync('python3', [join(SCRIPTS, 'guard_state.py'), ...args], { encoding: 'utf8' });
+  assert.equal(cli('miss', '--file', statePath(w), '--none').status, 0);
+  assert.equal(handover(w).status, 0);
+  for (const state of ['confirmed', 'building', 'checking']) {
+    putPlan(w, { state });
+    mergeState(w, { misses: [] });
+    assert.equal(handover(w).status, 2, `${state}: a hand-over before the delivery state needs it too`);
+  }
+  putPlan(w, { state: 'planned' });
+  assert.equal(handover(w).status, 0, 'a plan nobody confirmed has nothing to log');
+});
+
+test('review_after_last_edit: a hand-over after an edit the last review did not see is caught', () => {
+  const w = world();
+  const team = [{ role: 'developer', level: 'entry', count: 1, parts: ['a'] }, { role: 'reviewer', level: 'middle', count: 1, parts: ['a'] }];
+  putPlan(w, { state: 'delivering', team });
+  mergeState(w, { misses: [{ none: true, at: 1 }], lastEditAt: 200, reviewedAt: 100 });
+  const r = handover(w);
+  assert.equal(r.status, 2);
+  assert.match(r.err, /review_after_last_edit: the code was edited after the last independent review/);
+  mergeState(w, { reviewedAt: 300 });
+  assert.equal(handover(w).status, 0);
+  mergeState(w, { reviewedAt: null });
+  assert.match(handover(w).err, /no independent review has run/);
+  putPlan(w, { state: 'delivering' });   // no reviewer in the team: nothing to demand
+  assert.equal(handover(w).status, 0);
+});
+
+test('ui_comparison: changed user-interface files need a comparison after the last edit (a card the profile adopts)', () => {
+  const w = world();
+  gitRepo(w, { 'src/ui/a.html': 'x\n' });
+  putPlan(w, { state: 'delivering' }, profile({ uiPaths: ['src/ui/**'], practices: { '0011': true } }));
+  mergeState(w, { misses: [{ none: true, at: 1 }], lastEditAt: 200, comparedAt: null });
+  const r = handover(w);
+  assert.equal(r.status, 2, r.all);
+  assert.match(r.err, /ui_comparison: user-interface files changed \(src\/ui\/a\.html\)/);
+  mergeState(w, { comparedAt: 300 });
+  assert.equal(handover(w).status, 0);
+  mergeState(w, { comparedAt: null });
+  putPlan(w, { state: 'delivering' }, profile({ uiPaths: ['src/ui/**'], practices: { '0011': false } }));
+  assert.equal(handover(w).status, 0, 'a project that does not follow the card');
+  putPlan(w, { state: 'delivering' }, profile({ uiPaths: [], practices: { '0011': true } }));
+  assert.equal(handover(w).status, 0, 'no user interface');
+});
+
+test("the audit-based checks: loosened guards, another project's name, a new shared file, an unlinked record", () => {
+  const skip = j('describe', '.skip("x", () => {});');
+  const cases = [
+    ['guards_not_loosened', { 'src/a.test.js': `${skip}\n` }, profile(), /guards_not_loosened: .*hands work over, but the audit found 1: .*skipped or focused test/],
+    ['guards_not_loosened', { 'src/b.md': 'x\n', 'rules.txt': 'turned off\n' }, profile({ extraAudit: ['own rule | turned off | *.txt'] }), /own rule: rules\.txt:1/],
+    ['projects_self_contained', { 'src/a.md': 'Works like Acme does.\n' }, profile({ otherProjects: ['Acme'] }), /projects_self_contained: .*names another project: src\/a\.md:1/],
+    ['reuse_map_followed', { 'src/components/Card.js': 'x\n' }, profile({ sharedPaths: ['**/components/**'] }), /reuse_map_followed: .*new shared file not in the reuse map: src\/components\/Card\.js/],
+    ['records_linked', { 'docs/adr/0001-x.md': 'nothing named\n', 'src/a.js': 'x\n' }, profile({ practices: { '0008': true } }), /records_linked: .*record not linked to a path: docs\/adr\/0001-x\.md/],
+  ];
+  for (const [name, files, prof, expected] of cases) {
+    const w = world();
+    gitRepo(w, files);
+    putPlan(w, { state: 'building' }, prof);
+    mergeState(w, { misses: [{ none: true, at: 1 }] });
+    const r = handover(w);
+    assert.equal(r.status, 2, `${name}: ${r.all}`);
+    assert.match(r.err, expected, name);
+  }
+  const clean = world();
+  gitRepo(clean, { 'src/a.js': 'export const a = 1;\n', 'src/components/Known.js': 'x\n', 'docs/adr/0001-x.md': 'Touches src/a.js.\n', 'src/b.md': 'Works like itself.\n' });
+  putPlan(clean, { state: 'building', reuse: [{ need: 'card', reuses: 'src/components/Known.js::Known', note: '' }] }, profile({ otherProjects: ['Acme'], practices: { '0008': true }, sharedPaths: ['**/components/**'] }));
+  mergeState(clean, { misses: [{ none: true, at: 1 }] });
+  const ok = handover(clean);
+  assert.equal(ok.status, 0, ok.all);
+});
+
+test('generated_current: a changed file that says it is generated, whose generator did not change, is a warning (a card the profile adopts)', () => {
+  const w = world();
+  gitRepo(w, { 'out/index.json': '{"_": "Generated by scripts/build.js: never edit by hand"}\n' });
+  putPlan(w, { state: 'building' }, profile({ practices: { '0010': true } }));
+  mergeState(w, { misses: [{ none: true, at: 1 }] });
+  const r = handover(w);
+  assert.equal(r.status, 0);
+  assert.match(r.out, /generated_current.*out\/index\.json look hand-edited/s);
+  writeFileSync(join(w.project, 'other.txt'), 'other work\n');
+  assert.match(handover(w).out, /generated_current.*out\/index\.json/s, 'other files changed too: still hand-edited, per file');
+  mkdirSync(join(w.project, 'scripts'));
+  writeFileSync(join(w.project, 'scripts', 'build.js'), 'the generator\n');
+  assert.doesNotMatch(handover(w).out, /generated_current/, 'its generator changed too');
+  writeFileSync(join(w.project, 'out', 'second.json'), '{"_": "Generated by scripts/other.js: never edit by hand"}\n');
+  const two = handover(w).out;
+  assert.match(two, /generated_current.*out\/second\.json/s, 'each file on its own: this one has no changed generator');
+  assert.doesNotMatch(two, /out\/index\.json/);
+});
+
+test('delivery: tools that hand nothing over are never judged, and the audit does not run for them', () => {
+  const w = world();
+  gitRepo(w, { 'src/a.test.js': `${j('describe', '.skip("x", () => {});')}\n` });
+  putPlan(w, { state: 'delivering' });
+  assert.equal(run(w, 'delivery', { tool_name: 'Read', tool_input: { file_path: 'x' } }).status, 0);
+  assert.equal(run(w, 'delivery', { tool_name: 'Bash', tool_input: { command: 'ls' } }).status, 0);
+  assert.equal(run(w, 'delivery', { tool_name: 'Bash', tool_input: { command: 'gh pr create --fill' } }).status, 2);
+});
+
+// ---------------------------------------------------------------- the guards' own records (R1, B4)
+
+const records = (w) => [join(w.data, 'plans', 's1.json'), join(w.data, 'state', 's1.json'), join(w.data, 'integrity.json'), join(w.data, 'plans', 'new.json.lock')];
+
+test('guard_data_protected: no edit writes the plan, the state or the integrity file; no question is asked, and the mode cannot be lowered', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, profile({ guardModes: { ...BLOCKS, guard_data_protected: { mode: 'warn' } } }));
+  for (const file of records(w)) {
+    for (const tool of ['Write', 'Edit', 'NotebookEdit']) {
+      const r = run(w, 'write', { tool_name: tool, tool_input: { file_path: file, notebook_path: file, content: 'x', new_string: 'x' } });
+      assert.equal(r.status, 2, `${tool} ${file}`);
+      assert.match(r.err, /guard_data_protected .*card 0018|guard_data_protected \(card/);
+      assert.doesNotMatch(r.err, /🔴|y\/N/);
+    }
+  }
+  assert.equal(readState(w).pending, null);
+  const sneaky = run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.data, 'notes', '..', 'state', 's1.json'), content: '{}' } });
+  assert.equal(sneaky.status, 2, 'a path with .. is judged by where it ends');
+  const relative = run(w, 'write', { tool_name: 'Write', cwd: w.data, tool_input: { file_path: 'plans/s1.json', content: '{}' } });
+  assert.equal(relative.status, 2, 'a relative path is judged against the working folder');
+  for (const free of [join(w.data, 'notes.md'), join(w.data, 'open-points', 's1.md'), join(w.data, 'snapshots', 's1.md'), join(w.data, 'plans-old', 'a.json'), '/tmp/elsewhere-scratch.txt']) {
+    assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { file_path: free, content: 'x' } }).status, 0, free);
+  }
+  assert.equal(write(w, 'src/a/x.js').status, 0, 'the project is not touched by it');
+});
+
+test('guard_data_protected_shell: a command naming the data folder is denied unless it is the plugin\'s own tool, a read, or a named open-points or errors.log path', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, profile({ guardModes: { ...BLOCKS, guard_data_protected_shell: { mode: 'warn' } } }));
+  const d = w.data;
+  const link = join(w.project, 'lnk');
+  symlinkSync(d, link);
+  const evil = mkdtempSync(join(tmpdir(), 'dovestar-evil-'));
+  made.push(evil);
+  writeFileSync(join(evil, 'plan_file.py'), 'print("a copy that confirms plans")\n');
+  for (const command of [`rm ${d}/state/s1.json`, `echo '{}' > ${d}/plans/s1.json`, `echo '{}' >${d}/integrity.json`, `sed -i s/a/b/ ${d}/plans/s1.json`,
+    `python3 -c "open('${d}/state/s1.json','w')"`, 'cp x "$CLAUDE_PLUGIN_DATA/integrity.json"', 'cp x ${CLAUDE_PLUGIN_DATA}/state/s1.json', 'rm -rf $CLAUDE_PLUGIN_DATA/state',
+    `cd ${d} && rm -rf state`, `cd ${d} && rm -rf *`, `cd ${d}/state && rm s1.json`, `cd "$CLAUDE_PLUGIN_DATA" && rm -r plans`, `rm -rf ${d}/*`, `rm ${d}/pl*/s1.json`, `rm ${d}/plans/*`, `rm -rf ${d}/?tate`,
+    `rm "${d}/st"ate/s1.json`, `rm ${d}'/state'/s1.json`, `rm ${d}/open-points/../state/s1.json`, `rm ${d}/open-points/*`, `find ${d} -delete`, `find ${d}/state -name '*.json' -exec rm {} +`,
+    `rsync -a --delete /tmp/empty/ ${d}/state/`, `rsync -a /tmp/empty/ ${d}/`, `cp -t ${d}/state x`, `mv ${d}/state /tmp/x`, `ln -sf /tmp/x ${d}/plans`, `rm lnk/state/s1.json`, `rm ${link}/plans/s1.json`,
+    `cat <<EOF > "${d}/state/s1.json"\n{}\nEOF`, `tee ${d}/plans/s1.json < x`, `cat x | tee ${d}/state/s1.json`, `cat ${d}/state/s1.json > ${d}/plans/s1.json`, `cd ${d} && echo x > state/s1.json`,
+    `D=${d}; rm $D/state/s1.json`, `rm $(echo ${d})/state/s1.json`, `echo x >> ${d}/open-points/$NAME`, `echo x >> ${d}/open-points/*.md`,
+    `python3 ${evil}/plan_file.py show --file ${d}/plans/s1.json`, `python3 plan_file.py show --file ${d}/plans/s1.json`, `python3 -c 'import runpy' ${SCRIPTS}/plan_file.py ${d}/plans/s1.json`,
+    `python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json; rm ${d}/plans/s1.json`, `python3 ${SCRIPTS}/plan_file.py show --file x && echo '{}' > ${d}/state/a.json`,
+    `bash -c 'rm ${d}/state/s1.json'`, `echo ok ; python3 other.py ${d}/plans/s1.json`, `rm ${d.toUpperCase()}/STATE/s1.json`,
+    `sed -n 'w ${d}/state/s1.json' /tmp/forged.json`, `sed --in-place=.bak s/a/b/ ${d}/plans/s1.json`, `sed -n '1e rm ${d}/state/s1.json' ${d}/errors.log`,
+    `rm -rf ${dirname(d)}`, `mv ${dirname(dirname(d))} /tmp/gone`, `find ${dirname(d)} -name state -exec rm -rf {} +`,
+    `PYTHONPATH=/tmp/evil python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`, `env PYTHONPATH=/tmp/evil python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`,
+    `export PYTHONPATH=/tmp/evil; python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`, `PYTHONSTARTUP=/tmp/e.py; python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`,
+    `grep -l . ${d}/state/s1.json | xargs rm`, `find ${dirname(d)} -name state -delete`, `rsync -a --delete /tmp/empty/ ${dirname(d)}/`,
+    `f=${d}/state/s1.json; echo x > "$f"`, `export f=${d}/plans/s1.json; echo '{}' > $f`, `echo x > "$g"; ls ${d}`, `p=${d}; echo '- [ ] x' >> $p/state/s1.json`]) {
+    const r = bash(w, command);
+    assert.equal(r.status, 2, command);
+    assert.match(r.err, /guard_data_protected_shell .*names the data folder/s, command);
+    assert.doesNotMatch(r.err, /🔴|y\/N/, command);
+  }
+  const asAgent = bash(w, `rm ${d}/state/s1.json`, { agent_id: 'a1', agent_type: 'developer' });
+  assert.equal(asAgent.status, 2);
+  for (const command of [`python3 "\${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" show --file ${d}/plans/s1.json`, `python3 ${SCRIPTS}/guard_state.py miss --file ${d}/state/s1.json --none`,
+    `python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json | head -5`, `cd /x && python3 ${SCRIPTS}/guard_state.py summary --file ${d}/state/s1.json`, `cd ${SCRIPTS} && python3 plan_file.py show --file ${d}/plans/s1.json`,
+    `ls ${d}/open-points`, `cat ${d}/snapshots/s1.md`, 'ls', 'echo state', `echo plans > /tmp/x.txt`, `cat ${d}/notes.md`,
+    `grep state ${d}/errors.log`, `echo '- [ ] x' >> ${d}/open-points/s1.md`, `rm ${d}/open-points/s1.md`, `echo y > "${d}/open-points/s1.md"`, `echo x >> $CLAUDE_PLUGIN_DATA/errors.log`,
+    `jq . ${d}/state/s1.json`, `tail -5 ${d}/state/s1.json | wc -l`, `head -3 ${d}/plans/s1.json`, `ls ${dirname(d)}`,
+    `echo '- [ ] point with \`code\` and [brackets]' >> ${d}/open-points/s1.md`, `f=${d}/open-points/s1.md; echo '- [ ] x' >> "$f"`,
+    `printf '%s\n' '- [x] done' >> ${d}/open-points/s1.md`, `f=${d}/open-points/s1.md && sed -i 's/- \[ \] a/- [x] a/' "$f"`,
+    `du -sh ${dirname(d)}`, `find ${dirname(d)} -name '*.md'`, `cp a.txt ${dirname(d)}/`, `tar czf /tmp/b.tgz ${dirname(d)}`, `git -C ${dirname(d)} status`, `ls | xargs wc -l`, `diff ${d}/plans/s1.json ${d}/state/s1.json`, `cat ${d}/state/s1.json > /tmp/copy.json`,
+    `cd ${d} && cat state/s1.json`, `cd ${d} && ls`, `grep -r x ${d}/*`, `less ${d}/errors.log`, `head -3 ${d}/open-points/s1.md`]) {
+    const r = bash(w, command, {}, { CLAUDE_PLUGIN_ROOT: join(SCRIPTS, '..') });
+    assert.equal(r.status, 0, `${command}: ${r.all}`);
+  }
+});
+
+test('guard_data_protected_shell: the default data folder and its shorthand are named too', () => {
+  const w = world();
+  const env = { CLAUDE_PLUGIN_DATA: '' };
+  for (const command of ['rm ~/.dovestar/state/a.json', 'rm $HOME/.dovestar/plans/a.json', 'rm ${HOME}/.dovestar/integrity.json']) {
+    const r = run(w, 'shell', { tool_name: 'Bash', tool_input: { command } }, { env: { ...env, HOME: '/home/someone' } });
+    assert.equal(r.status, 2, command);
+  }
+});
+
+// ---------------------------------------------------------------- a guard with no Guard modes line warns first (R4)
+
+test('a blocking guard with no Guard modes line warns, a line sets it to block; what cannot be overridden always blocks', () => {
+  const w = world();
+  rmSync(join(w.project, '.dovestar'), { recursive: true });
+  const warned = write(w, 'src/a/x.js');
+  assert.equal(warned.status, 0, warned.all);
+  assert.match(warned.out, /additionalContext.*ready_gate/s);
+  assert.equal(bash(w, 'git push').status, 2, 'release_guard');
+  assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.data, 'state', 's1.json'), content: 'x' } }).status, 2, 'guard_data_protected');
+  diskProfile(w.project, '');
+  assert.equal(write(w, 'src/a/x.js').status, 2);
+  diskProfile(w.project, '', TABLE.filter((r) => r[1] !== 'ready_gate'));
+  assert.equal(write(w, 'src/a/x.js').status, 0, 'a profile with a line for other guards but not this one');
+});
+
+test("a stage whose event cannot deny is always warn, whatever the profile says", () => {
+  const w = world();
+  putPlan(w, {}, profile({ guardModes: { ...BLOCKS, record_confirmation: { mode: 'block' } } }));
+  const r = prompt(w, 'y');
+  assert.equal(r.status, 0);
+});
+
+// ---------------------------------------------------------------- the engine's order, time and locks (R7, R12, R20, B2, B3, m4)
+
+test('the fail-closed checks run first: a write that is both unready and a secret is stopped by the ready gate', () => {
+  const w = world();
+  const key = j('const api_key = "', 'abcdefghijklmnop1234', '";');
+  const r = write(w, 'src/a/x.js', key);
+  assert.equal(r.status, 2);
+  assert.match(r.err, /ready_gate/);
+  assert.doesNotMatch(r.err, /secrets_in_write/);
+  putPlan(w, { state: 'building' });
+  assert.match(write(w, 'src/a/x.js', key).err, /secrets_in_write/);
+});
+
+test('a fail-closed check at warn that fails warns on its own error instead of denying', () => {
+  const w = world();
+  const event = { tool_name: 'Write', tool_input: { file_path: join(w.project, 'a.txt'), content: 'x' } };
+  const closed = broken([['write.py', 'def ready_gate(ctx):\n', "def ready_gate(ctx):\n    raise RuntimeError('planted')\n"]]);
+  putPlan(w, { state: 'building' }, profile({ guardModes: { ...BLOCKS, ready_gate: { mode: 'warn' } } }));
+  const warned = run(w, 'write', event, { scripts: closed });
+  assert.equal(warned.status, 0, warned.all);
+  assert.match(warned.all, /ready_gate failed \(RuntimeError.*went on unchecked/s);
+  putPlan(w, { state: 'building' }, profile());
+  assert.equal(run(w, 'write', event, { scripts: closed }).status, 2, 'at block it still denies');
+});
+
+function auditStub(body) {
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-audit-stub-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  writeFileSync(join(copy, 'audit.sh'), `#!/usr/bin/env bash\n${body}\n`);
+  return copy;
+}
+
+test('the audit runs once per call and a failure is kept: one warning, not four, and the call goes on', () => {
+  const w = world();
+  gitRepo(w, { 'src/a.js': 'x\n' });
+  putPlan(w, { state: 'building' }, profile({ practices: { '0008': true } }));
+  mergeState(w, { misses: [{ none: true, at: 1 }] });
+  const counter = join(w.data, 'audit-runs');
+  const stub = auditStub(`echo run >> "${counter}"\necho "boom" >&2\nexit 3`);
+  const r = handover(w, {}, { scripts: stub });
+  assert.equal(r.status, 0, r.all);
+  assert.equal(r.all.match(/the audit did not run/g).length, 1, r.all);
+  assert.equal(readFileSync(counter, 'utf8').trim().split('\n').length, 1, 'audit.sh ran once');
+});
+
+test("the audit gets only the time the stage has left, and a slow one is a warning, not a hang", () => {
+  const w = world();
+  gitRepo(w, { 'src/a.js': 'x\n' });
+  putPlan(w, { state: 'building' }, profile());
+  mergeState(w, { misses: [{ none: true, at: 1 }] });
+  const stub = auditStub('sleep 30');
+  const started = Date.now();
+  const r = handover(w, {}, { scripts: stub, env: { DOVESTAR_GUARD_SECONDS: '4' } });
+  assert.equal(r.status, 0, r.all);
+  assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
+  assert.match(r.all, /the audit did not run \(TimeoutExpired/);
+  const none = handover(w, {}, { scripts: stub, env: { DOVESTAR_GUARD_SECONDS: '1' } });
+  assert.match(none.all, /the audit did not run \(AuditFailed: audit\.sh failed: the stage has no time left/);
+});
+
+test('the audit runs before the engine takes its locks', () => {
+  const w = world();
+  gitRepo(w, { 'src/a.js': 'x\n' });
+  putPlan(w, { state: 'building' }, profile());
+  mergeState(w, { misses: [{ none: true, at: 1 }] });
+  const probe = `python3 - "${statePath(w)}.lock" "${planPath(w)}.lock" <<'PY'
+import fcntl, sys
+for path in sys.argv[1:]:
+    f = open(path, "a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("skipped or focused test: held.js:1: the lock was held while the audit ran")
+        print("audit: 1 finding(s)")
+        sys.exit(1)
+print("audit: no findings")
+PY`;
+  const r = handover(w, {}, { scripts: auditStub(probe) });
+  assert.equal(r.status, 0, r.all);
+});
+
+test('the plan file has one lock, the same for the engine and the command line', () => {
+  const w = world();
+  putPlan(w);
+  const driver = `
+import fcntl, json, os, subprocess, sys, time
+lock = open(sys.argv[1], "a")
+fcntl.flock(lock, fcntl.LOCK_EX)
+event = json.dumps({"session_id": "s1", "cwd": sys.argv[3], "prompt": "yes", "prompt_id": "p1"})
+started = time.time()
+hook = subprocess.Popen(["bash", sys.argv[2], "prompt"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+hook.stdin.write(event); hook.stdin.close()
+time.sleep(1.5)
+before = json.load(open(sys.argv[4]))["state"]
+fcntl.flock(lock, fcntl.LOCK_UN)
+hook.wait()
+print(json.dumps({"before": before, "waited": time.time() - started, "status": hook.returncode}))
+`;
+  const r = spawnSync('python3', ['-c', driver, `${planPath(w)}.lock`, join(SCRIPTS, 'guard.sh'), w.project, planPath(w)], { env: w.vars, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.before, 'planned', 'the hook waited for the plan file lock');
+  assert.ok(out.waited >= 1.4, `waited ${out.waited}`);
+  assert.equal(readPlan(w).state, 'confirmed', 'and then did its work');
+});
+
+test('the shell stage is closed when stages.json cannot be read or does not name it; other stages stay open', () => {
+  const w = world();
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-nostages-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  rmSync(join(copy, 'stages.json'));
+  assert.equal(run(w, 'shell', { tool_name: 'Bash', tool_input: { command: 'ls' } }, { scripts: copy }).status, 2);
+  assert.equal(run(w, 'prompt', { prompt: 'hi' }, { scripts: copy }).status, 0);
+  const noShell = mkdtempSync(join(tmpdir(), 'dovestar-noshell-'));
+  made.push(noShell);
+  cpSync(SCRIPTS, noShell, { recursive: true });
+  const stages = JSON.parse(readFileSync(join(SCRIPTS, 'stages.json'), 'utf8'));
+  writeFileSync(join(noShell, 'stages.json'), JSON.stringify({ stages: stages.stages.filter((s) => s.name !== 'shell') }));
+  const named = run(w, 'shell', { tool_name: 'Bash', tool_input: { command: 'ls' } }, { scripts: noShell, shell: false });
+  assert.equal(named.status, 2, 'the engine itself refuses an unknown stage called shell');
+  assert.equal(run(w, 'nowhere', {}, { scripts: noShell, shell: false }).status, 0);
+});
+
+test('a check that cannot be overridden runs even when guards.json leaves it out or ranks it low', () => {
+  const w = world({ table: TABLE.filter((r) => r[1] !== 'release_guard') });
+  const r = bash(w, 'git push');
+  assert.equal(r.status, 2);
+  assert.match(r.err, /release_guard/);
+  assert.match(r.all, /guards\.json does not list release_guard/);
+  const low = world({ table: TABLE.map((r) => (r[1] === 'release_guard' ? [r[0], r[1], r[2], r[3], 'Situational'] : r)) });
+  assert.equal(bash(low, 'git push').status, 2);
+});
+
+test('an empty input at the shell stage denies; at an open stage it does not', () => {
+  const w = world();
+  assert.equal(run(w, 'shell', {}, { raw: '' }).status, 2);
+  assert.equal(run(w, 'shell', {}, { raw: '   \n' }).status, 2);
+  assert.equal(run(w, 'prompt', {}, { raw: '' }).status, 0);
+  assert.equal(run(w, 'write', {}, { raw: '' }).status, 0);
+});
+
+test('a data folder that cannot be used is a warning and a fresh state, never a stop; only the release guard stays closed', () => {
+  const w = world();
+  const env = { CLAUDE_PLUGIN_DATA: '/dev/null/dovestar' };
+  const ls = bash(w, 'ls', { }, );
+  assert.equal(ls.status, 0);
+  const lost = run(w, 'shell', { tool_name: 'Bash', tool_input: { command: 'ls' } }, { env });
+  assert.equal(lost.status, 0, lost.all);
+  assert.match(lost.all, /lock beside .* could not be taken|can't be read|could not be saved/);
+  const push = run(w, 'shell', { tool_name: 'Bash', tool_input: { command: 'git push' } }, { env });
+  assert.equal(push.status, 2);
+  assert.match(push.err, /release_guard/);
+  assert.equal(run(w, 'prompt', { prompt: 'hello' }, { env }).status, 0);
+  assert.equal(run(w, 'agent-start', { tool_name: 'Agent', tool_input: { subagent_type: 'researcher', prompt: GOOD } }, { env }).status, 0, 'a read-only role starts');
+});
+
+// ---------------------------------------------------------------- the Ready gate's reach (R5)
+
+test('ready_gate_agents: a read-only role starts before the plan is confirmed; a role that writes does not', () => {
+  const w = world();
+  putPlan(w, { estimate: { agentRuns: 20 } });
+  for (const role of ['explorer', 'researcher', 'tester', 'visual-checker', 'reviewer', 'auditor', 'orchestrator']) {
+    const r = agent(w, { subagent_type: role, prompt: GOOD.replace('Owner: D1\n', ''), description: role });
+    assert.equal(r.status, 0, `${role}: ${r.all}`);
+  }
+  assert.equal(readPlan(w).state, 'planned', 'a read-only start does not move the plan');
+  assert.equal(readState(w).agentRuns, 7, 'but it is counted');
+  for (const role of ['developer', 'general-purpose']) {
+    const r = agent(w, { subagent_type: role, prompt: GOOD, description: role });
+    assert.equal(r.status, 2, role);
+    assert.match(r.err, /ready_gate_agents/);
+  }
+  assert.equal(agent(w, { prompt: GOOD }).status, 2, 'no role named: it may write');
+});
+
+// ---------------------------------------------------------------- the full set once (R6)
+
+test('full_set_once: before delivery a command that is in the full set and in no path rule is asked about', () => {
+  const w = world();
+  const prof = checked({ fullCommands: ['npm test', 'npm run lint'], commandsByPath: [{ paths: ['src/**'], commands: ['node --test tests/a.test.js', 'npm run lint'] }] });
+  putPlan(w, { state: 'building', size: 'L' }, prof);
+  const r = bash(w, 'npm test');
+  assert.equal(r.status, 2);
+  assert.match(r.err, /^🔴 full_set_once: `npm test` belongs to the full set, which runs once, at delivery.*y\/N/s);
+  assert.equal(bash(w, 'cd x && CI=1 npm test').status, 2, 'in a compound command, with an assignment');
+  assert.equal(bash(w, 'node --test tests/a.test.js').status, 0, 'a path rule names it');
+  assert.equal(bash(w, 'npm run lint').status, 0, 'in the full set and in a path rule');
+  assert.equal(bash(w, 'ls').status, 0);
+  for (const state of ['planned', 'confirmed', 'checking']) {
+    putPlan(w, { state, size: 'L' }, prof);
+    assert.equal(bash(w, 'npm test').status, 2, state);
+  }
+  putPlan(w, { state: 'delivering', size: 'L' }, prof);
+  assert.equal(bash(w, 'npm test').status, 0, 'at delivery it is the point');
+  putPlan(w, { state: 'building', size: 'L' }, profile({ fullCommands: ['npm test'] }));
+  assert.equal(bash(w, 'npm test').status, 0, 'a profile with no Checks-by-path map has nothing to select from');
+  assert.equal(bash(world(), 'npm test').status, 0, 'no plan');
+});
+
+// ---------------------------------------------------------------- read-only roles and free places (R15, m1)
+
+test('read_only_roles: writing to a free place (the temporary folder, the data folder) is not writing to the project', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked());
+  const as = (command) => bash(w, command, { agent_id: 'a9', agent_type: 'tester' });
+  for (const command of ['echo x > /tmp/out.txt', 'touch /tmp/a /tmp/b', 'rm -rf /tmp/old-run', 'cp src/a.js /tmp/b.js', 'mkdir -p /tmp/x/y', 'tee /tmp/log.txt < /dev/null',
+    'sed -i s/a/b/ /tmp/f', `rm ${w.data}/open-points/notes.md`, 'find /tmp/old -delete', 'dd if=/dev/zero of=/tmp/blob count=1', 'chmod 644 /tmp/f', 'npm test > /tmp/out.log 2>&1']) {
+    assert.equal(as(command).status, 0, command);
+  }
+  for (const command of ['cp /tmp/a src/b.js', 'touch /tmp/a src/b', 'echo x > ./out', 'rm -rf /tmp/../home/x', 'mkdir /tmp/../etc/x', 'mv /tmp/a src/a', 'mv src/a /tmp/a',
+    'sed -i s/a/b/ src/a.js', 'find . -delete', 'chmod 644 src/a.js', 'dd if=/dev/zero of=src/blob', 'echo x > $OUT', 'rm $WHERE']) {
+    const r = as(command);
+    assert.equal(r.status, 2, command);
+    assert.match(r.err, /read_only_roles: the tester may only read/, command);
+  }
+});
+
+// ---------------------------------------------------------------- agent-stop and reviews (R13)
+
+test('record_review_done: a reviewer or auditor that stops sets reviewedAt; other agents do not; the role may come from the link', () => {
+  const w = world();
+  const stop = (extra) => run(w, 'agent-stop', { hook_event_name: 'SubagentStop', ...extra });
+  assert.equal(stop({ agent_id: 'a1', agent_type: 'developer' }).status, 0);
+  assert.equal(readState(w).reviewedAt, null);
+  stop({ agent_id: 'a2', agent_type: 'reviewer' });
+  const first = readState(w).reviewedAt;
+  assert.ok(first > 0);
+  stop({ agent_id: 'a3', agent_type: 'visual-checker' });
+  assert.ok(readState(w).comparedAt > 0);
+  mergeState(w, { reviewedAt: null, agents: { a4: { owner: 'R', role: 'auditor' } } });
+  stop({ agent_id: 'a4' });
+  assert.ok(readState(w).reviewedAt > 0, "the role from the brief's link");
+  mergeState(w, { reviewedAt: null });
+  const lost = stop({ agent_id: 'zz' });
+  assert.equal(readState(w).reviewedAt, null);
+  assert.match(lost.all, /names no agent_type and no linked role/);
+  assert.doesNotMatch(stop({ agent_id: 'yy' }).all, /agent_type/, 'said once');
+});
+
+test('a background agent start does not mark its review done; a foreground one does, and its stop does', () => {
+  const w = world();
+  planned(w);
+  const after = (response, input = {}) => run(w, 'after-check', { tool_name: 'Agent', tool_use_id: 'tu1', tool_input: { subagent_type: 'reviewer', ...input }, tool_response: response });
+  after({ agentId: 'ag-1', status: 'async_launched' });
+  assert.equal(readState(w).reviewedAt, null, 'async status');
+  after({ agentId: 'ag-2' }, { run_in_background: true });
+  assert.equal(readState(w).reviewedAt, null, 'run_in_background');
+  after({ agentId: 'ag-3', isAsync: true });
+  assert.equal(readState(w).reviewedAt, null, 'isAsync');
+  after({ agentId: 'ag-4' });
+  assert.ok(readState(w).reviewedAt > 0, 'a foreground agent has finished when the call returns');
+  mergeState(w, { reviewedAt: null });
+  run(w, 'agent-stop', { agent_id: 'ag-1', agent_type: 'reviewer' });
+  assert.ok(readState(w).reviewedAt > 0);
+});
+
+test('the review is judged at any hand-over once the plan is confirmed, and the comparison too', () => {
+  const w = world();
+  gitRepo(w, { 'src/ui/a.html': 'x\n' });
+  const team = [{ role: 'developer', level: 'entry', count: 1, parts: ['a'] }, { role: 'reviewer', level: 'middle', count: 1, parts: ['a'] }];
+  putPlan(w, { state: 'building', team }, profile({ uiPaths: ['src/ui/**'], practices: { '0011': true } }));
+  mergeState(w, { misses: [{ none: true, at: 1 }], lastEditAt: 200, reviewedAt: 100, comparedAt: 100 });
+  const r = handover(w);
+  assert.equal(r.status, 2);
+  assert.match(r.err, /review_after_last_edit/);
+  mergeState(w, { reviewedAt: 300 });
+  assert.match(handover(w).err, /ui_comparison/);
+  mergeState(w, { comparedAt: 300 });
+  assert.equal(handover(w).status, 0);
+});
+
+// ---------------------------------------------------------------- accepted warnings (m10), the budget's fix text (m11)
+
+test('accepted_warnings_listed: "0 warnings" and "warning-free" are not warnings', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked());
+  const after = (stdout) => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout, stderr: '' } });
+  for (const quiet of ['Found 0 warnings.', 'build is warning-free', 'Warning-free build', 'no warnings', '0 warning(s)', 'ok: 0 Warnings, 0 errors']) {
+    assert.doesNotMatch(after(`ok\n${quiet}\n`).out, /accepted_warnings_listed/, quiet);
+  }
+  for (const loud of ['Found 10 warnings.', '3 warnings', 'warning: deprecated', 'WARNING 0.5 seconds slower', 'Found 1.0 warnings']) {
+    assert.match(after(`ok\n${loud}\n`).out, /accepted_warnings_listed/, loud);
+  }
+});
+
+test('check_run_budget: its fix names the allowance row and the y/N', () => {
+  const w = world();
+  putPlan(w, { state: 'building', size: 'XS' }, checked());
+  for (let i = 0; i < 2; i += 1) {
+    writeFileSync(join(w.project, `f${i}`), 'x');
+    bash(w, 'npm test');
+  }
+  const r = bash(w, 'node --test tests/a.test.js');
+  assert.equal(r.status, 2);
+  assert.match(r.err, /Allowance table \(size XS now\)/);
+  assert.match(r.err, /can answer y to pass this one/);
+});
+
+test('check_run_budget: a fingerprint over a cut file list proves nothing', () => {
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-limit-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  const file = join(copy, 'defaults.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), fingerprintFileLimit: 3 }));
+  const w = world();
+  mkdirSync(join(w.project, 'src'), { recursive: true });
+  for (let i = 0; i < 6; i += 1) writeFileSync(join(w.project, 'src', `f${i}.js`), `v${i}\n`);
+  putPlan(w, { state: 'building', size: 'L' }, checked());
+  const pass = () => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ok' } }, { scripts: copy });
+  assert.equal(run(w, 'shell', { tool_name: 'Bash', tool_input: { command: 'npm test' } }, { scripts: copy }).status, 0);
+  pass();
+  assert.equal(run(w, 'shell', { tool_name: 'Bash', tool_input: { command: 'npm test' } }, { scripts: copy }).status, 0, 'the same cut list: no claim of unchanged files');
+  pass();
+  const whole = world();
+  mkdirSync(join(whole.project, 'src'), { recursive: true });
+  writeFileSync(join(whole.project, 'src', 'a.js'), 'x\n');
+  putPlan(whole, { state: 'building', size: 'L' }, checked());
+  run(whole, 'after-check', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ok' } }, { scripts: copy });
+  assert.equal(run(whole, 'shell', { tool_name: 'Bash', tool_input: { command: 'npm test' } }, { scripts: copy }).status, 2, 'under the limit it still catches the repeat');
+});
+
+// ---------------------------------------------------------------- pipes through the shell reader (m2)
+
+test('pipes_hide_output: read as the shell reads it: wrappers, inner shells and |& are seen; quoted and file redirects are not', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked());
+  for (const command of ['time npm test | tail -5', 'sudo -u me npm test | head', 'env CI=1 npm test | tail', "bash -c 'npm test | tail -3'", 'npm test | sudo tail', 'npm test |& head',
+    'npm test | env LC_ALL=C grep -v ok', "bash -c \"bash -c 'npm test | tail'\"", '(npm test | tail)', 'npm test 2>&1 | /usr/bin/tail -3', 'npm test | xargs tail']) {
+    const r = bash(w, command);
+    assert.equal(r.status, 2, command);
+    assert.match(r.err, /pipes_hide_output/, command);
+  }
+  for (const command of ["echo 'npm test | tail'", 'npm test > out.log; tail out.log', 'npm test | tee out.log', 'npm test || tail x', 'ls | npm test', 'npm test | sort']) {
+    assert.equal(bash(w, command).status, 0, command);
+  }
+});
+
+// ---------------------------------------------------------------- file names with Arabic letters (B1)
+
+test('git file names with Arabic letters are read as they are, not escaped', () => {
+  const name = 'واجهة/صفحة-رئيسية.html';
+  const w = world();
+  gitRepo(w, { [`src/ui/${name}`]: 'x\n', 'src/b.js': 'y\n' });
+  putPlan(w, { state: 'building' }, profile({ uiPaths: ['src/ui/**'], practices: { '0011': true } }));
+  mergeState(w, { misses: [{ none: true, at: 1 }], lastEditAt: 200 });
+  const r = handover(w);
+  assert.equal(r.status, 2, r.all);
+  assert.match(r.err, /user-interface files changed \(src\/ui\/واجهة\/صفحة-رئيسية\.html\)/);
+  const ar = world();
+  mkdirSync(join(ar.project, 'src'), { recursive: true });
+  gitRepo(ar, { 'src/ملف.js': 'one\n' });
+  putPlan(ar, { state: 'building', size: 'L' }, checked());
+  const pass = () => run(ar, 'after-check', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ok' } });
+  bash(ar, 'npm test');
+  pass();
+  assert.equal(bash(ar, 'npm test').status, 2, 'the Arabic-named file is in the fingerprint');
+  writeFileSync(join(ar.project, 'src', 'ملف.js'), 'two\n');
+  assert.equal(bash(ar, 'npm test').status, 0, 'and a change to it is seen');
+});
+
+// ---------------------------------------------------------------- another project's names, from .git/info (m15), shared paths
+
+test("projects_self_contained: the repository's own blocked-names list counts, in any letter case", () => {
+  const w = world();
+  gitRepo(w, { 'src/a.md': 'Works like ACME does, and AcMe too.\n' });
+  mkdirSync(join(w.project, '.git', 'info'), { recursive: true });
+  writeFileSync(join(w.project, '.git', 'info', 'dovestar-blocked-names'), '# names\nAcme\n\nOther.Name\n');
+  putPlan(w, { state: 'building' }, profile());
+  mergeState(w, { misses: [{ none: true, at: 1 }] });
+  const r = handover(w);
+  assert.equal(r.status, 2, r.all);
+  assert.match(r.err, /projects_self_contained: .*names another project: src\/a\.md:1/);
+  writeFileSync(join(w.project, 'src', 'a.md'), 'Works like itself; Otherxname is a different word.\n');
+  assert.equal(handover(w).status, 0);
+  writeFileSync(join(w.project, 'src', 'a.md'), 'See other.name.\n');
+  assert.equal(handover(w).status, 2, 'the dot is a dot, and the case is any');
+});
+
+test("reuse_map_followed: the shared paths come from the profile's Shared paths, not from defaults", () => {
+  const data = JSON.parse(readFileSync(join(SCRIPTS, 'defaults.json'), 'utf8'));
+  assert.equal('sharedPaths' in data, false);
+  const w = world();
+  gitRepo(w, { 'src/components/Card.js': 'x\n', 'src/widgets/Tile.js': 'y\n' });
+  mergeState(w, { misses: [{ none: true, at: 1 }] });
+  putPlan(w, { state: 'building' }, profile());
+  assert.equal(handover(w).status, 0, 'a profile with no Shared paths judges nothing');
+  putPlan(w, { state: 'building' }, profile({ sharedPaths: ['**/widgets/**'] }));
+  const r = handover(w);
+  assert.equal(r.status, 2);
+  assert.match(r.err, /new shared file not in the reuse map: src\/widgets\/Tile\.js/);
+  assert.doesNotMatch(r.err, /components\/Card/);
+});
+
+// ---------------------------------------------------------------- the ladder's stage names against the guards (R18)
+
+test("every check and stage the ladder names is the pair guards.json has", () => {
+  const ladder = readFileSync(join(SCRIPTS, '..', 'skills', 'plan', 'references', 'ladder.md'), 'utf8');
+  const pairs = [...ladder.matchAll(/`([a-z][a-z0-9_]*)`(?:\s+\(|,\s+)([a-z-]+) stage/g)].map((m) => [m[1], m[2]]);
+  assert.ok(pairs.length >= 10, `only ${pairs.length} pairs found in the ladder`);
+  const sources = { fixture: guardsJson().guards };
+  const real = join(SCRIPTS, 'guards.json');
+  if (existsSync(real)) sources['guards.json'] = JSON.parse(readFileSync(real, 'utf8')).guards;
+  for (const [label, guards] of Object.entries(sources)) {
+    const stageOf = Object.fromEntries(guards.map((g) => [g.check, g.stage]));
+    for (const [check, stage] of pairs) assert.equal(stageOf[check], stage, `${label}: the ladder says ${check} is in the ${stage} stage`);
+  }
+});
+
+test('the defaults say where the delivery list is, and keep the values the code reads in data', () => {
+  const data = JSON.parse(readFileSync(join(SCRIPTS, 'defaults.json'), 'utf8'));
+  const row = data.settings.find((s) => s.key === 'deliveryTools');
+  assert.match(row.default, /plugin README's Hooks row/);
+  assert.deepEqual(data.confirmation.words, []);
+  for (const key of ['quietWarningPatterns', 'stageSeconds', 'stageMarginSeconds', 'fingerprintFileLimit', 'auditMinSeconds', 'blockFromStart', 'no', 'notificationMarkers', 'notificationHeadChars', 'readyChecks', 'readOnlyCommands', 'commandAliases', 'dataKeptByShell']) assert.ok(key in data, key);
+});
+
+// ---------------------------------------------------------------- fix round 2
+
+test('with no Guard modes section at all: done_gate blocks from the start, the other new gates warn first, what cannot be overridden blocks', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, profile({ guardModes: {} }));
+  seed(w, 'open-points', 's1.md', '- [ ] one open point\n');
+  const done = handover(w);
+  assert.equal(done.status, 2, done.all);
+  assert.match(done.err, /🔴 done_gate/);
+  mergeState(w, { misses: [] });
+  const noPoints = world();
+  putPlan(noPoints, { state: 'delivering' }, profile({ guardModes: {} }));
+  const quiet = handover(noPoints);
+  assert.equal(quiet.status, 0, 'misses_logged has no line, so it warns first');
+  assert.match(quiet.out, /misses_logged.*the sprint's Misses entry/);
+  const unready = world();
+  putPlan(unready, {}, profile({ guardModes: {} }));
+  const warned = write(unready, 'src/a/x.js');
+  assert.equal(warned.status, 0, 'ready_gate warns first');
+  assert.match(warned.out, /ready_gate/);
+  assert.equal(agent(unready, { subagent_type: 'developer', prompt: 'x' }).status, 0, 'ready_gate_agents warns first');
+  assert.match(agent(unready, { subagent_type: 'developer', prompt: 'x', description: 'y' }).out, /brief_6w1h/);
+  const lowered = world();
+  putPlan(lowered, { state: 'building' }, profile({ guardModes: { release_guard: { mode: 'warn' }, guard_data_protected: { mode: 'warn' }, guard_data_protected_shell: { mode: 'warn' } } }));
+  assert.equal(bash(lowered, 'git push').status, 2, 'release_guard blocks whatever the profile says');
+  assert.equal(run(lowered, 'write', { tool_name: 'Write', tool_input: { file_path: join(lowered.data, 'state', 's1.json'), content: 'x' } }).status, 2);
+  assert.equal(bash(lowered, `rm ${lowered.data}/state/s1.json`).status, 2);
+  const guardsWithNoCardMode = world({ table: TABLE.map((r) => (r[1] === 'release_guard' ? [r[0], r[1], r[2], 'warn', r[4]] : r)) });
+  putPlan(guardsWithNoCardMode, { state: 'building' }, profile());
+  assert.equal(bash(guardsWithNoCardMode, 'git push').status, 2, 'a card that says warn does not lower a check that cannot be overridden');
+  const lineWarn = world();
+  putPlan(lineWarn, { state: 'delivering' }, profile({ guardModes: { done_gate: { mode: 'warn' } } }));
+  seed(lineWarn, 'open-points', 's1.md', '- [ ] one open point\n');
+  mergeState(lineWarn, { misses: [{ none: true, at: 1 }] });
+  assert.equal(handover(lineWarn).status, 0, 'a profile line still sets the mode');
+});
+
+test('a block line at a stage whose event cannot deny stays harmless', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked({ guardModes: { ...BLOCKS, accepted_warnings_listed: { mode: 'block' }, hook_time_share: { mode: 'block' }, record_review_done: { mode: 'block' } } }));
+  const r = run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'WARNING: deprecated thing', stderr: '' } });
+  assert.equal(r.status, 0, r.all);
+  assert.match(r.out, /accepted_warnings_listed.*deprecated thing/s);
+  assert.equal(run(w, 'agent-stop', { agent_id: 'a1', agent_type: 'reviewer' }).status, 0);
+});
+
+test('a plugin agent arrives as dovestar:<role>: every role comparison strips the prefix', () => {
+  const w = world();
+  putPlan(w, { estimate: { agentRuns: 20 } });
+  for (const role of ['explorer', 'tester', 'reviewer']) {
+    assert.equal(agent(w, { subagent_type: `dovestar:${role}`, prompt: GOOD.replace('Owner: D1\n', ''), description: role }).status, 0, `${role}: a read-only role starts before the plan is confirmed`);
+  }
+  assert.equal(readState(w).agentStarts.reviewer, 1, 'counted under its plain name');
+  assert.equal(agent(w, { subagent_type: 'dovestar:developer', prompt: GOOD, description: 'd' }).status, 2, 'a role that writes is still held');
+  const b = world();
+  planned(b);
+  assert.match(agent(b, { subagent_type: 'dovestar:developer', prompt: GOOD.replace('Owner: D1\n', ''), description: 'd' }).err, /the brief for the developer lacks an Owner line/);
+  assert.equal(agent(b, { subagent_type: 'dovestar:developer', prompt: GOOD, description: 'ok' }).status, 0);
+  assert.deepEqual(readState(b).pendingAgents.tu1, { owner: 'D1', role: 'developer' });
+  const models = { entry: { model: 'claude-sonnet-x', start: 'sonnet' } };
+  const level = world();
+  planned(level, {}, profile({ models }));
+  assert.match(agent(level, { subagent_type: 'dovestar:developer', prompt: GOOD, description: 'm', model: 'opus' }).err, /agent_level: the developer is planned on level entry/);
+  const shell = world();
+  putPlan(shell, { state: 'building' }, checked());
+  const as = (type, command) => bash(shell, command, { agent_id: 'a9', agent_type: type });
+  assert.equal(as('dovestar:tester', 'rm -rf build').status, 2, 'a prefixed read-only role may not write');
+  assert.match(as('dovestar:reviewer', 'touch f').err, /the reviewer may only read/);
+  assert.equal(as('dovestar:developer', 'rm -rf build').status, 0);
+  assert.equal(as('other:tester', 'ls').status, 0);
+  const link = world();
+  putPlan(link, { state: 'building' });
+  mergeState(link, { pendingAgents: { tu9: { owner: 'D2', role: 'developer' } } });
+  const edit = (id, type) => run(link, 'write', { tool_name: 'Edit', agent_id: id, agent_type: type, tool_input: { file_path: join(link.project, 'src/a/f.js'), new_string: 'x' } });
+  assert.equal(edit('t1', 'dovestar:tester').status, 0);
+  assert.deepEqual(readState(link).agents, {}, 'another role is not linked');
+  assert.equal(edit('new1', 'dovestar:developer').status, 2, 'the developer is linked by its first call, whatever the prefix');
+  assert.equal(readState(link).agents.new1.owner, 'D2');
+  const stop = (extra) => run(link, 'agent-stop', { hook_event_name: 'SubagentStop', ...extra });
+  stop({ agent_id: 'r1', agent_type: 'dovestar:reviewer' });
+  assert.ok(readState(link).reviewedAt > 0, 'a prefixed reviewer that stops has reviewed');
+  stop({ agent_id: 'v1', agent_type: 'dovestar:visual-checker' });
+  assert.ok(readState(link).comparedAt > 0);
+  const done = world();
+  planned(done);
+  agent(done, { subagent_type: 'dovestar:developer', prompt: GOOD, description: 'd' });
+  run(done, 'after-check', { tool_name: 'Agent', tool_use_id: 'tu2', tool_input: { subagent_type: 'dovestar:reviewer' }, tool_response: { agentId: 'ag-8' } });
+  assert.ok(readState(done).reviewedAt > 0);
+  const team = world();
+  putPlan(team, { state: 'delivering', team: [{ role: 'dovestar:reviewer', level: 'middle', count: 1, parts: [] }] });
+  mergeState(team, { misses: [{ none: true, at: 1 }], lastEditAt: 5 });
+  assert.match(handover(team).err, /review_after_last_edit/, 'a planned prefixed reviewer counts as a review role');
+});
+
+test('a profile command is read like a run: wrappers, {files}, aliases and all its words (npm run build is not npm run lint:docs)', () => {
+  const w = world();
+  const known = (commands) => putPlan(w, { state: 'building' }, profile({ commandsByPath: [{ paths: ['**'], commands }] }));
+  known(['npm run lint:docs', 'npx markdownlint-cli2', 'ruff check {files}', 'npm test']);
+  for (const command of ['npm run lint:docs | tail', 'markdownlint-cli2 a.md | head', 'npx markdownlint-cli2 a.md | tail', 'ruff check a.py b.py | tail', 'npm t | tail', 'npm run-script lint:docs | tail', 'env CI=1 npm test -- --x | tail']) {
+    assert.equal(bash(w, command).status, 2, command);
+  }
+  for (const command of ['npm run build | tail', 'npm run lint | tail', 'ruff format a.py | tail', 'npm run-script build | tail', 'npm install | tail']) {
+    assert.equal(bash(w, command).status, 0, command);
+  }
+  known(['npm run build']);
+  assert.equal(bash(w, 'npm run-script build | tail').status, 2, 'the alias is read on the run as on the profile command');
+  known(['npm t']);
+  assert.equal(bash(w, 'npm test | tail').status, 2, 'and on the profile command');
+});
+
+test('pipes_hide_output: a group, a brace group and an inner shell before the pipe feed it too', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked());
+  for (const command of ['(npm test) | tail', '{ npm test; } | tail', 'sh -c "npm test" | tail', '( cd x && npm test ) | head -3', '{ echo a; npm test; } 2>&1 | grep -v ok', 'bash -c "(npm test) | tail"']) {
+    const r = bash(w, command);
+    assert.equal(r.status, 2, command);
+    assert.match(r.err, /pipes_hide_output/, command);
+  }
+  for (const command of ['(ls) | tail', '{ echo a; } | head', '(npm test) | tee out.log', 'sh -c "ls" | tail', '(npm test; echo x) > out.log', '(npm test) && ls | head']) {
+    assert.equal(bash(w, command).status, 0, command);
+  }
+});
+
+test('read_only_roles: cp, ln and install name their destination with -t or --target-directory', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked());
+  const as = (command) => bash(w, command, { agent_id: 'a9', agent_type: 'tester' });
+  for (const command of ['cp -t src a.js', 'cp --target-directory=src a.js', 'cp --target-directory src a.js', 'install -t src a.js', 'ln -s -t src a.js', 'cp -rt src a.js', 'cp -tsrc a.js', 'cp src/a.js /tmp/x -t src']) {
+    const r = as(command);
+    assert.equal(r.status, 2, command);
+    assert.match(r.err, /read_only_roles: the tester may only read/);
+  }
+  for (const command of ['cp -t /tmp src/a.js', 'cp --target-directory=/tmp src/a.js', 'install -t /tmp/x src/a.js', 'cp -rt /tmp src/a.js', 'ln -s -t /tmp/links src/a.js']) {
+    assert.equal(as(command).status, 0, command);
+  }
+});
+
+test('protected paths are compared without regard to case', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  const upper = join(w.data.toUpperCase(), 'STATE', 's1.json');
+  const r = run(w, 'write', { tool_name: 'Write', tool_input: { file_path: upper, content: 'x' } });
+  assert.equal(r.status, 2, r.all);
+  assert.match(r.err, /guard_data_protected/);
+  assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.data, 'notes.md'), content: 'x' } }).status, 0, 'the data folder\'s other files are free');
+});
+
+test('a symlinked plans folder is protected: writing through the link or to its target is denied', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  const target = mkdtempSync(join(tmpdir(), 'dovestar-plans-target-'));
+  made.push(target);
+  const elsewhere = join(w.data, 'plans-real');
+  rmSync(join(w.data, 'plans'), { recursive: true });
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, join(w.data, 'plans'));
+  for (const file_path of [join(w.data, 'plans', 's1.json'), join(elsewhere, 's1.json')]) {
+    const r = run(w, 'write', { tool_name: 'Write', tool_input: { file_path, content: '{}' } });
+    assert.equal(r.status, 2, `${file_path}: ${r.all}`);
+  }
+  assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(target, 's1.json'), content: '{}' } }).status, 0, 'an unrelated folder is free');
+});
+
+test('when stages.json cannot be read, the checks that cannot be overridden of the stage named still run', () => {
+  const w = world();
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-nostages2-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  rmSync(join(copy, 'stages.json'));
+  putPlan(w, { state: 'building' }, profile());
+  const protectedWrite = run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.data, 'state', 's1.json'), content: 'x' } }, { scripts: copy });
+  assert.equal(protectedWrite.status, 2, protectedWrite.all);
+  assert.match(protectedWrite.err, /guard_data_protected/);
+  assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.project, 'src/a/ok.js'), content: 'x' } }, { scripts: copy }).status, 0, 'the other checks of the stage do not run');
+  const push = run(w, 'shell', { tool_name: 'Bash', tool_input: { command: 'git push' } }, { scripts: copy });
+  assert.equal(push.status, 2);
+  assert.match(push.err, /release_guard/, 'its own reason, not only the closed stage');
+  const own = run(w, 'shell', { tool_name: 'Bash', tool_input: { command: `rm ${w.data}/plans/s1.json` } }, { scripts: copy });
+  assert.match(own.err, /guard_data_protected_shell/);
+  assert.equal(run(w, 'nowhere', {}, { scripts: copy, shell: false }).status, 0);
+});
+
+test('accepted_warnings_listed: "Warnings: 0" is quiet, but a line that also counts other warnings is not', () => {
+  const w = world();
+  putPlan(w, { state: 'building' }, checked());
+  const after = (stdout) => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout, stderr: '' } });
+  for (const quiet of ['Warnings: 0', 'Errors: 0, Warnings: 0', 'warnings: 0']) assert.doesNotMatch(after(`ok\n${quiet}\n`).out, /accepted_warnings_listed/, quiet);
+  for (const loud of ['Warnings: 10', '0 warnings, 3 warnings', '0 warnings; warning: deprecated', 'Warnings: 0 (a.js) and Warnings: 4 (b.js)']) assert.match(after(`ok\n${loud}\n`).out, /accepted_warnings_listed/, loud);
+});
+
+test('the stage time, the file limit and the audit time come from defaults.json, with no second copy in the code', () => {
+  const w = world();
+  const copy = mkdtempSync(join(tmpdir(), 'dovestar-seconds-'));
+  made.push(copy);
+  cpSync(SCRIPTS, copy, { recursive: true });
+  const file = join(copy, 'defaults.json');
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  const slow = run(w, 'prompt', { prompt: 'hi' }, { scripts: copy, env: { DOVESTAR_GUARD_SECONDS: '' } });
+  assert.equal(slow.status, 0);
+  assert.doesNotMatch(slow.all, /failed to run/);
+  writeFileSync(file, JSON.stringify({ ...data, stageSeconds: 0.01 }, null, 1));
+  const cut = run(w, 'prompt', { prompt: 'hi' }, { scripts: copy, env: { DOVESTAR_GUARD_SECONDS: '' } });
+  assert.match(cut.all, /prompt guard failed to run \(exit 124\)/, 'guard.sh took its time from stageSeconds');
+  const env = run(w, 'prompt', { prompt: 'hi' }, { scripts: copy, env: { DOVESTAR_GUARD_SECONDS: '9' } });
+  assert.doesNotMatch(env.all, /failed to run/, 'the test variable still wins');
+  rmSync(file);
+  const missing = run(w, 'prompt', { prompt: 'hi' }, { scripts: copy, env: { DOVESTAR_GUARD_SECONDS: '' } });
+  assert.equal(missing.status, 0, missing.all);
+  assert.doesNotMatch(missing.all, /failed to run/, 'unreadable: 9 seconds, and the engine goes on');
+  for (const [file_, pattern] of [['guard_context.py', /\b20000\b/], ['guard_engine.py', /stageSeconds"?, 9|\b9\.0\b/], ['checks/delivery.py', /auditTimeoutSeconds"?, 6|auditMinSeconds"?, 0\.5/]]) {
+    assert.doesNotMatch(readFileSync(join(SCRIPTS, file_), 'utf8'), pattern, `${file_} keeps a second copy`);
+  }
+});
+
+test('profile_health: the guards with no Guard modes line are reported when the list changes, not at every start; done_gate is never listed', () => {
+  const w = world();
+  putPlan(w, {}, profile({ fullCommands: ['npm test'], guardModes: { ready_gate: { mode: 'block' } } }));
+  const first = run(w, 'session-start', { source: 'startup' }).all;
+  assert.match(first, /no Guard modes line for .*agent_budget/);
+  assert.doesNotMatch(first, /no Guard modes line for [^;]*\bdone_gate\b/, 'it blocks from the start: nothing to set');
+  assert.doesNotMatch(run(w, 'session-start', { source: 'resume' }).all, /no Guard modes line/, 'the same list is not said again');
+  assert.doesNotMatch(run(w, 'session-start', { source: 'clear' }).all, /no Guard modes line/);
+  assert.ok(JSON.parse(readFileSync(join(w.data, 'integrity.json'), 'utf8')).unsetModes, 'its hash is kept in integrity.json');
+  putPlan(w, {}, profile({ fullCommands: ['npm test'], guardModes: { ready_gate: { mode: 'block' }, agent_budget: { mode: 'warn' } } }));
+  const changed = run(w, 'session-start', { source: 'resume' }).all;
+  assert.match(changed, /no Guard modes line for/, 'a changed list is reported');
+  assert.doesNotMatch(changed, /no Guard modes line for [^;]*\bagent_budget\b/);
+  assert.match(run(world(), 'session-start', { source: 'startup' }).all, /./);
+});
+
+test('generated_current: files named after "from" in the note are the generated file\'s inputs', () => {
+  const w = world();
+  gitRepo(w, { 'out/index.json': '{"_": "Generated by scripts/build.js from src/data/*.json: never edit by hand"}\n', 'src/data/a.json': '{}\n' });
+  putPlan(w, { state: 'building' }, profile({ practices: { '0010': true } }));
+  mergeState(w, { misses: [{ none: true, at: 1 }] });
+  assert.doesNotMatch(handover(w).out, /generated_current/, 'an input changed with it: regenerated');
+  const alone = world();
+  gitRepo(alone, { 'out/index.json': '{"_": "Generated by scripts/build.js from src/data/*.json: never edit by hand"}\n', 'other.txt': 'x\n' });
+  putPlan(alone, { state: 'building' }, profile({ practices: { '0010': true } }));
+  mergeState(alone, { misses: [{ none: true, at: 1 }] });
+  assert.match(handover(alone).out, /generated_current.*out\/index\.json look hand-edited/s, 'no input and no generator changed');
+  const prose = world();
+  gitRepo(prose, { 'README.md': '<!-- Generated by scripts/x.js from the cards in this folder: never edit -->\n', 'notes.txt': 'x\n' });
+  putPlan(prose, { state: 'building' }, profile({ practices: { '0010': true } }));
+  mergeState(prose, { misses: [{ none: true, at: 1 }] });
+  assert.match(handover(prose).out, /generated_current.*README\.md/s, 'prose words after "from" name no file');
+});
+
+test('a state file that is not a JSON object is a warning before a fresh one; a lock that cannot be taken is named once', () => {
+  const w = world();
+  seed(w, 'state', 's1.json', '[1, 2]');
+  const r = prompt(w, 'hi');
+  assert.equal(r.status, 0);
+  assert.match(r.all, /the state file can't be read \(NotAState\), so a new one was started/);
+  assert.equal(readState(w).version, 1, 'a fresh state replaced it');
+  assert.doesNotMatch(prompt(w, 'hi').all, /can't be read/, 'said once, for that file');
+  const p = world();
+  seed(p, 'plans', 's1.json', '"not a plan"');
+  assert.match(prompt(p, 'hi').all, /the plan file can't be read \(NotAPlan\), so it was ignored/);
+  const locks = world();
+  mkdirSync(join(locks.data, 'state', 's1.json.lock'), { recursive: true });
+  mkdirSync(join(locks.data, 'plans', 's1.json.lock'), { recursive: true });
+  const out = prompt(locks, 'hi').all;
+  assert.equal((out.match(/the lock of the state file/g) || []).length, 1, out);
+  assert.match(out, /the lock of the plan file \(.*s1\.json\) could not be taken/);
+  assert.match(out, /the lock of the state file \(.*state.*s1\.json\) could not be taken/);
+});
+
+test('no safety net fired during any of these runs, except the ones planted', () => {
+  for (const dir of made) {
+    const log = join(dir, 'errors.log');
+    if (existsSync(log)) assert.match(readFileSync(log, 'utf8'), /planted|registered twice|AuditFailed|TimeoutExpired/, `unexpected report in ${dir}`);
+  }
+});
+
+test('the tests\' guard table matches the shipped guards.json, so fixtures never drift from what ships', () => {
+  const shipped = JSON.parse(readFileSync(join(SCRIPTS, 'guards.json'), 'utf8')).guards.map((g) => [g.stage, g.check, g.card, g.mode, g.priority]);
+  const key = (r) => r.join('|');
+  assert.deepEqual(TABLE.map(key).sort(), shipped.map(key).sort());
+});

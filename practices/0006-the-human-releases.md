@@ -7,6 +7,7 @@
 - **Applies when:** a change is ready to be committed, pushed, published or released
 - **Applies where:** version control and release tools
 - **Status:** Accepted
+- **Enforced by:** release_guard (shell, block)
 
 ## Practice
 
@@ -18,4 +19,4 @@ A release reaches users and can't be taken back quietly; the decision needs some
 
 ## How to check
 
-A hook blocks agents from commit, push, publish and deploy commands; the project's docs say who releases.
+A hook blocks agents from commit, push, publish and deploy commands; the project's docs say who releases. The release guard blocks those commands for agents, and has no override: the human releases.

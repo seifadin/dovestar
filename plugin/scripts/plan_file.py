@@ -1,0 +1,215 @@
+"""Dovestar plan file: the confirmed plan as the guards read it. One file per chat in <data>/plans/,
+next to the open-points list; the prompt hook prints its path on every message.
+
+Skills call only this script:
+  python3 plan_file.py write    --file F --from PLAN.json      validate, save as "planned" (an existing
+                                                               profile snapshot is kept unless PLAN has one)
+  python3 plan_file.py snapshot --file F --from PROFILE.md     store the profile's machine-read sections (a
+                                                               confirmed plan goes back to "planned", as a rewrite does)
+  python3 plan_file.py state    --file F --to building|checking|delivering     forward only
+  python3 plan_file.py show     --file F
+  python3 plan_file.py score    --file F     the estimate against the allowance row for its size
+
+Exit 0, or 2 with the reason on stderr. "confirmed" is never set here: only the prompt hook sets it,
+from the work owner's own message (record_confirmation).
+"""
+import json
+import os
+import sys
+import time
+
+import profile_snapshot
+from hook_support import chat_file, data_folder, glob_match, locked, read_json, write_json
+
+STATES = ["planned", "confirmed", "building", "checking", "delivering"]
+SIZES = ["XS", "S", "M", "L"]
+RISKS = ["low", "normal", "high"]
+SETTABLE = ["building", "checking", "delivering"]
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class NotAPlan(ValueError):
+    def __init__(self, path):
+        super().__init__(f"{path} is not a plan file")
+
+
+MIN_ARGS = 2   # the script's name and the command
+
+
+def folder():
+    return os.path.join(data_folder(), "plans")
+
+
+def path_for(session_id):
+    return chat_file(folder(), session_id, ".json")
+
+
+def defaults():
+    return read_json(os.path.join(HERE, "defaults.json"), {})
+
+
+def part_problems(i, part):
+    label = f"parts[{i}]"
+    if not isinstance(part, dict):
+        return [f"{label} is not an object"]
+    found = [f"{label}.{key} must be a non-empty string" for key in ("name", "owner", "role")
+             if not isinstance(part.get(key), str) or not part[key]]
+    if part.get("risk") not in RISKS:
+        found.append(f"{label}.risk must be one of {', '.join(RISKS)}")
+    files = part.get("files")
+    if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+        found.append(f"{label}.files must be a list of globs")
+    return found
+
+
+def problems(plan):
+    """What is wrong with a plan's shape, as plain sentences (none when it is fine)."""
+    if not isinstance(plan, dict):
+        return ["the plan is not a JSON object"]
+    found = []
+    if plan.get("size") not in SIZES:
+        found.append(f"size must be one of {', '.join(SIZES)}")
+    parts = plan.get("parts")
+    if not isinstance(parts, list) or not parts:
+        found.append("parts must be a non-empty list")
+        parts = []
+    for i, part in enumerate(parts):
+        found += part_problems(i, part)
+    for key, kind in (("reuse", list), ("team", list), ("estimate", dict)):
+        if key in plan and not isinstance(plan[key], kind):
+            found.append(f"{key} must be a {kind.__name__}")
+    for i, item in enumerate(plan.get("reuse") or []):
+        if not (isinstance(item, dict) and isinstance(item.get("need"), str) and isinstance(item.get("reuses"), str)):
+            found.append(f"reuse[{i}] needs text for need and reuses")
+    for i, item in enumerate(plan.get("team") or []):
+        if not isinstance(item, dict) or not isinstance(item.get("role"), str):
+            found.append(f"team[{i}] needs a role")
+    if "profile" in plan and not isinstance(plan["profile"], dict):
+        found.append("profile must be an object")
+    return found
+
+
+def load(path):
+    """The plan in a file, or None when there is none. Raises ValueError for a file that is not a plan."""
+    plan = read_json(path)
+    if plan is None:
+        return None
+    if not isinstance(plan, dict) or plan.get("state") not in STATES:
+        raise NotAPlan(path)
+    return plan
+
+
+def save(path, plan):
+    write_json(path, plan)
+
+
+def owner_for_path(plan, rel):
+    """The owners of the plan's parts whose files match this project-relative path."""
+    if not plan:
+        return set()
+    return {p["owner"] for p in plan.get("parts", [])
+            if isinstance(p, dict) and any(glob_match(g, rel) for g in p.get("files", []))}
+
+
+def is_confirmed(plan):
+    return bool(plan) and STATES.index(plan.get("state", "planned")) >= STATES.index("confirmed")
+
+
+def record_confirmation(plan, prompt_id):
+    """Mark a planned plan confirmed by the work owner's own message (only the prompt hook calls this)."""
+    plan["state"] = "confirmed"
+    plan["confirmedBy"] = {"promptId": prompt_id, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+
+
+def score(plan):
+    """"within" or "over: <what>" for the plan's estimate against the allowance row for its size."""
+    row = next((r for r in defaults().get("allowance", []) if r["size"] == plan.get("size")), None)
+    estimate = plan.get("estimate") or {}
+    if row is None:
+        return "over: no allowance row for this size"
+    over = [f"{label} ({estimate[key]} against {row[limit]})"
+            for key, limit, label in (("agentRuns", "agents", "agent runs"), ("checkRuns", "checkRuns", "check runs"),
+                                      ("rounds", "rounds", "rounds"))
+            if isinstance(estimate.get(key), (int, float)) and estimate[key] > row[limit]]
+    return "over: " + ", ".join(over) if over else "within"
+
+
+def fail(reason):
+    sys.stderr.write(f"plan_file.py: {reason}\n")
+    sys.exit(2)
+
+
+def option(args, name):
+    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+
+def read_source(args):
+    source = option(args, "--from")
+    if not source:
+        fail("--from is needed")
+    try:
+        with open(source, encoding="utf-8-sig") as f:
+            return f.read()
+    except OSError as error:
+        return fail(f"cannot read {source}: {error}")
+
+
+def write_command(path, args):
+    try:
+        plan = json.loads(read_source(args))
+    except ValueError as error:
+        fail(f"the plan is not valid JSON: {error}")
+    found = problems(plan)
+    if found:
+        fail("; ".join(found))
+    old = load(path)
+    plan = {**plan, "version": 1, "state": "planned", "confirmedBy": None}
+    if "profile" not in plan and old and "profile" in old:
+        plan["profile"] = old["profile"]
+    save(path, plan)
+
+
+def snapshot_command(path, plan, args):
+    plan["profile"] = profile_snapshot.parse(read_source(args), "snapshot")
+    if is_confirmed(plan):   # what the owner confirmed no longer holds: as with a rewritten plan
+        plan["state"], plan["confirmedBy"] = "planned", None
+    save(path, plan)
+
+
+def main(argv):
+    if len(argv) < MIN_ARGS or argv[1] not in ("write", "snapshot", "state", "show", "score"):
+        fail("usage: plan_file.py write|snapshot|state|show|score --file F [--from X] [--to STATE]")
+    command, args = argv[1], argv[2:]
+    path = option(args, "--file")
+    if not path:
+        fail("--file is needed")
+    try:
+        with locked(path):
+            plan = load(path)
+            if command == "write":
+                write_command(path, args)
+                return
+            if plan is None:
+                fail(f"no plan file at {path}: write the plan first")
+            if command == "show":
+                print(json.dumps(plan, ensure_ascii=False, indent=1))
+            elif command == "score":
+                print(score(plan))
+            elif command == "snapshot":
+                snapshot_command(path, plan, args)
+            else:
+                target = option(args, "--to")
+                if target not in SETTABLE:
+                    fail(f"--to must be one of {', '.join(SETTABLE)} (only the owner's own message confirms a plan)")
+                if not is_confirmed(plan):
+                    fail("the plan is not confirmed yet")
+                if STATES.index(target) < STATES.index(plan["state"]):
+                    fail(f"the plan is already {plan['state']}; states only move forward")
+                plan["state"] = target
+                save(path, plan)
+    except (OSError, ValueError) as error:
+        fail(f"{error.__class__.__name__}: {error}")
+
+
+if __name__ == "__main__":
+    main(sys.argv)

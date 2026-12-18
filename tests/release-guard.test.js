@@ -1,24 +1,20 @@
-// The plugin's release guard (plugin/scripts/release_guard.py, run by the PreToolUse hook): every
-// rule has a case it must block and a case it must let through (practice 0003).
+// The plugin's release guard (the release_guard check, plugin/scripts/release_guard.py, run by the guard
+// engine at the shell stage): every rule has a case it must block and a case it must let through (practice 0003).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, existsSync, readFileSync } from 'node:fs';
+import { makeWorld, run as runStage } from './guard-helpers.js';
 
-const SCRIPTS = join(import.meta.dirname, '..', 'plugin', 'scripts');
-const GUARD = join(SCRIPTS, 'release_guard.py');
 // Its own data folder, so a safety net firing would show (and never write to the user's home).
-const DATA = mkdtempSync(join(tmpdir(), 'dovestar-guard-data-'));
-after(() => rmSync(DATA, { recursive: true, force: true }));
-const SHIM = join(import.meta.dirname, '..', 'plugin', 'scripts', 'release-guard.sh');
+const made = [];
+const world = makeWorld(made);
+const DATA = world.data;
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 function run(command, { agent = false, env = {}, raw, shim = false } = {}) {
-  const input = raw ?? JSON.stringify({ tool_name: 'Bash', tool_input: { command }, ...(agent ? { agent_id: 'a1' } : {}) });
-  const program = shim ? ['bash', [SHIM]] : ['python3', [GUARD]];
-  const result = spawnSync(program[0], program[1], { input, env: { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1', CLAUDE_PLUGIN_DATA: DATA, DOVESTAR_ALLOW_PUSH: '', ...env }, encoding: 'utf8' });
-  return result.status;
+  const event = { session_id: undefined, cwd: undefined, tool_name: 'Bash', tool_input: { command }, ...(agent ? { agent_id: 'a1' } : {}) };
+  return runStage(world, 'shell', event, { shell: shim, env, raw }).status;
 }
 
 const PUSH = ['git', 'push'].join(' ');

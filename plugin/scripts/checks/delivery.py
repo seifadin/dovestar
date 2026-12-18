@@ -1,0 +1,278 @@
+"""Checks of the delivery stage: before any tool call that hands work over. The stage runs on every tool
+call, so each check first asks ctx.handover() (cheap, and decided once); only a hand-over goes further.
+The mechanical audit (audit.sh) runs at most once per call, before the lock (prefetch), within the time the
+stage has left; a failure is kept, not repeated, and its findings are read by label."""
+import os
+import re
+import subprocess
+import tempfile
+
+import plan_file
+from hook_support import GIT, base_role, glob_match, record_error
+from open_points import open_points, path_for
+
+from checks import check
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AUDIT = os.path.join(HERE, "audit.sh")
+SHOWN_POINTS = 8   # open points named in the finding
+SHOWN_FINDINGS = 5
+GENERATED_NOTE_LINES = 5
+USAGE_ERROR = 2   # audit.sh's exit status for a bad call or no repository
+NO_TIME = "the stage has no time left for it"
+
+
+class AuditFailed(RuntimeError):
+    def __init__(self, detail):
+        super().__init__(f"audit.sh failed: {detail.strip()[:200]}")
+
+
+def delivering(ctx):
+    """The hand-over's reason when the plan is confirmed (at any hand-over after that, not only at the delivery
+    state), else None: the Misses, the review and the comparison apply then."""
+    what = ctx.handover()
+    return what if what and plan_file.is_confirmed(ctx.plan) else None
+
+
+@check(fail_closed=True)
+def done_gate(ctx):
+    what = ctx.handover()
+    if not what:
+        return None
+    try:
+        still_open = open_points(ctx.session)
+    except OSError as error:
+        return {"finding": f"{what} hands work over, but the open-points list {path_for(ctx.session)} can't be read "
+                           f"({error.__class__.__name__}).", "fix": "fix or remove the list first"}
+    if not still_open:
+        return None
+    shown = "; ".join(still_open[:SHOWN_POINTS]) + ("; ..." if len(still_open) > SHOWN_POINTS else "")
+    return {"finding": f"{what} hands work over, but {len(still_open)} point(s) are still open in "
+                       f"{path_for(ctx.session)}: {shown}.",
+            "fix": "settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first"}
+
+
+@check()
+def misses_logged(ctx):
+    if not delivering(ctx) or ctx.state["misses"]:
+        return None
+    return {"finding": "the sprint's Misses entry is not recorded (the misses found, or none).",
+            "fix": "record it with guard_state.py miss --file <state file> --text \"...\" (or --none), then hand over"}
+
+
+@check()
+def review_after_last_edit(ctx):
+    if not delivering(ctx):
+        return None
+    row = ctx.allowance()
+    planned = [t for t in ctx.plan.get("team", []) if base_role(t.get("role")) in ctx.defaults.get("reviewRoles", [])]
+    last, reviewed = ctx.state.get("lastEditAt"), ctx.state.get("reviewedAt")
+    if not (row and row["agents"] and planned) or last is None or (reviewed is not None and reviewed >= last):
+        return None
+    return {"finding": "the code was edited after the last independent review finished"
+                       if reviewed else "no independent review has run on this work.",
+            "fix": "have a fresh reviewer read the final state before handing over"}
+
+
+def changed_files(ctx):
+    if "changed" not in ctx.cache:
+        names = set()
+        for args in (["diff", "--name-only", "-z", "HEAD"], ["ls-files", "-o", "-z", "--exclude-standard"]):
+            out = subprocess.run([*GIT, "-C", ctx.project_dir, *args], capture_output=True, text=True, timeout=10,
+                                 check=False)
+            names.update(out.stdout.split("\0"))
+        ctx.cache["changed"] = sorted(names - {""})
+    return ctx.cache["changed"]
+
+
+@check()
+def ui_comparison(ctx):
+    ui = ctx.profile.get("uiPaths") or []
+    if not ui or not delivering(ctx):
+        return None
+    touched = [f for f in changed_files(ctx) if any(glob_match(g, f) for g in ui)]
+    last, compared = ctx.state.get("lastEditAt"), ctx.state.get("comparedAt")
+    if not touched or (compared is not None and last is not None and compared >= last):
+        return None
+    return {"finding": f"user-interface files changed ({', '.join(touched[:3])}) and no before-and-after comparison "
+                       "ran after the last edit.",
+            "fix": "run the comparison and explain every difference before handing over"}
+
+
+def blocked_names(ctx):
+    """The names in .git/info/dovestar-blocked-names (one per line), which the commit hook reads too."""
+    where = subprocess.run([*GIT, "-C", ctx.project_dir, "rev-parse", "--git-path", "info/dovestar-blocked-names"],
+                           capture_output=True, text=True, timeout=5, check=False).stdout.strip()
+    if not where:
+        return []
+    try:
+        with open(where if os.path.isabs(where) else os.path.join(ctx.project_dir, where), encoding="utf-8",
+                  errors="replace") as f:
+            return [line.strip() for line in f if line.strip() and not line.lstrip().startswith("#")]
+    except OSError:
+        return []
+
+
+def name_pattern(name):
+    """A name as an expression for grep -E that matches in any letter case, and every other character as itself."""
+    def one(c):
+        if c.isascii() and c.isalpha():
+            return f"[{c.lower()}{c.upper()}]"
+        if c.isascii() and not c.isalnum():
+            return "\\" + c if c in "^\\" else f"[{c}]"
+        return c
+    return "".join(one(c) for c in name)
+
+
+def run_audit(ctx):
+    """[(label, text)] from audit.sh over the work so far (uncommitted changes); raises when it can't run."""
+    plan = ctx.plan or {}
+    left = min(ctx.defaults.get("auditTimeoutSeconds", 0), ctx.seconds_left())
+    if left <= ctx.defaults.get("auditMinSeconds", 0):
+        raise AuditFailed(NO_TIME)
+    with tempfile.TemporaryDirectory() as scratch:
+        args = ["bash", AUDIT, "--base", plan.get("base") or "HEAD"]
+        rows = list(ctx.profile.get("extraAudit") or [])
+        names = [n for n in [*(ctx.profile.get("otherProjects") or []), *blocked_names(ctx)] if n]
+        if names:
+            pattern = "|".join(name_pattern(n) for n in names)
+            rows.append(f"names another project | (^|[^A-Za-z0-9_])({pattern})([^A-Za-z0-9_]|$) | *")
+        if rows:
+            extra = os.path.join(scratch, "extra")
+            with open(extra, "w", encoding="utf-8") as f:
+                f.write("\n".join(rows) + "\n")
+            args += ["--extra", extra]
+        reuse = [r["reuses"].split("::")[0] for r in plan.get("reuse", []) if isinstance(r, dict)]
+        reuse_file = os.path.join(scratch, "reuse")
+        with open(reuse_file, "w", encoding="utf-8") as f:
+            f.write("\n".join(reuse) + "\n")
+        args += ["--reuse", reuse_file]
+        for glob in ctx.defaults.get("recordsGlobs", []):
+            args += ["--records", glob]
+        for glob in ctx.profile.get("sharedPaths") or []:
+            args += ["--shared", glob]
+        done = subprocess.run(args, cwd=ctx.project_dir, capture_output=True, text=True, timeout=left, check=False)
+    if done.returncode == USAGE_ERROR and "not inside a git repository" in done.stderr:
+        return []
+    if done.returncode not in (0, 1):
+        raise AuditFailed(done.stderr)
+    return [tuple(line.split(": ", 1)) for line in done.stdout.splitlines()
+            if ": " in line and not line.startswith("audit:")]
+
+
+def audit_findings(ctx):
+    """The audit's findings, run once per call; a failure is kept (one warning, no second try)."""
+    if "audit" not in ctx.cache:
+        ctx.cache["audit"] = []
+        if os.path.isdir(ctx.project_dir):
+            try:
+                ctx.cache["audit"] = run_audit(ctx)
+            except (AuditFailed, OSError, subprocess.SubprocessError) as error:
+                log = record_error("guard delivery audit")
+                ctx.cache["audit_error"] = (f"the audit did not run ({error.__class__.__name__}: {str(error)[:160]}"
+                                            + (f"; details: {log}" if log else "")
+                                            + "), so its checks let this call through unchecked.")
+    return ctx.cache["audit"]
+
+
+def by_label(ctx, labels, extra_labels=()):
+    wanted = set(labels) | set(extra_labels)
+    return [f"{label}: {text}" for label, text in audit_findings(ctx)
+            if label.split(" (")[0] in wanted or label in wanted]
+
+
+def audit_check(ctx, name, fix):
+    what = ctx.handover()
+    if not what:
+        return None
+    rows = ctx.profile.get("extraAudit") or []
+    extra = [row.split(" | ")[0] for row in rows] if name == "guards_not_loosened" else []
+    found = by_label(ctx, ctx.defaults.get("auditLabels", {}).get(name, []), extra)
+    if not found:
+        return None
+    shown = "; ".join(found[:SHOWN_FINDINGS]) + ("; ..." if len(found) > SHOWN_FINDINGS else "")
+    return {"finding": f"{what} hands work over, but the audit found {len(found)}: {shown}.", "fix": fix}
+
+
+@check()
+def guards_not_loosened(ctx):
+    return audit_check(ctx, "guards_not_loosened",
+                       "fix the change, not the guard; or have the work owner decide the exception and record the "
+                       "reason next to it")
+
+
+@check()
+def projects_self_contained(ctx):
+    return audit_check(ctx, "projects_self_contained", "remove the other project's name; say it in generic terms")
+
+
+@check()
+def records_linked(ctx):
+    return audit_check(ctx, "records_linked", "name the paths the decision touches in the record")
+
+
+@check()
+def reuse_map_followed(ctx):
+    return audit_check(ctx, "reuse_map_followed",
+                       "list what it reuses in the plan's reuse map, or reuse what is already there")
+
+
+def generator_named(line):
+    low = line.lower()
+    at = low.find("generated by")
+    return line[at + len("generated by"):].strip(" :*/#<>-") if at >= 0 else None
+
+
+def inputs_named(line):
+    """The paths or globs a generated-by note names after "from" (prose words are not paths and are left out)."""
+    found = re.search(r"\bfrom\b(.*)", line, re.IGNORECASE)
+    words = [w.strip("`'\"<>(),;:").rstrip(".") for w in (found.group(1).split() if found else [])]
+    return [w for w in words if re.search(r"[/*]|\w\.\w", w)]
+
+
+def is_input(rel, changed_file, inputs):
+    """Whether a changed file is one of the files a generated file is said to be made from (a path, a folder or a
+    glob, written from the project's root or from the generated file's folder)."""
+    here = os.path.dirname(rel)
+    names = {os.path.normpath(n) for given in inputs for n in (given, os.path.join(here, given))}
+    return any(changed_file == n or changed_file.startswith(n.rstrip("/") + "/") or glob_match(n, changed_file)
+               for n in names)
+
+
+@check()
+def generated_current(ctx):
+    """A changed file that says it is generated, whose generator did not change too, looks hand-edited."""
+    if not ctx.handover():
+        return None
+    changed = changed_files(ctx)
+    generated = []
+    for rel in changed:
+        try:
+            with open(os.path.join(ctx.project_dir, rel), encoding="utf-8", errors="replace") as f:
+                head = [f.readline() for _ in range(GENERATED_NOTE_LINES)]
+        except OSError:
+            continue
+        note = next((line for line in head if "generated by" in line.lower()), None)
+        if note:
+            generated.append((rel, generator_named(note) or "", inputs_named(note)))
+    stale = []
+    for rel, generator, inputs in generated:
+        others = [c for c in changed if c != rel]
+        named = generator.split()[0].rstrip(":,;.") if generator else ""
+        regenerated = (any(c == named or c.endswith("/" + named) for c in others) if named
+                       else len(generated) < len(changed))   # an unnamed generator: some other file changed
+        regenerated = regenerated or any(is_input(rel, c, inputs) for c in others)
+        if not regenerated:
+            stale.append(rel)
+    if not stale:
+        return None
+    return ctx.warn_only(f"{', '.join(stale[:SHOWN_FINDINGS])} look hand-edited: they say they are generated, and "
+                         "their generator did not change.",
+                         "regenerate them with their generator instead of editing them")
+
+
+def prefetch(ctx):
+    """Before the lock: the hand-over decision and, for a hand-over, the audit and the changed files."""
+    if ctx.handover():
+        audit_findings(ctx)
+        changed_files(ctx)

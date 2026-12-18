@@ -6,8 +6,9 @@ target-version = "py39"
 select = ["E", "W", "F", "B", "UP", "SIM", "PL", "RUF", "I", "PIE", "FURB", "ISC", "TRY", "BLE"]
 
 [lint.per-file-ignores]
-# Each hook's last-resort safety net catches every error on purpose: the profile's Accepted warnings
-# say why, and the tests fail if it ever fires on a normal case.
-"plugin/scripts/release_guard.py" = ["BLE001"]
-"plugin/scripts/delivery_gate.py" = ["BLE001"]
-"plugin/scripts/prompt_reminder.py" = ["BLE001"]
+# The engine's two safety nets catch every error on purpose: `guarded()` around each check (a check that
+# crashes is reported, and a fail-closed one denies) and the last resort around the whole stage (a hook that
+# fails must still decide what happens to the call: a fail-closed stage denies it, every other stage lets it
+# through with a note). Both write the full report to errors.log. The profile's Accepted warnings say why; the
+# tests fail if either fires on a normal case. No other file ignores BLE001.
+"plugin/scripts/guard_engine.py" = ["BLE001"]

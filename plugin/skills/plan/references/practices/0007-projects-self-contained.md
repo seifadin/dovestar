@@ -9,6 +9,7 @@
 - **Applies when:** more than one project is worked on with the same tools or by the same people
 - **Applies where:** each project's files, rules and records
 - **Status:** Accepted
+- **Enforced by:** projects_self_contained (delivery, block)
 
 ## Practice
 
@@ -20,4 +21,4 @@ Projects that lean on each other's files break together, leak private details in
 
 ## How to check
 
-The project's rules are complete without reading another project; a check flags other projects' names in its files.
+The project's rules are complete without reading another project; a check flags other projects' names in its files. A check at hand-over flags the other projects' names the profile lists. Whether the project's rules are complete without them stays judgment.

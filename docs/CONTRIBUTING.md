@@ -21,7 +21,7 @@ If you work on other projects, list their names in `.git/info/dovestar-blocked-n
 | Command | What it does |
 |---|---|
 | `npm test` | The indexes' check and every test |
-| `npm run indexes` | Writes the generated indexes and the plugin's bundled Core cards (the commit hook does this too) |
+| `npm run indexes` | Writes the generated indexes, the plugin's bundled Core cards, the guards file and the ladder's two tables (the commit hook does this too) |
 | `npm run lint:docs` | markdownlint over the hand-written Markdown |
 | `npm run lint:style` | ruff over the plugin's Python (`ruff.toml`) and shellcheck at its strictest over every shell script |
 | `npm run check` | Everything the push hook runs: the tests, markdownlint, the style check, the names check over every file and the plugin's validation |
@@ -34,7 +34,7 @@ Every check runs from the git hooks; a failure prints its whole output and stops
 | Hook | Runs |
 |---|---|
 | commit-msg | commitlint: `type(scope): subject`, with the types, scopes and header length in `.commitlintrc.json` |
-| pre-commit | The names check; for any staged file under docs/adr, practices or the bundled cards (deletions and moves included), the indexes and bundled cards (written and added; unstaged or untracked record or card edits stop the commit); a staged name with a line break stops the commit; for staged Markdown, markdownlint and the in-repo link check; for staged plugin, scripts or tests files, the tests |
+| pre-commit | The names check; for any staged file under docs/adr, practices or the bundled cards, or the ladder or the guards' data files (deletions and moves included), the indexes, bundled cards, guards file and ladder tables (written and added; unstaged or untracked record or card edits stop the commit); a staged name with a line break stops the commit; for staged Markdown, markdownlint and the in-repo link check; for staged plugin, scripts or tests files, the tests |
 | pre-push | `npm run check`: the tests, markdownlint, ruff and shellcheck (`scripts/check-style.sh`, tools pinned in `requirements-dev.txt`), and the names check over every file; `claude plugin validate` on the plugin and the marketplace when `claude` is installed, read in full: any warning or undeclared host stops the push (`scripts/check-plugin.sh`) |
 
 Guards follow cards [0002](../practices/0002-guards-never-loosened.md) (never loosened to pass) and [0003](../practices/0003-planted-case-per-guard.md) (a planted case each).
@@ -73,6 +73,16 @@ Guards follow cards [0002](../practices/0002-guards-never-loosened.md) (never lo
 - is generic ([card 0007](../practices/0007-projects-self-contained.md));
 - says how to check it, so `setup` can tell whether a project follows it;
 - starts as `Proposed`; becomes `Accepted` when the maintainer confirms it; becomes `Retired`, never deleted, when it no longer holds.
+
+### Adding a guard
+
+A guard is a line on a card and a function:
+
+1. Put `- **Enforced by:** <check> (<stage>, <mode>)` after the card's Status ([the card format](../plugin/skills/plan/references/practices.md#card-format) is the one place it is defined). A card no check can enforce says `none (judgment)`.
+2. Write the function of that name in the stage's module under `plugin/scripts/checks/`, with a planted case that must fail and one that must pass ([card 0003](../practices/0003-planted-case-per-guard.md)).
+3. Run `npm run indexes`: it checks the line and writes `plugin/scripts/guards.json`. The tests fail when a line has no function, a function has no line, or a check name is on two cards.
+
+A new blocking guard starts as `warn` for two sprints ([0020](adr/0020-guards-check-themselves-and-warn-first.md)). The principle is [card 0017](../practices/0017-mechanical-safeguards-over-remembered-rules.md).
 
 Only `Accepted` Core cards are bundled into the plugin: `npm run indexes` (and the commit hook) writes them into `plugin/skills/plan/references/practices/`, which is never edited by hand. A card reaches users when the maintainer moves `stable`.
 

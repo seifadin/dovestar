@@ -9,6 +9,15 @@
 - **Applies when:** work is agreed, started, and handed over
 - **Applies where:** the project's profile, the conversation, and the work's open-points list
 - **Status:** Accepted
+- **Enforced by:** ready_gate (write, block)
+- **Enforced by:** ready_gate_agents (agent-start, block)
+- **Enforced by:** done_gate (delivery, block)
+- **Enforced by:** misses_logged (delivery, block)
+- **Enforced by:** record_confirmation (prompt, warn)
+- **Enforced by:** profile_health (session-start, warn)
+- **Enforced by:** snapshot_restored (session-start, warn)
+- **Enforced by:** save_snapshot (compaction, warn)
+- **Enforced by:** keep_instructions (compaction, warn)
 
 ## Practice
 
@@ -20,4 +29,4 @@ Without explicit checklists, "ready" and "done" mean something different to each
 
 ## How to check
 
-The profile holds both checklists; an open-points list exists for the work in progress; work starts only with the DoR met, and is handed over only with the DoD met and the list empty; the project's tooling enforces it where it can.
+The profile holds both checklists; an open-points list exists for the work in progress; work starts only with the DoR met, and is handed over only with the DoD met and the list empty; the project's tooling enforces it where it can. Checks guard each step: writes and agent starts wait for a confirmed plan, hand-over waits for an empty open-points list and a Misses entry, and the plan's confirmation is recorded from the work owner's own message. Whether the two checklists are the right ones stays judgment.

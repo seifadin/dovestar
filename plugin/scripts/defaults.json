@@ -1,0 +1,317 @@
+{
+ "version": 1,
+ "settings": [
+  {
+   "key": "agentsAtOnce",
+   "label": "Agents running at once",
+   "default": "3",
+   "value": 3,
+   "profileSection": "Caps"
+  },
+  {
+   "key": "stallMinutes",
+   "label": "Stall time",
+   "default": "10 minutes",
+   "value": 10,
+   "profileSection": "Caps"
+  },
+  {
+   "key": "agentRuns",
+   "label": "Agent runs",
+   "default": "the number in the confirmed plan's Estimate, re-check runs included; with no number there, the agent runs the plan's team lists plus one re-check run for each checking role in it",
+   "value": null,
+   "profileSection": "Caps"
+  },
+  {
+   "key": "roleLevels",
+   "label": "Level of each role",
+   "default": "as Model levels says",
+   "value": null,
+   "profileSection": "Caps"
+  },
+  {
+   "key": "models",
+   "label": "Models for each level",
+   "default": "none: read by the `setup` skill's Models step",
+   "value": null,
+   "profileSection": "Models"
+  },
+  {
+   "key": "practicesLibrary",
+   "label": "Practices library",
+   "default": "Dovestar's own, as `practices.md` says",
+   "value": null,
+   "profileSection": "Practices"
+  },
+  {
+   "key": "modelsReadAgain",
+   "label": "Models read again after",
+   "default": "about a month, unless the vendor's notice period is shorter",
+   "value": null,
+   "profileSection": "Models"
+  },
+  {
+   "key": "sprintLog",
+   "label": "Sprint log",
+   "default": "at the end of the profile",
+   "value": null,
+   "profileSection": "Sprint log"
+  },
+  {
+   "key": "deliveryTools",
+   "label": "Delivery tools and commands",
+   "default": "the plugin's own list (the plugin README's Hooks row); none added",
+   "value": null,
+   "profileSection": "Delivery tools, Delivery commands"
+  },
+  {
+   "key": "acceptedWarnings",
+   "label": "Accepted warnings, extra audit checks",
+   "default": "none",
+   "value": null,
+   "profileSection": "their own sections"
+  }
+ ],
+ "allowance": [
+  {
+   "size": "XS",
+   "agents": 0,
+   "checkRuns": 2,
+   "rounds": 0
+  },
+  {
+   "size": "S",
+   "agents": 1,
+   "checkRuns": 4,
+   "rounds": 1
+  },
+  {
+   "size": "M",
+   "agents": 4,
+   "checkRuns": 8,
+   "rounds": 2
+  },
+  {
+   "size": "L",
+   "agents": 13,
+   "checkRuns": 16,
+   "rounds": 3
+  }
+ ],
+ "hookShare": 0.05,
+ "confirmation": {
+  "words": [],
+  "negations": [
+   "don't",
+   "dont",
+   "not",
+   "no",
+   "wait",
+   "hold",
+   "stop",
+   "لا"
+  ]
+ },
+ "yes": [
+  "y",
+  "Y",
+  "غ",
+  "yes",
+  "Yes",
+  "نعم"
+ ],
+ "readOnlyRoles": [
+  "explorer",
+  "researcher",
+  "tester",
+  "visual-checker",
+  "reviewer",
+  "auditor",
+  "orchestrator"
+ ],
+ "briefLabels": [
+  "who",
+  "what",
+  "why",
+  "where",
+  "when",
+  "how"
+ ],
+ "ownerRoles": [
+  "developer"
+ ],
+ "reviewRoles": [
+  "reviewer",
+  "auditor"
+ ],
+ "comparisonRoles": [
+  "visual-checker"
+ ],
+ "truncatingCommands": [
+  "head",
+  "tail",
+  "grep",
+  "egrep",
+  "fgrep",
+  "cut",
+  "awk",
+  "sed",
+  "wc"
+ ],
+ "writeCommands": [
+  "rm",
+  "rmdir",
+  "mv",
+  "cp",
+  "mkdir",
+  "touch",
+  "tee",
+  "chmod",
+  "chown",
+  "ln",
+  "dd",
+  "truncate",
+  "install",
+  "patch",
+  "unlink",
+  "shred"
+ ],
+ "gitWriteVerbs": [
+  "add",
+  "commit",
+  "checkout",
+  "switch",
+  "restore",
+  "reset",
+  "merge",
+  "rebase",
+  "cherry-pick",
+  "revert",
+  "stash",
+  "apply",
+  "am",
+  "clean",
+  "rm",
+  "mv",
+  "tag",
+  "pull",
+  "fetch",
+  "push",
+  "branch",
+  "init",
+  "clone"
+ ],
+ "installCommands": [
+  "install",
+  "add",
+  "remove",
+  "uninstall",
+  "ci",
+  "update",
+  "upgrade"
+ ],
+ "hookShareMinSeconds": 60,
+ "recordsGlobs": [
+  "docs/adr/*.md",
+  "docs/decisions/*.md",
+  "docs/records/*.md"
+ ],
+ "auditLabels": {
+  "guards_not_loosened": [
+   "skipped or focused test",
+   "check loosened"
+  ],
+  "projects_self_contained": [
+   "names another project"
+  ],
+  "records_linked": [
+   "record not linked to a path"
+  ],
+  "reuse_map_followed": [
+   "new shared file not in the reuse map"
+  ]
+ },
+ "auditTimeoutSeconds": 6,
+ "packageManagers": [
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+  "pip",
+  "pip3",
+  "cargo",
+  "gem",
+  "apt",
+  "apt-get",
+  "brew",
+  "poetry"
+ ],
+ "quietWarningPatterns": [
+  "(?<![\\d.])0 warnings?",
+  "warning[- ]free",
+  "\\bno warnings?\\b",
+  "Warnings: 0\\b"
+ ],
+ "stageSeconds": 9,
+ "stageMarginSeconds": 1.5,
+ "auditMinSeconds": 0.5,
+ "fingerprintFileLimit": 20000,
+ "blockFromStart": [
+  "done_gate"
+ ],
+ "no": [
+  "n",
+  "N",
+  "no",
+  "No",
+  "لا"
+ ],
+ "notificationMarkers": [
+  "<task-notification>",
+  "Another Claude session sent a message",
+  "[SYSTEM NOTIFICATION"
+ ],
+ "parentDestroyingCommands": [
+  "rm",
+  "rmdir",
+  "mv",
+  "rsync",
+  "chmod",
+  "chown",
+  "shred",
+  "unlink",
+  "truncate"
+ ],
+ "textCommands": [
+  "echo",
+  "printf"
+ ],
+ "pipeFedCommands": [
+  "xargs",
+  "parallel"
+ ],
+ "readOnlyCommands": [
+  "cat",
+  "grep",
+  "head",
+  "tail",
+  "ls",
+  "wc",
+  "jq",
+  "less",
+  "diff"
+ ],
+ "commandAliases": {
+  "npm t": "npm test",
+  "npm run-script": "npm run"
+ },
+ "notificationHeadChars": 300,
+ "readyChecks": [
+  "ready_gate",
+  "ready_gate_agents"
+ ],
+ "dataKeptByShell": [
+  "open-points",
+  "errors.log"
+ ]
+}

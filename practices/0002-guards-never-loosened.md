@@ -7,6 +7,7 @@
 - **Applies when:** a project has tests, linters or other guards
 - **Applies where:** the repository: tests, linters, allow-lists and their settings
 - **Status:** Accepted
+- **Enforced by:** guards_not_loosened (delivery, block)
 
 ## Practice
 
@@ -18,4 +19,4 @@ A guard loosened once to get a change through stops protecting everything after 
 
 ## How to check
 
-The diff adds no skipped or focused tests, no new allow-list entries and no turned-off rules without a recorded decision; an audit script flags them.
+The diff adds no skipped or focused tests, no new allow-list entries and no turned-off rules without a recorded decision; an audit script flags them. A check at hand-over flags added skips, new allow-list entries and turned-off rules. A weakening no pattern shows stays judgment, for the reviewer.

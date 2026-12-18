@@ -9,6 +9,8 @@
 - **Applies when:** a project runs checks (tests, linters, validators, audits) whose output can hold warnings or notes beside the verdict
 - **Applies where:** wherever checks run: locally, in hooks, in pipelines
 - **Status:** Accepted
+- **Enforced by:** pipes_hide_output (shell, block)
+- **Enforced by:** accepted_warnings_listed (after-check, warn)
 
 ## Practice
 
@@ -20,4 +22,4 @@ Tools often print "passed" while warning above it. Reading only the end of the o
 
 ## How to check
 
-The project lists its accepted warnings with reasons; its hooks or pipeline judge each check's full output and fail on anything unlisted; reports show warnings, not only pass or fail.
+The project lists its accepted warnings with reasons; its hooks or pipeline judge each check's full output and fail on anything unlisted; reports show warnings, not only pass or fail. A shell check blocks a check's output being cut short by a pipe, and a check after each run flags a warning missing from the accepted list. Whether an accepted warning is still acceptable stays judgment.

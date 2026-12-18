@@ -54,14 +54,31 @@ test('every agent the ladder names has a file, and every agent file is in the la
   for (const a of agents) assert.ok(named.has(a.replace(/\.md$/, '')), `${a} is not in the ladder`);
 });
 
-test('every hook points to a script that exists', () => {
+test('every hook points to a script that exists, and there is one hook for each stage', () => {
   const hooks = JSON.parse(read('hooks', 'hooks.json')).hooks;
-  const commands = Object.values(hooks).flat().flatMap((entry) => entry.hooks.map((h) => h.command));
-  assert.ok(commands.length >= 3);
-  for (const command of commands) {
+  const entries = Object.entries(hooks).flatMap(([event, list]) => list.flatMap((entry) => entry.hooks.map((h) => ({ event, matcher: entry.matcher ?? null, ...h }))));
+  const stages = JSON.parse(read('scripts', 'stages.json')).stages;
+  assert.equal(entries.length, stages.length);
+  for (const stage of stages) {
+    const hook = entries.find((h) => h.command.endsWith(`guard.sh" ${stage.name}`));
+    assert.ok(hook, `no hook for stage ${stage.name}`);
+    assert.equal(hook.event, stage.event, stage.name);
+    assert.equal(hook.matcher, stage.matcher, stage.name);
+    assert.equal(hook.timeout, 10, stage.name);
+    assert.equal(hook.onFailure, stage.failClosed ? 'block' : undefined, stage.name);
+  }
+  for (const { command } of entries) {
     const script = command.match(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)/)[1];
     assert.ok(existsSync(join(PLUGIN, script)), script);
   }
+  for (const gone of ['release-guard.sh', 'delivery-gate.sh', 'prompt-reminder.sh']) assert.equal(existsSync(join(PLUGIN, 'scripts', gone)), false, gone);
+});
+
+test('the ladder\'s defaults come from the data file: every setting row is there', () => {
+  const data = JSON.parse(read('scripts', 'defaults.json'));
+  assert.ok(data.settings.length >= 10);
+  for (const row of data.settings) assert.ok(row.key && row.label && row.default && row.profileSection, row.key);
+  assert.deepEqual(data.allowance.map((r) => r.size), ['XS', 'S', 'M', 'L']);
 });
 
 test('the practices reference points to this repository\'s stable index', () => {
@@ -120,6 +137,9 @@ const shared = (a, b) => { const rb = runs(b); return [...runs(a)].filter((r) =>
 const section = (text, heading) => (text.split(new RegExp(`^## ${heading}\\s*$`, 'm'))[1] ?? '').split(/^## /m)[0];
 
 const LADDER = join(PLUGIN, 'skills', 'plan', 'references', 'ladder.md');
+// The ladder's generated tables (from plugin/scripts/defaults.json) are data, not rules: the copy tests skip them.
+const GENERATED = /<!-- BEGIN generated: [^\n]*-->[\s\S]*?<!-- END generated: [a-z]+ -->\n?/g;
+const textOf = (file) => readFileSync(file, 'utf8').replace(GENERATED, '');
 const BUNDLED = join(PLUGIN, 'skills', 'plan', 'references', 'practices');
 function pluginFiles(dir = PLUGIN) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -143,12 +163,12 @@ test('no rule is copied: Core cards into the ladder or the plugin, the ladder in
   for (const card of cards) {
     const text = ['Practice', 'Why', 'How to check'].map((s) => section(card, s)).join('\n');
     for (const file of [LADDER, ...lower]) {
-      for (const r of shared(text, `${readFileSync(file, 'utf8')}\n${header(file)}`)) found.push(`${card.split('\n')[0]} → ${name(file)}: ${r}`);
+      for (const r of shared(text, `${textOf(file)}\n${header(file)}`)) found.push(`${card.split('\n')[0]} → ${name(file)}: ${r}`);
     }
   }
-  const ladder = readFileSync(LADDER, 'utf8');
+  const ladder = textOf(LADDER);
   for (const file of lower) {
-    for (const r of shared(ladder, `${readFileSync(file, 'utf8')}\n${header(file)}`)) found.push(`ladder → ${name(file)}: ${r}`);
+    for (const r of shared(ladder, `${textOf(file)}\n${header(file)}`)) found.push(`ladder → ${name(file)}: ${r}`);
   }
   assert.deepEqual(found, []);
 });
@@ -227,7 +247,7 @@ function broken(files, bundledCards, ladderText) {
 test('every card and ladder pointer in the plugin resolves', () => {
   const files = [LADDER, ...pluginFiles(), ...readdirSync(join(PLUGIN, 'scripts')).filter((f) => /\.(py|sh)$/.test(f)).map((f) => join(PLUGIN, 'scripts', f))]
     .map((f) => [name(f), readFileSync(f, 'utf8')]);
-  assert.deepEqual(broken(files, readdirSync(BUNDLED), readFileSync(LADDER, 'utf8')), []);
+  assert.deepEqual(broken(files, readdirSync(BUNDLED), textOf(LADDER)), []);
 });
 
 test('the pointer check catches a card the plugin lacks and a ladder section that is gone', () => {

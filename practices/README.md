@@ -21,6 +21,8 @@ Proven ways of working, one per card. Core cards come with the plugin; the plugi
 | 0014 | [Definition of Ready (DoR) and Definition of Done (DoD)](0014-ready-and-done.md) | process | the work owner and everyone doing the work, people and agents | work is agreed, started, and handed over | Accepted |
 | 0015 | [Checks scaled to risk](0015-checks-scaled-to-risk.md) | process | whoever plans and runs the checks | a change is checked before it is handed over | Accepted |
 | 0016 | [Describe with 6W1H](0016-describe-with-6w1h.md) | process | whoever writes something others act on, people and agents | anything is written for others to act on: work, a card, a brief, a plan, a handoff, a request, or similar | Accepted |
+| 0017 | [Mechanical safeguards over remembered rules](0017-mechanical-safeguards-over-remembered-rules.md) | tooling | whoever sets the rules of a project, and whoever follows them, people and agents | a project has a rule that a check could enforce | Accepted |
+| 0018 | [Guards check themselves](0018-guards-check-themselves.md) | tooling | whoever builds or updates a project's guards, and the tools that run them | a project's guards are run by hooks of a tool that can change underneath them | Accepted |
 
 ## Recommended
 

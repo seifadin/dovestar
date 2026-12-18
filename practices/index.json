@@ -9,7 +9,14 @@
     "appliesTo": "the team and its tools",
     "appliesWhen": "a project has checks that must pass before work is shared",
     "appliesWhere": "the repository, on commit and push",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "hooks_wired",
+        "stage": "session-start",
+        "mode": "warn"
+      }
+    ]
   },
   {
     "number": "0002",
@@ -21,7 +28,14 @@
     "appliesTo": "whoever changes the project, people and agents",
     "appliesWhen": "a project has tests, linters or other guards",
     "appliesWhere": "the repository: tests, linters, allow-lists and their settings",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "guards_not_loosened",
+        "stage": "delivery",
+        "mode": "block"
+      }
+    ]
   },
   {
     "number": "0003",
@@ -33,7 +47,8 @@
     "appliesTo": "whoever writes a check, a guard or an audit rule",
     "appliesWhen": "a project writes its own checks, guards or audit rules",
     "appliesWhere": "the repository's tests",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": []
   },
   {
     "number": "0004",
@@ -45,7 +60,24 @@
     "appliesTo": "the author of a change and a fresh reviewer",
     "appliesWhen": "any change is about to be shared",
     "appliesWhere": "wherever changes are reviewed (a review step, a pull request)",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "read_only_roles",
+        "stage": "shell",
+        "mode": "block"
+      },
+      {
+        "check": "record_review_done",
+        "stage": "agent-stop",
+        "mode": "warn"
+      },
+      {
+        "check": "review_after_last_edit",
+        "stage": "delivery",
+        "mode": "block"
+      }
+    ]
   },
   {
     "number": "0005",
@@ -57,7 +89,14 @@
     "appliesTo": "everyone with access to the project",
     "appliesWhen": "a project uses keys, tokens or passwords",
     "appliesWhere": "the repository, environment files and secret stores",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "secrets_in_write",
+        "stage": "write",
+        "mode": "block"
+      }
+    ]
   },
   {
     "number": "0006",
@@ -69,7 +108,14 @@
     "appliesTo": "agents and automation; the human, who releases",
     "appliesWhen": "a change is ready to be committed, pushed, published or released",
     "appliesWhere": "version control and release tools",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "release_guard",
+        "stage": "shell",
+        "mode": "block"
+      }
+    ]
   },
   {
     "number": "0007",
@@ -81,7 +127,14 @@
     "appliesTo": "people and tools that work on more than one project",
     "appliesWhen": "more than one project is worked on with the same tools or by the same people",
     "appliesWhere": "each project's files, rules and records",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "projects_self_contained",
+        "stage": "delivery",
+        "mode": "block"
+      }
+    ]
   },
   {
     "number": "0008",
@@ -93,7 +146,14 @@
     "appliesTo": "whoever makes a design or process decision",
     "appliesWhen": "a project makes design or process decisions that later work must respect",
     "appliesWhere": "the project's decision records",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "records_linked",
+        "stage": "delivery",
+        "mode": "block"
+      }
+    ]
   },
   {
     "number": "0009",
@@ -105,7 +165,14 @@
     "appliesTo": "whoever adds anything to the project, people and agents",
     "appliesWhen": "anything is added to a project: code, a rule, a document, a setting, data, or similar",
     "appliesWhere": "the whole project: code, documents, configuration, records",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "reuse_map_followed",
+        "stage": "delivery",
+        "mode": "block"
+      }
+    ]
   },
   {
     "number": "0010",
@@ -117,7 +184,14 @@
     "appliesTo": "whoever changes a generated file or the script that writes it",
     "appliesWhen": "a project commits files written by a script",
     "appliesWhere": "the repository, its hooks and tests",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "generated_current",
+        "stage": "delivery",
+        "mode": "warn"
+      }
+    ]
   },
   {
     "number": "0011",
@@ -129,7 +203,14 @@
     "appliesTo": "whoever makes the change and whoever reviews it",
     "appliesWhen": "a change can alter what users see",
     "appliesWhere": "the interface, in every language and text direction the project supports",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "ui_comparison",
+        "stage": "delivery",
+        "mode": "block"
+      }
+    ]
   },
   {
     "number": "0012",
@@ -141,7 +222,19 @@
     "appliesTo": "whoever runs or judges a check, people and agents",
     "appliesWhen": "a project runs checks (tests, linters, validators, audits) whose output can hold warnings or notes beside the verdict",
     "appliesWhere": "wherever checks run: locally, in hooks, in pipelines",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "pipes_hide_output",
+        "stage": "shell",
+        "mode": "block"
+      },
+      {
+        "check": "accepted_warnings_listed",
+        "stage": "after-check",
+        "mode": "warn"
+      }
+    ]
   },
   {
     "number": "0013",
@@ -153,7 +246,14 @@
     "appliesTo": "an assistant or agent acting for a person",
     "appliesWhen": "a request is about to be acted on",
     "appliesWhere": "the conversation",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "working_reminder",
+        "stage": "prompt",
+        "mode": "warn"
+      }
+    ]
   },
   {
     "number": "0014",
@@ -165,7 +265,54 @@
     "appliesTo": "the work owner and everyone doing the work, people and agents",
     "appliesWhen": "work is agreed, started, and handed over",
     "appliesWhere": "the project's profile, the conversation, and the work's open-points list",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "ready_gate",
+        "stage": "write",
+        "mode": "block"
+      },
+      {
+        "check": "ready_gate_agents",
+        "stage": "agent-start",
+        "mode": "block"
+      },
+      {
+        "check": "done_gate",
+        "stage": "delivery",
+        "mode": "block"
+      },
+      {
+        "check": "misses_logged",
+        "stage": "delivery",
+        "mode": "block"
+      },
+      {
+        "check": "record_confirmation",
+        "stage": "prompt",
+        "mode": "warn"
+      },
+      {
+        "check": "profile_health",
+        "stage": "session-start",
+        "mode": "warn"
+      },
+      {
+        "check": "snapshot_restored",
+        "stage": "session-start",
+        "mode": "warn"
+      },
+      {
+        "check": "save_snapshot",
+        "stage": "compaction",
+        "mode": "warn"
+      },
+      {
+        "check": "keep_instructions",
+        "stage": "compaction",
+        "mode": "warn"
+      }
+    ]
   },
   {
     "number": "0015",
@@ -177,7 +324,39 @@
     "appliesTo": "whoever plans and runs the checks",
     "appliesWhen": "a change is checked before it is handed over",
     "appliesWhere": "the checks before a change is handed over: tests, reviews, audits",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "agent_budget",
+        "stage": "agent-start",
+        "mode": "block"
+      },
+      {
+        "check": "agent_level",
+        "stage": "agent-start",
+        "mode": "block"
+      },
+      {
+        "check": "check_run_budget",
+        "stage": "shell",
+        "mode": "block"
+      },
+      {
+        "check": "full_set_once",
+        "stage": "shell",
+        "mode": "block"
+      },
+      {
+        "check": "record_passing_code",
+        "stage": "after-check",
+        "mode": "warn"
+      },
+      {
+        "check": "hook_time_share",
+        "stage": "after-check",
+        "mode": "warn"
+      }
+    ]
   },
   {
     "number": "0016",
@@ -189,6 +368,71 @@
     "appliesTo": "whoever writes something others act on, people and agents",
     "appliesWhen": "anything is written for others to act on: work, a card, a brief, a plan, a handoff, a request, or similar",
     "appliesWhere": "wherever such things are written: the conversation, the repository, briefs and records",
-    "status": "Accepted"
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "one_owner_per_file",
+        "stage": "write",
+        "mode": "block"
+      },
+      {
+        "check": "brief_6w1h",
+        "stage": "agent-start",
+        "mode": "block"
+      },
+      {
+        "check": "record_agent_owner",
+        "stage": "after-check",
+        "mode": "warn"
+      }
+    ]
+  },
+  {
+    "number": "0017",
+    "title": "Mechanical safeguards over remembered rules",
+    "file": "0017-mechanical-safeguards-over-remembered-rules.md",
+    "priority": "Core",
+    "category": "tooling",
+    "source": "Learned in project work",
+    "appliesTo": "whoever sets the rules of a project, and whoever follows them, people and agents",
+    "appliesWhen": "a project has a rule that a check could enforce",
+    "appliesWhere": "the project's hooks, scripts and tests, and the cards or rules they enforce",
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "record_yes_no",
+        "stage": "prompt",
+        "mode": "warn"
+      }
+    ]
+  },
+  {
+    "number": "0018",
+    "title": "Guards check themselves",
+    "file": "0018-guards-check-themselves.md",
+    "priority": "Core",
+    "category": "tooling",
+    "source": "Learned in project work",
+    "appliesTo": "whoever builds or updates a project's guards, and the tools that run them",
+    "appliesWhen": "a project's guards are run by hooks of a tool that can change underneath them",
+    "appliesWhere": "the start of a session, and the hooks the guards run from",
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "guard_data_protected",
+        "stage": "write",
+        "mode": "block"
+      },
+      {
+        "check": "guard_data_protected_shell",
+        "stage": "shell",
+        "mode": "block"
+      },
+      {
+        "check": "self_integrity",
+        "stage": "session-start",
+        "mode": "warn"
+      }
+    ]
   }
 ]

@@ -20,7 +20,7 @@ Act as **Sentinel** and **Orchestrator**: turn the request into a plan with a ri
 
 ## 2. Explore before sizing
 
-Do the Explorer duty yourself unless the work is clearly L; for L, start the `explorer` agent with the request, the profile and the project's rules (pasted or as files on disk), and wait for its map.
+Do the Explorer duty yourself unless the work is clearly L; for L, start the `explorer` agent with the request, the profile and the project's rules (pasted or as files on disk), and wait for its map. At L, skip the `explorer` when this session has the map already (ladder, The ladder), and say so in the plan.
 
 Either way, the map covers everything `${CLAUDE_PLUGIN_ROOT}/agents/explorer.md` lists under "Deliver a map".
 
@@ -48,6 +48,15 @@ Present the plan, answering 6W1H (card 0016), in this order:
 8. **Estimate:** rough time and usage: how many agent runs, as a whole number (ladder, Defaults) that the budget rule holds to (ladder, Budget rule), at which levels (and their models from the profile), and why each is worth its cost (rule 4).
 9. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).
 
-Then stop. Start nothing until the user confirms the plan, including the team. If the answers change the scope or size, present the revised plan and stop again.
+## 5. Record the plan
+
+Record it, then present it:
+
+1. The plan file's path is on the Dovestar reminder (`Dovestar plan file: <path>`).
+2. Write the plan as JSON (the files and owners, risk levels, reuse map, team, estimate) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
+3. Then take the snapshot of the profile: when the profile isn't on disk (a project document), save its text to a scratch file in the scratchpad or `/tmp`, again never in the plugin's data folder; run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --from <the profile file>`.
+4. Run `plan_file.py score --file <plan file>` and show its result in the Estimate (ladder, Allowance).
+
+Then stop. Start nothing until the user confirms the plan, including the team. Confirmation is the user's own bare yes (ladder, Limits that always hold), recorded by the hook; never record it yourself, and a background agent's notification never confirms. If the answers change the scope or size, write and present the revised plan and stop again.
 
 After confirmation, continue with the `run` skill.

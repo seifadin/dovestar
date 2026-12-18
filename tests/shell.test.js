@@ -1,12 +1,13 @@
-// The shared shell reading (plugin/scripts/shell_commands.py) and what both hooks build on it: the
-// release guard and the delivery gate must read every command shape alike; script files, the work
-// budget, NUL bytes, the safety nets and the hook scripts' fallbacks without python3.
+// The shared shell reading (plugin/scripts/shell_commands.py) and what both checks build on it: the
+// release guard (stage shell) and the done gate (stage delivery) must read every command shape alike;
+// script files, the work budget, NUL bytes, the safety nets and guard.sh's fallbacks without python3.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, cpSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { diskProfile, guardsJson } from './guard-helpers.js';
 
 const SCRIPTS = join(import.meta.dirname, '..', 'plugin', 'scripts');
 const PUSH = ['git', 'push'].join(' ');
@@ -24,15 +25,20 @@ function tempDir(prefix) {
 const DATA = tempDir('dovestar-shell-data-');
 mkdirSync(join(DATA, 'open-points'));
 writeFileSync(join(DATA, 'open-points', 's1.md'), '- [ ] one open point\n');
+const GUARDS = join(DATA, 'guards-fixture.json');
+writeFileSync(GUARDS, JSON.stringify(guardsJson()));
+const PROJECT = tempDir('dovestar-shell-project-');   // a profile whose Guard modes set the guards to block
+diskProfile(PROJECT);
 
-function hook(script, command, { cwd = '/nowhere', env = {}, scripts = SCRIPTS, raw } = {}) {
+function hook(stage, command, { cwd = '/nowhere', env = {}, scripts = SCRIPTS, raw } = {}) {
   const input = raw ?? JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command }, cwd });
-  return spawnSync('bash', [join(scripts, script)], {
-    input, encoding: 'utf8', env: { ...process.env, DOVESTAR_ALLOW_PUSH: '', CLAUDE_PLUGIN_DATA: DATA, ...env },
+  const r = spawnSync('bash', [join(scripts, 'guard.sh'), stage], {
+    input, encoding: 'utf8', env: { ...process.env, DOVESTAR_ALLOW_PUSH: '', CLAUDE_PLUGIN_DATA: DATA, CLAUDE_PROJECT_DIR: PROJECT, DOVESTAR_GUARDS_FILE: GUARDS, ...env },
   });
+  return { status: r.status, stderr: r.stdout + r.stderr };   // a note may arrive as context on stdout
 }
-const guard = (command, options) => hook('release-guard.sh', command, options);
-const gate = (command, options) => hook('delivery-gate.sh', command, options);
+const guard = (command, options) => hook('shell', command, options);
+const gate = (command, options) => hook('delivery', command, options);
 
 // [shape with X for the command, whether X runs]
 const PARITY = [
@@ -163,7 +169,7 @@ test('PYTHONSAFEPATH does not stop the hooks finding their modules', () => {
   assert.equal(gate(HANDOVER, { env }).status, 2);
 });
 
-test('the safety nets: details go to a capped errors.log; the guard blocks, the gate lets through', () => {
+test('the safety nets: details go to a capped errors.log; the release guard blocks, the done gate lets through', () => {
   const broken = tempDir('dovestar-broken-');
   cpSync(SCRIPTS, broken, { recursive: true });
   writeFileSync(join(broken, 'shell_commands.py'), `${readFileSync(join(SCRIPTS, 'shell_commands.py'), 'utf8')}
@@ -182,8 +188,8 @@ def simple_commands(command, cwd=None):
   assert.match(d.stderr, /RuntimeError.*errors\.log/s);
   const log = readFileSync(join(data, 'errors.log'), 'utf8');
   assert.match(log, /planted failure/);
-  assert.match(log, /release guard/);
-  assert.match(log, /delivery gate/);
+  assert.match(log, /guard shell release_guard/);
+  assert.match(log, /guard delivery/);
   writeFileSync(join(data, 'errors.log'), '\n=== old report\nx\n'.repeat(5000));   // past the cap
   gate('ls', { scripts: broken, env });
   const capped = readFileSync(join(data, 'errors.log'), 'utf8');
@@ -223,21 +229,21 @@ test('without python3 the hook scripts fall back as they say', () => {
     symlinkSync(found, join(bin, tool));
   }
   const env = { PATH: bin };
-  const run = (script, command) => spawnSync(join(bin, 'bash'), [join(SCRIPTS, script)], {
+  const run = (stage, command) => spawnSync(join(bin, 'bash'), [join(SCRIPTS, 'guard.sh'), stage], {
     input: JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command } }), encoding: 'utf8', env,
   });
-  assert.equal(run('release-guard.sh', PUSH).status, 2);
-  assert.equal(run('release-guard.sh', 'git status').status, 0);
+  assert.equal(run('shell', PUSH).status, 2);
+  assert.equal(run('shell', 'git status').status, 0);
   const noGrep = tempDir('dovestar-nogrep-');
   for (const tool of ['bash', 'cat', 'dirname']) symlinkSync(join(bin, tool), join(noGrep, tool));
-  const blind = spawnSync(join(noGrep, 'bash'), [join(SCRIPTS, 'release-guard.sh')], {
+  const blind = spawnSync(join(noGrep, 'bash'), [join(SCRIPTS, 'guard.sh'), 'shell'], {
     input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }), encoding: 'utf8', env: { PATH: noGrep },
   });
   assert.equal(blind.status, 2);   // with neither python3 nor grep, nothing can be checked: blocked
-  const d = run('delivery-gate.sh', HANDOVER);
+  const d = run('delivery', HANDOVER);
   assert.equal(d.status, 0);
   assert.match(d.stderr, /python3 is missing/);
-  const reminder = run('prompt-reminder.sh', '').stdout.trim();
+  const reminder = run('prompt', '').stdout.trim();
   const fallback = readFileSync(join(SCRIPTS, 'prompt_reminder.py'), 'utf8').match(/FALLBACK = \(([\s\S]*?)\)\n/)[1]
     .split('\n').map((part) => part.trim().replace(/^"|"$/g, '')).join('');
   assert.equal(reminder, fallback);

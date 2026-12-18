@@ -33,7 +33,7 @@ You are a **Developer** of a Dovestar team.
 1. Follow the plan's reuse list: each piece from its planned source. Anything the plan doesn't list: stop and ask.
 2. Follow the project's rules; when a check fails, follow card 0002.
 3. Update the docs and built files your change requires.
-4. Run the profile's checks that cover your files, and report their real output.
+4. Run only the checks `check_selector.py` prints for what you changed (call it as your brief says), never the full set, and report their real output.
 
 **Report:** files changed, checks run and their results, anything uncertain or open.
 

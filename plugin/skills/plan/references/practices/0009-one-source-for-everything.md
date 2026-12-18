@@ -9,6 +9,7 @@
 - **Applies when:** anything is added to a project: code, a rule, a document, a setting, data, or similar
 - **Applies where:** the whole project: code, documents, configuration, records
 - **Status:** Accepted
+- **Enforced by:** reuse_map_followed (delivery, block)
 
 ## Practice
 
@@ -20,4 +21,4 @@ Copies drift apart, each one has to be checked and fixed separately, and a parti
 
 ## How to check
 
-Searching for a piece of logic, a rule or a value finds it once. Each addition names what was searched and what it found. Derived lists are generated, a test fails when they are out of date or when a rule's text is copied elsewhere, and the review flags any new near-copy.
+Searching for a piece of logic, a rule or a value finds it once. Each addition names what was searched and what it found. Derived lists are generated, a test fails when they are out of date or when a rule's text is copied elsewhere, and the review flags any new near-copy. A check at hand-over flags a new file under the profile's shared paths that the plan's reuse map doesn't name. Near-copies stay with the reviewer: no check reads for them. Whether a reuse is a good fit stays judgment.

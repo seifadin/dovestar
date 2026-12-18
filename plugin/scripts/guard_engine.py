@@ -1,0 +1,331 @@
+"""Dovestar guard engine: the one place that runs the guards, for every stage (guard.sh <stage>).
+
+For its stage it reads the hook's JSON on stdin, guards.json (generated from the practice cards'
+Enforced-by lines), the chat's plan file and its state file, then runs the stage's checks in file order:
+
+  - a guard runs when its card is Core, or the profile says it follows that card (nothing here names a
+    card); a check that can't be overridden always runs, at block; the effective mode is the profile's Guard
+    modes line, else the card's mode for a check named in defaults' blockFromStart, else warn (decision 10: a
+    new guard warns first); a check at warn reports its finding and never denies (a stage whose event can't
+    deny is always warn);
+  - the fail-closed checks run first in a stage;
+  - a check at block that returns a finding denies the call with a 🔴 y/N question the user alone answers
+    (the next message, read by the prompt stage): a yes lets the next matching call through once; a check
+    without an override denies plainly; the first denial ends the stage;
+  - an error inside a check is a warning (details in errors.log) and lets the call through, except in a
+    fail-closed check at block, which denies; a missing guards.json falls back to the registered checks;
+  - slow work (the audit, git, a fingerprint, the version of Claude Code) is done before the lock is
+    taken, by the stage module's prefetch(ctx), and its results are handed to the checks in ctx.cache;
+  - the plan file and the state file are locked (each by its own lock, the one the command-line tools use)
+    while the engine reads, judges and writes them; a lock or a file that can't be used is a warning
+    and a fresh in-memory state, never a stop (only a fail-closed check at block stops a call);
+  - the stage's time is added to the state, and the plan and state are written back.
+
+Output: a denial goes to stderr with exit 2; notes and warnings go to the context (additionalContext for
+tool events, plain text for the others) with exit 0. `guard_engine.py --registry` prints the registered
+checks as JSON (the tests' cross-check against guards.json).
+"""
+import contextlib
+import json
+import os
+import re
+import sys
+import time
+
+import checks
+import guard_context
+import guard_state
+import plan_file
+from hook_support import base_role, locked, read_json, record_error
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OWNER = re.compile(r"(?im)^[ \t>*_#-]*Owner:[ \t]*(\S+)")
+QUESTION = ("🔴 {check}: {finding} {fix}Let this one through? (y/N)\n"
+            "Show the user this question exactly as written and stop; the user's next message decides. "
+            "Only the user can answer it.")
+
+
+def stage_entries():
+    """{stage name: its entry in stages.json}; empty when the file can't be read (the caller decides)."""
+    try:
+        return {s["name"]: s for s in read_json(os.path.join(HERE, "stages.json"), {}).get("stages", [])}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def guarded(fn, label):
+    """Run fn: (value, None), or (None, a short account of the failure) with the details in errors.log. The
+    engine's safety net: a failure here must never stop work, or let a fail-closed call through."""
+    try:
+        return fn(), None
+    except Exception as error:   # last resort, on purpose (ruff.toml says why)
+        log = record_error(label)
+        return None, f"{error.__class__.__name__}" + (f"; details: {log}" if log else "")
+
+
+def load_guards(stage, warnings):
+    """The stage's guards from guards.json. A check that can't be overridden is always among them, even when
+    the file leaves it out or can't be read: nothing but the file's own order can take it off."""
+    here = checks.stage_module(stage)
+    try:
+        data = read_json(guard_context.guards_path())
+        found = [g for g in data["guards"] if g["stage"] == stage]
+    except (OSError, ValueError, KeyError, TypeError):
+        warnings.append("guards.json can't be read, so every registered check of this stage runs at its default.")
+        return [{"check": name, "card": None, "priority": "Core", "mode": "block" if e.fail_closed else "warn"}
+                for name, e in checks.REGISTRY.items() if e.module == here]
+    named = {g["check"] for g in found}
+    for name, e in checks.REGISTRY.items():
+        if e.module == here and not e.override and name not in named:
+            found.append({"check": name, "card": None, "priority": "Core", "mode": "block"})
+            warnings.append(f"guards.json does not list {name}, which can't be overridden, so it ran anyway.")
+    return found
+
+
+def effective_mode(ctx, guard, entry):
+    """The mode a guard runs at: warn at a stage whose event can't deny; block for a check that can't be overridden;
+    else the profile's Guard modes line; with no line, the card's mode for a check listed in defaults'
+    blockFromStart (an old gate), and warn for every other (decision 10: a new guard warns first)."""
+    if not ctx.can_block:
+        return "warn"
+    if not entry.override:
+        return "block"
+    chosen = (ctx.profile.get("guardModes") or {}).get(guard["check"], {}).get("mode")
+    if chosen in ("block", "warn"):
+        return chosen
+    return guard["mode"] if guard["check"] in ctx.defaults.get("blockFromStart", []) else "warn"
+
+
+def failed_first(guards):
+    """The stage's guards, the fail-closed checks first (the file's order otherwise)."""
+    def open_one(guard):
+        entry = checks.REGISTRY.get(guard["check"])
+        return not (entry and entry.fail_closed)
+    return sorted(guards, key=open_one)
+
+
+def sentence(text):
+    return text if text.rstrip().endswith((".", "!", "?", ":")) else text.rstrip() + "."
+
+
+def ask(ctx, guard, finding, fix):
+    ctx.state["pending"] = {"check": guard["check"], "key": ctx.key(), "message": finding}
+    return QUESTION.format(check=guard["check"], finding=sentence(finding),
+                           fix=f"Suggested fix: {fix.rstrip('.')}. " if fix else "")
+
+
+def run_stage(ctx, guards, warnings, notes):
+    """The denial text, or None."""
+    practices = ctx.profile.get("practices") or {}
+    for guard in failed_first(guards):
+        name = guard["check"]
+        entry = checks.REGISTRY.get(name)
+        if entry is None:
+            warnings.append(f"the guard {name} has no function, so it did not run.")
+            continue
+        if entry.override and guard.get("priority") != "Core" and not practices.get(guard.get("card")):
+            continue
+        ctx.check_name, ctx.mode = name, effective_mode(ctx, guard, entry)
+        result, failure = guarded(lambda e=entry: e.fn(ctx), f"guard {ctx.stage} {name}")
+        if failure:
+            text = f"Dovestar {name} failed ({failure})."
+            if entry.fail_closed and ctx.mode == "block":
+                return text + " The call was denied to be safe."
+            warnings.append(text + " The call went on unchecked.")
+            continue
+        if not result:
+            continue
+        if "note" in result:
+            notes.append(result["note"])
+            continue
+        finding, fix = result["finding"], result.get("fix")
+        card = f" (card {guard['card']})" if guard.get("card") else ""
+        suffix = f" Suggested fix: {fix.rstrip('.')}." if fix else ""
+        if result.get("warn_only") or ctx.mode == "warn":
+            warnings.append(f"Dovestar {name}{card}: {sentence(finding)}{suffix}")
+            continue
+        pass_ = {"check": name, "key": ctx.key()}
+        if entry.override and pass_ in ctx.state["passes"]:
+            ctx.state["passes"].remove(pass_)
+            notes.append(f"Dovestar: {name} let this one through, as the user answered yes.")
+            continue
+        if entry.override:
+            return ask(ctx, guard, finding, fix)
+        return f"Dovestar {name}{card}: {sentence(finding)}{suffix}"
+    return None
+
+
+def bookkeep(ctx):
+    """What the engine records when a stage lets the call through."""
+    state = ctx.state
+    if ctx.stage == "agent-start":
+        role = base_role(ctx.tool_input.get("subagent_type")) or "general-purpose"
+        state["agentRuns"] += 1
+        state["agentStarts"][role] = state["agentStarts"].get(role, 0) + 1
+        prompt = ctx.tool_input.get("prompt")
+        owner = OWNER.search(prompt) if isinstance(prompt, str) else None
+        if ctx.event.get("tool_use_id") and owner:
+            state["pendingAgents"][ctx.event["tool_use_id"]] = {"owner": owner.group(1), "role": role}
+    elif ctx.stage == "write":
+        path = ctx.written_path()
+        if path and not ctx.is_free_path(path) and ctx.relpath(path) is not None:
+            state["lastEditAt"] = time.time()
+
+
+def load_plan_and_state(session, warnings):
+    plan, state = None, None
+    try:
+        plan = plan_file.load(plan_file.path_for(session))
+    except (OSError, ValueError) as error:
+        warnings.append(f"the plan file can't be read ({error.__class__.__name__}), so it was ignored.")
+    try:
+        state = guard_state.load(guard_state.path_for(session))
+    except (OSError, ValueError) as error:
+        warnings.append(f"the state file can't be read ({error.__class__.__name__}), so a new one was started.")
+        state = guard_state.fresh()
+    return plan, state
+
+
+@contextlib.contextmanager
+def held(files, warnings):
+    """Hold the lock of each file, given as (what it is, its path), in turn; one that can't be taken is a warning
+    naming the file, and the call goes on without it."""
+    with contextlib.ExitStack() as stack:
+        for label, path in files:
+            try:
+                stack.enter_context(locked(path))
+            except OSError as error:
+                warnings.append(f"the lock of the {label} ({path}) could not be taken "
+                                f"({error.__class__.__name__}), so this call went on without it.")
+        yield
+
+
+def save_quietly(writer, label, warnings):
+    try:
+        writer()
+    except OSError as error:
+        warnings.append(f"the {label} could not be saved ({error.__class__.__name__}); what this call learned is lost.")
+
+
+def make_context(entry, event, plan, state, started):
+    ctx = guard_context.Ctx(entry["name"], event, plan, state, guard_context.read_defaults())
+    ctx.guarded = guarded
+    ctx.started = started
+    ctx.can_block = entry.get("canBlock", True)
+    for given in (os.environ.get("DOVESTAR_GUARD_SECONDS"), ctx.defaults.get("stageSeconds")):
+        try:
+            ctx.budget_seconds = float(given)
+            break
+        except (TypeError, ValueError):
+            continue   # nothing readable: the budget stays 0, so the slow work is skipped
+    return ctx
+
+
+def prefetched(entry, event, started, warnings):
+    """What the stage module's prefetch(ctx) learned before the lock (the audit, git, fingerprints, the version
+    of Claude Code), as the dict the checks' ctx.cache starts from. It reads the plan and state without the
+    lock and writes nothing; the checks read them again under it."""
+    module = sys.modules.get(f"checks.{checks.stage_module(entry['name'])}")
+    fn = getattr(module, "prefetch", None)
+    if fn is None:
+        return {}
+    plan, state = load_plan_and_state(event.get("session_id"), [])
+    ctx = make_context(entry, event, plan, state or guard_state.fresh(), started)
+    _, failure = guarded(lambda: fn(ctx), f"prefetch {entry['name']}")
+    if failure:
+        warnings.append(f"Dovestar {entry['name']} could not prepare ({failure}); it is done under the lock.")
+    return {k: v for k, v in ctx.cache.items() if k != "profile"}
+
+
+def execute(entry, event, warnings):
+    """(denial or None, notes, warnings) for one stage."""
+    started = time.perf_counter()
+    stage, notes = entry["name"], []
+    checks.load(stage)
+    guards = load_guards(stage, warnings)
+    if entry.get("unlisted"):
+        guards = [g for g in guards if g["check"] in checks.REGISTRY and not checks.REGISTRY[g["check"]].override]
+    session = event.get("session_id")
+    early = prefetched(entry, event, started, warnings)
+    plan_path, state_path = plan_file.path_for(session), guard_state.path_for(session)
+    with held([("plan file", plan_path), ("state file", state_path)], warnings):
+        plan, state = load_plan_and_state(session, warnings)
+        ctx = make_context(entry, event, plan, state, started)
+        ctx.cache.update(early)
+        denial = run_stage(ctx, guards, warnings, notes)
+        if denial is None:
+            for later in ctx.after_allow:
+                later()
+            bookkeep(ctx)
+        warnings += [ctx.cache[k] for k in ("handover_error", "audit_error") if k in ctx.cache]
+        warnings += [f"Dovestar delivery: {n}" for n in ctx.cache.get("handover_notes", [])]
+        guard_state.record_time(state, stage, round((time.perf_counter() - started) * 1000))
+        save_quietly(lambda: guard_state.save(state_path, state), "state file", warnings)
+        if ctx.plan_dirty:
+            save_quietly(lambda: plan_file.save(plan_path, ctx.plan), "plan file", warnings)
+    return denial, notes, warnings
+
+
+def emit(entry, denial, notes, warnings):
+    extra = list(dict.fromkeys(w if w.startswith("Dovestar") else f"Dovestar: {w}" for w in warnings))   # each once
+    if denial:
+        sys.stderr.write("\n".join([denial, *extra]) + "\n")
+        return 2
+    text = "\n".join(notes + extra)
+    if text and entry["event"] in ("PreToolUse", "PostToolUse"):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": entry["event"], "additionalContext": text}},
+                         ensure_ascii=False))
+    elif text:
+        print(text)
+    return 0
+
+
+def main(argv):
+    if argv[1:2] == ["--registry"]:
+        print(json.dumps({n: {"module": e.module, "failClosed": e.fail_closed, "override": e.override}
+                          for n, e in checks.everything().items()}, indent=1))
+        return 0
+    name = argv[1] if len(argv) > 1 else ""
+    entry = stage_entries().get(name)
+    unlisted = entry is None
+    if unlisted:   # stages.json can't be read, or doesn't list the stage: the checks that can't be overridden still run
+        if not (name and checks.module_exists(name)):
+            sys.stderr.write("guard_engine.py: unknown stage; usage: guard_engine.py <stage>\n")
+            return 0
+        entry = {"name": name, "event": "", "failClosed": name == "shell", "canBlock": True, "unlisted": True}
+    warnings = ([f"stages.json does not list the {name} stage, so only the checks that can't be overridden ran."]
+                if unlisted else [])
+    raw = sys.stdin.read()
+    try:
+        event = json.loads(raw) if raw.strip() else None
+    except ValueError:
+        event = None
+    if not isinstance(event, dict):
+        if entry["failClosed"]:
+            sys.stderr.write("Dovestar: the hook could not read its input, so the call was blocked to be safe.\n")
+            return 2
+        if raw.strip():
+            sys.stderr.write("Dovestar: could not read the hook input; the call was let through.\n")
+        if entry["event"] in ("PreToolUse", "PostToolUse"):
+            return 0   # no tool call to judge
+        event = {}
+    denial, notes, warnings = execute(entry, event, warnings)
+    if unlisted and entry["failClosed"] and not denial:   # closed by definition: the shell stage blocks
+        denial = "Dovestar: stages.json does not name the shell stage, so the command was blocked."
+    return emit(entry, denial, notes, warnings)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except SystemExit:
+        raise
+    except Exception as error:   # the last resort: say what happened, keep the details, then fail as the stage does
+        stage = sys.argv[1] if len(sys.argv) > 1 else "?"
+        log = record_error("guard " + stage)
+        found = stage_entries()
+        closed = found[stage]["failClosed"] if stage in found else stage == "shell"
+        sys.stderr.write(f"Dovestar: the guard failed ({error.__class__.__name__})"
+                         + (f"; details: {log}" if log else "")
+                         + (", so the call was blocked to be safe.\n" if closed else "; the call went on unchecked.\n"))
+        sys.exit(2 if closed else (1 if sys.argv[1:2] == ["--registry"] else 0))

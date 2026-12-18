@@ -5,15 +5,13 @@ One file per chat (session), in the plugin's own data folder, never in a project
 One point per line: "- [ ] point" while open; "- [x] point" once it is done, decided, or set aside
 by the user. Used by prompt_reminder.py (which names the file) and delivery_gate.py (which reads it).
 """
-import hashlib
 import os
 import re
 
-from hook_support import data_folder
+from hook_support import chat_file, data_folder
 
 # An unticked box in any list style ("-", "*", "+", "1.", "1)", quoted with ">"), any indent and
 # spacing; linear, so a very long line stays fast.
-NAME_LIMIT, NAME_KEPT = 100, 80   # file names have a length limit; long ids keep a digest
 OPEN = re.compile(r"[ \t>]*(?:[-*+]|\d+[.)])[ \t]*\[[ \t]?\]")
 
 
@@ -22,11 +20,7 @@ def folder():
 
 
 def path_for(session_id):
-    name = session_id if isinstance(session_id, str) and session_id.strip(".") else "unknown-session"
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)
-    if len(safe) > NAME_LIMIT:
-        safe = safe[:NAME_KEPT] + "-" + hashlib.sha256(name.encode()).hexdigest()[:16]
-    return os.path.join(folder(), safe + ".md")
+    return chat_file(folder(), session_id, ".md")
 
 
 def open_points(session_id):

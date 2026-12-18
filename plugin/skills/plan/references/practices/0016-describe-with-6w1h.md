@@ -9,6 +9,9 @@
 - **Applies when:** anything is written for others to act on: work, a card, a brief, a plan, a handoff, a request, or similar
 - **Applies where:** wherever such things are written: the conversation, the repository, briefs and records
 - **Status:** Accepted
+- **Enforced by:** one_owner_per_file (write, block)
+- **Enforced by:** brief_6w1h (agent-start, block)
+- **Enforced by:** record_agent_owner (after-check, warn)
 
 ## Practice
 
@@ -20,4 +23,4 @@ A description that leaves a question out is filled in by each reader's guess, di
 
 ## How to check
 
-Cards, briefs, plans and handoffs answer each question that applies, once; any question left unanswered is on the open-points list.
+Cards, briefs, plans and handoffs answer each question that applies, once; any question left unanswered is on the open-points list. A check before each write blocks an edit to a file another part owns, and a check before an agent starts blocks a brief that leaves out a question that applies, or its paths. Whether an answer is a good one stays judgment.

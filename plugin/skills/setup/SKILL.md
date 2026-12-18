@@ -22,15 +22,18 @@ If one exists, read it, show a short summary, and ask only what the user wants t
 Ask these questions in one round (use the question tool where available). Skip any the project's own docs already answer, and point to those docs instead of copying them.
 
 1. **Rules:** where does the project keep its working rules (a document and section, or "none")?
-2. **Checks:** which commands build and test it, and which must pass before work is delivered?
+2. **Checks:** which commands build and test it, and which must pass before work is delivered? Then which of them cover which paths (Checks by path), so that building runs only the commands for what changed and the full set runs once at delivery.
 3. **Delivery:** how does finished work reach the user (a patch file, a branch, changes left in the working copy) and who commits and pushes? Should the exact commit command be rehearsed against the project's own commit hook first?
-4. **User interface:** does the project have one? If yes, how is a before/after comparison done (a script, screenshots), and which locales and text directions must be checked?
+4. **User interface:** does the project have one? If yes, how is a before/after comparison done (a script, screenshots), which locales and text directions must be checked, and which paths hold the interface (they trigger the comparison at delivery)?
 5. **Extra audit checks:** anything a script should always flag in a diff (for example new allow-list entries, edits to generated files, loosened tests)? Collect them as `label | regular expression | file glob` lines.
 6. **Caps:** any change from the ladder's Defaults (the rows changed in Caps).
 7. **Log:** where the sprint log lives, if not the ladder's Defaults.
-8. **Accepted warnings, delivery tools and commands:** which warnings from the project's checks are accepted, and why; which tools beyond the defaults (sending files, publishing artifacts, writing project documents, writing to GitHub) and which shell commands beyond the defaults (listed in the plugin README, Hooks) hand work over in this project. The delivery gate reads extra tools and commands only from `.dovestar/profile.md` on disk.
+8. **Accepted warnings, delivery tools and commands:** which warnings from the project's checks are accepted, and why; which tools beyond the defaults (sending files, publishing artifacts, writing project documents, writing to GitHub) and which shell commands beyond the defaults (listed in the plugin README, Hooks) hand work over in this project. The guards read them from the plan file's profile snapshot, or from `.dovestar/profile.md` on disk when there is no snapshot.
 9. **Ready and Done:** what must hold before work starts (DoR) and before it is handed over (DoD), beyond what card 0014 asks of every project.
 10. **Models:** run the Models step (`references/model-levels.md`): which vendor's models the host runs agents on, read from the vendor's pages by two readers, and confirmed by the user row by row.
+11. **Other projects:** the names of any other projects the user works on, so that their names never enter this one (card 0007). A public repository keeps them out of the profile, in `.git/info/dovestar-blocked-names` (one per line).
+12. **Shared paths:** which files and folders other work builds on, so that a copy of one is flagged (card 0009): globs, one per line.
+13. **Guard modes:** none to ask; a guard with no line warns first (ladder, Guards), and the `log` skill records each switch.
 
 ## Write the profile
 
@@ -53,17 +56,29 @@ Use this shape, pointing to the project's own docs wherever they already hold th
 ## Checks
 <commands; which must pass before delivery>
 
+## Checks by path
+<one "- `glob`: `command`, `command`" line per group of paths, `*` for every file; each command wholly in backticks, with `{files}` where the command takes the changed files that match>
+
 ## Delivery
 <how work reaches the user; who commits and pushes; commit rehearsal yes/no and how>
 
 ## User interface
-<yes/no; how to compare before and after; locales and text directions to check>
+<"None", or: how to compare before and after; locales and text directions to check; and one "- `glob`" line per interface path>
+
+## Other projects
+<names of other projects, one per "- " line, or "none"; leave the section out where the names go in `.git/info/dovestar-blocked-names`>
+
+## Shared paths
+<one "- `glob`" line per shared path, or "none">
 
 ## Extra audit checks
 <label | regex | glob, one per line, or "none">
 
 ## Practices
-<cards adopted or declined, with a line on why; another library's address, if any>
+<one "- NNNN: followed" or "- NNNN: not followed" line per card, with a line on why; another library's address, if any>
+
+## Guard modes
+<optional; one line per guard whose mode the project sets: "- check_name: block" or "- check_name: warn, N sprints left">
 
 ## Accepted warnings
 <warnings the project's checks print that are accepted, each with its reason; or "none">
@@ -83,8 +98,8 @@ Use this shape, pointing to the project's own docs wherever they already hold th
 ## Sprint log
 <the table below; or, where the project keeps the log elsewhere, one line naming where>
 
-| Date | Work | Size | Team | Estimate → actual | Misses | Note |
-|---|---|---|---|---|---|---|
+| Date | Work | Size | Team | Estimate → actual | Checks | Misses | Note |
+|---|---|---|---|---|---|---|---|
 ```
 
 Show the profile to the user before saving it. Save only after they confirm.
@@ -96,4 +111,4 @@ After the profile is saved (and whenever the user asks "is this project ready"),
 1. Every Core card: does the project follow it? Look for the evidence each card's "How to check" names.
 2. The library's Recommended and Situational cards that match this project (`practices.md`, Using it).
 
-Report a short table: card, followed or not, evidence or what adopting it would take. Suggest; adopt nothing. Record the user's decisions in the profile's Practices section.
+Report a short table: card, followed or not, evidence or what adopting it would take. Suggest; adopt nothing. Record the user's decisions in the profile's Practices section, one `- NNNN: followed` or `- NNNN: not followed` line per card.

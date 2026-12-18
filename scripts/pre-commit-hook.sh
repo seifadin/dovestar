@@ -2,9 +2,10 @@
 # scripts/pre-commit-hook.sh — runs on every `git commit` (installed once per clone,
 # docs/CONTRIBUTING.md). Each check below stops the commit when it fails; fix and commit again.
 #   1. Names of other projects (scripts/check-names.sh).
-#   2. A staged file under docs/adr, practices or the bundle: the indexes and the plugin's bundled Core cards
-#      are written (scripts/records.js) and added to this commit; unstaged or untracked edits to
-#      records or cards, or a record it can't read, stop it.
+#   2. A staged file under docs/adr, practices or the bundle, or the ladder, the guards file or the data
+#      files the generator reads: the indexes, the plugin's bundled Core cards, the guards file and the
+#      ladder's generated tables are written (scripts/records.js) and added to this commit; unstaged or
+#      untracked edits to records, cards or those files, or a record it can't read, stop it.
 #   3. A staged .md file: markdownlint over the hand-written Markdown, and the in-repo link check.
 #   4. A staged plugin/, tests/ or scripts/ file: the tests (npm test), so a broken plugin is never
 #      committed.
@@ -31,9 +32,11 @@ fi
 bash scripts/check-names.sh
 
 # Deletions count here too: removing a record or card changes its index.
-if printf '%s\n' "${STAGED}" | grep -qE '^(docs/adr/|practices/|plugin/skills/plan/references/practices/)'; then
+LADDER=plugin/skills/plan/references/ladder.md
+GUARDS=plugin/scripts/guards.json
+if printf '%s\n' "${STAGED}" | grep -qE "^(docs/adr/|practices/|plugin/skills/plan/references/practices/|${LADDER}$|${GUARDS}$|plugin/scripts/(stages|defaults)\.json$)"; then
   # The generated files are written from the working tree: it must match what is staged.
-  RECORDS=(docs/adr practices plugin/skills/plan/references/practices)
+  RECORDS=(docs/adr practices plugin/skills/plan/references/practices "${LADDER}" "${GUARDS}" plugin/scripts/stages.json plugin/scripts/defaults.json)
   UNTRACKED=$(git ls-files --others -- "${RECORDS[@]}")   # ignored files too: records.js reads every card
   # A file git is told not to look at (assume-unchanged, skip-worktree) would hide its edits from git diff.
   FLAGS=$(git ls-files -v -- "${RECORDS[@]}")
@@ -66,6 +69,10 @@ if printf '%s\n' "${STAGED}" | grep -qE '^(docs/adr/|practices/|plugin/skills/pl
   fi
   git add docs/adr/README.md practices/README.md practices/index.json
   git add -A plugin/skills/plan/references/practices
+  # The ladder and the guards file are written too; a repository without them has nothing to add.
+  for GENERATED in "${LADDER}" "${GUARDS}"; do
+    if [[ -e "${GENERATED}" ]]; then git add -- "${GENERATED}"; fi
+  done
   echo "✓ Indexes and bundled cards written and added."
 fi
 

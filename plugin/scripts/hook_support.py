@@ -5,7 +5,11 @@ The data folder is $CLAUDE_PLUGIN_DATA (or ~/.dovestar without it), never a proj
 repository. errors.log holds the most recent full error reports, at most LOG_LIMIT bytes: the
 oldest reports are dropped first.
 """
+import contextlib
+import hashlib
+import json
 import os
+import re
 import time
 import traceback
 
@@ -16,6 +20,8 @@ except ImportError:   # Windows: no file locks here, and hooks rarely run side b
 
 LOG_LIMIT = 64 * 1024
 SEPARATOR = "\n=== "
+NAME_LIMIT, NAME_KEPT = 100, 80   # file names have a length limit; long chat ids keep a digest
+GIT = ["git", "-c", "core.quotePath=false"]   # git as every script calls it: names are not \-escaped
 
 
 def data_folder():
@@ -42,6 +48,12 @@ def record_error(hook):
     return path
 
 
+def base_role(name):
+    """A role name without its plugin prefix: the Agent tool names a plugin's agent `dovestar:reviewer`. Anything
+    that is not a text is returned as it is."""
+    return name.rsplit(":", 1)[-1] if isinstance(name, str) else name
+
+
 def trimmed(text):
     """At most LOG_LIMIT bytes: whole reports dropped from the oldest, then a cut if one alone is longer."""
     while len(text.encode("utf-8")) > LOG_LIMIT and SEPARATOR in text[len(SEPARATOR):]:
@@ -52,3 +64,65 @@ def trimmed(text):
 def lock(f):
     if fcntl is not None:
         fcntl.flock(f, fcntl.LOCK_EX)
+
+
+def chat_file(folder, session_id, ext):
+    """The per-chat file for a session id inside folder: the id made safe as a file name, a long id cut
+    to a digest, a missing or odd id a shared "unknown-session"."""
+    name = session_id if isinstance(session_id, str) and session_id.strip(".") else "unknown-session"
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)
+    if len(safe) > NAME_LIMIT:
+        safe = safe[:NAME_KEPT] + "-" + hashlib.sha256(name.encode()).hexdigest()[:16]
+    return os.path.join(folder, safe + ext)
+
+
+def read_json(path, default=None):
+    """The JSON in a file; default when the file doesn't exist. Raises ValueError for text that isn't
+    JSON and OSError when the file can't be read."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def write_json(path, data):
+    """Write JSON through a temporary file, so a reader never sees half a file."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    temporary = f"{path}.{os.getpid()}.tmp"
+    with open(temporary, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+        f.write("\n")
+    os.replace(temporary, path)
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Hold an exclusive lock for path (a sibling .lock file) while the caller reads and rewrites it."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path + ".lock", "a", encoding="utf-8") as f:
+        lock(f)
+        yield
+
+
+def glob_regex(glob):
+    """A glob as a regular expression: ** crosses folders, * and ? stay inside one; a glob without a
+    slash matches in any folder (by file name)."""
+    out, i = "", 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif glob.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif glob[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif glob[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(glob[i]), i + 1
+    return ("" if "/" in glob else "(?:.*/)?") + out
+
+
+def glob_match(glob, path):
+    """Whether a project-relative path matches a glob ("*" alone matches every file)."""
+    return glob.strip() == "*" or re.fullmatch(glob_regex(glob.strip()), path) is not None

@@ -26,10 +26,10 @@ Save `handoff.md` next to the profile (the project's docs, or `.dovestar/handoff
 # Handoff — <work> — <date and time>
 
 ## Confirmed plan
-<scope, size, team, files by owner — or a pointer to where the plan is>
+<scope, size, team, files by owner — or a pointer to where the plan is, such as this chat's plan file>
 
 ## Done
-<what is finished and checked, with commit or patch names>
+<what is finished and checked, with commit or patch names; the counts the `log` skill reads from `guard_state.py summary`>
 
 ## In progress
 <each agent or task, its state, what's left>
@@ -41,8 +41,8 @@ Save `handoff.md` next to the profile (the project's docs, or `.dovestar/handoff
 <the single next action>
 ```
 
-Tell the user the handoff is written and that a fresh session can continue with "resume from the handoff".
+The plan file keeps the confirmed plan, and the pre-compaction hook keeps a snapshot of the open points, decisions and paths when this session's context is compacted; the handoff stays the way to continue in a fresh session. Tell the user the handoff is written and that a fresh session can continue with "resume from the handoff".
 
 ## Resume
 
-Read the profile, the project's rules and the handoff. Restate the next step in one line, copy the handoff's open points into this session's open-points list, confirm with the user if any needs an answer, and continue with the `run` skill (or `plan`, if the plan isn't confirmed yet). Delete the handoff once the work is delivered.
+Read the profile, the project's rules and the handoff. Restate the next step in one line, copy the handoff's open points into this session's open-points list, confirm with the user if any needs an answer, and continue with the `run` skill (or `plan`, if the plan isn't confirmed yet: a fresh chat has a new plan file, so the plan is confirmed again there, by the user's own message). Delete the handoff once the work is delivered.

@@ -7,6 +7,7 @@
 - **Applies when:** a project makes design or process decisions that later work must respect
 - **Applies where:** the project's decision records
 - **Status:** Accepted
+- **Enforced by:** records_linked (delivery, block)
 
 ## Practice
 
@@ -18,4 +19,4 @@ Without the why, a later change undoes a decision for a reason that was already 
 
 ## How to check
 
-The repository has a folder of numbered records and an index generated from them.
+The repository has a folder of numbered records and an index generated from them. A check at hand-over flags a changed record that names none of the other changed files that aren't records; it can't tell that a change needed a record and has none. Whether a decision is worth a record stays judgment.

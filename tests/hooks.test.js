@@ -1,24 +1,16 @@
-// The working hooks: the reminder on every message, and the delivery gate on open points
-// (plugin/scripts/prompt_reminder.py, delivery_gate.py). Each rule has a planted case it must
-// catch and one it must let through (practice 0003).
+// The working hooks, run through the guard engine: the reminder on every message (stage prompt) and the
+// done gate on open points (stage delivery; plugin/scripts/prompt_reminder.py, delivery_gate.py,
+// checks/). Each rule has a planted case it must catch and one it must let through (practice 0003).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, mkdirSync, existsSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-
-const SCRIPTS = join(import.meta.dirname, '..', 'plugin', 'scripts');
+import { SCRIPTS, diskProfile, makeWorld, run } from './guard-helpers.js';
 
 const made = [];
 after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
 
-function env() {
-  const data = mkdtempSync(join(tmpdir(), 'dovestar-data-'));
-  const project = mkdtempSync(join(tmpdir(), 'dovestar-project-'));
-  made.push(data, project);
-  return { data, project, vars: { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1', CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: project } };
-}
+const env = () => makeWorld(made);
 const points = (e, session, text) => {
   mkdirSync(join(e.data, 'open-points'), { recursive: true });
   writeFileSync(join(e.data, 'open-points', `${session}.md`), text);
@@ -30,10 +22,10 @@ function openEnv() {
   return e;
 }
 function gate(e, input, { shim = false } = {}) {
-  const raw = typeof input === 'string' ? input : JSON.stringify(input);
-  const [cmd, args] = shim ? ['bash', [join(SCRIPTS, 'delivery-gate.sh')]] : ['python3', [join(SCRIPTS, 'delivery_gate.py')]];
-  return spawnSync(cmd, args, { input: raw, env: e.vars, encoding: 'utf8' });
+  const r = run(e, 'delivery', {}, { shell: shim, raw: typeof input === 'string' ? input : JSON.stringify(input) });
+  return { status: r.status, stderr: r.all, stdout: r.out };
 }
+const remind = (e, input, raw) => run(e, 'prompt', input, { raw });
 const call = (tool, extra = {}) => ({ session_id: 's1', tool_name: tool, tool_input: {}, cwd: '/nowhere', ...extra });
 
 test('gate: an open point blocks handing work over, and names the point', () => {
@@ -79,8 +71,7 @@ test('gate: each chat has its own list', () => {
 test("gate: a project's profile adds its own delivery tools", () => {
   const e = env();
   points(e, 's1', '- [ ] open\n');
-  mkdirSync(join(e.project, '.dovestar'));
-  writeFileSync(join(e.project, '.dovestar', 'profile.md'), '# Profile\n\n## Delivery tools\n- `mcp__drive__upload_file`\n\n## Caps\n- nothing\n');
+  diskProfile(e.project, '# Profile\n\n## Delivery tools\n- `mcp__drive__upload_file`\n\n## Caps\n- nothing\n');
   assert.equal(gate(e, call('mcp__drive__upload_file')).status, 2);
   assert.equal(gate(e, call('mcp__drive__read_file')).status, 0);
 });
@@ -94,23 +85,34 @@ test('gate: unreadable input passes with a note, and the shim runs the gate', ()
   assert.equal(gate(e, call('SendUserFile'), { shim: true }).status, 2);
 });
 
-test("reminder: names this chat's open-points file, lists what's open, never blocks", () => {
+test("reminder: names this chat's open-points, plan and state files, lists what's open, never blocks", () => {
   const e = env();
   points(e, 's9', '- [ ] pick the icon\n- [x] done\n');
-  const r = spawnSync('bash', [join(SCRIPTS, 'prompt-reminder.sh')], { input: JSON.stringify({ session_id: 's9', prompt: 'hi' }), env: e.vars, encoding: 'utf8' });
+  const r = remind(e, { session_id: 's9', prompt: 'hi' });
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /Scope: … · Not: … · Stop: …/);
-  assert.ok(r.stdout.includes(join(e.data, 'open-points', 's9.md')));
-  assert.match(r.stdout, /Open now \(1\): pick the icon/);
+  assert.match(r.out, /• Scope: <what will be done>\n• Not: <what won't be done>\n• Stop: <where the work stops>/);
+  assert.ok(r.out.includes(join(e.data, 'open-points', 's9.md')));
+  assert.match(r.out, /Open now \(1\): pick the icon/);
+  const lines = r.out.split('\n');
+  const plan = lines.findIndex((l) => l === `Dovestar plan file: ${join(e.data, 'plans', 's9.json')}`);
+  assert.ok(plan > 0, r.out);
+  assert.equal(lines[plan + 1], `Dovestar state file: ${join(e.data, 'state', 's9.json')}`);
   const fresh = env();
-  const bad = spawnSync('bash', [join(SCRIPTS, 'prompt-reminder.sh')], { input: 'not json', env: fresh.vars, encoding: 'utf8' });
+  const bad = remind(fresh, {}, 'not json');
   assert.equal(bad.status, 0);
-  assert.match(bad.stdout, /Scope:/);
+  assert.match(bad.out, /Scope:/);
+});
+
+test('reminder: the scope line is three lines, in order, each with a bullet', () => {
+  const r = remind(env(), { session_id: 'x' });
+  const at = r.out.split('\n').findIndex((l) => l.startsWith('• Scope: '));
+  const three = r.out.split('\n').slice(at, at + 3);
+  assert.deepEqual(three.map((l) => l.split(':')[0]), ['• Scope', '• Not', '• Stop']);
 });
 
 test('reminder: creates the open-points folder for a new chat', () => {
   const e = env();
-  spawnSync('bash', [join(SCRIPTS, 'prompt-reminder.sh')], { input: JSON.stringify({ session_id: 'new' }), env: e.vars, encoding: 'utf8' });
+  remind(e, { session_id: 'new' });
   assert.ok(existsSync(join(e.data, 'open-points')));
 });
 
@@ -176,8 +178,7 @@ test('gate: odd input never crashes; malformed project writes are still gated', 
 
 test("gate: a bad pattern in the profile is reported, not silently dropped", () => {
   const e = openEnv();   // with nothing open the profile isn't read at all
-  mkdirSync(join(e.project, '.dovestar'));
-  writeFileSync(join(e.project, '.dovestar', 'profile.md'), Buffer.concat([Buffer.from('## Delivery tools\n- Foo(\n'), Buffer.from([0xff, 0x0a])]));
+  diskProfile(e.project, Buffer.concat([Buffer.from('## Delivery tools\n- Foo(\n'), Buffer.from([0xff, 0x0a])]));
   const r = gate(e, call('Read'));
   assert.equal(r.status, 0);
   assert.match(r.stderr, /isn't a valid pattern/);
@@ -358,7 +359,7 @@ test('gate: GraphQL from shell expansions, arithmetic, find -exec, parallel, pro
   }
 });
 
-test('gate: with nothing open, no command is even parsed', () => {
+test('gate: with nothing open, a hostile command is cut off quickly', () => {
   const e = env();
   const started = Date.now();
   assert.equal(gate(e, shell(`${'"$('.repeat(70000)}`)).status, 0);
@@ -367,8 +368,7 @@ test('gate: with nothing open, no command is even parsed', () => {
 
 test('gate: a "none" line in the profile adds nothing', () => {
   const e = openEnv();
-  mkdirSync(join(e.project, '.dovestar'), { recursive: true });
-  writeFileSync(join(e.project, '.dovestar', 'profile.md'), '## Delivery commands\n- none\n\n## Delivery tools\n- None.\n');
+  diskProfile(e.project, '## Delivery commands\n- none\n\n## Delivery tools\n- None.\n');
   assert.equal(gate(e, shell('ls none-such')).status, 0);
   assert.equal(gate(e, call('None')).status, 0);
 });
@@ -382,8 +382,7 @@ test('gate: shell hand-overs pass when nothing is open', () => {
 
 test('gate: the profile adds delivery commands, and a bad pattern is reported', () => {
   const e = openEnv();
-  mkdirSync(join(e.project, '.dovestar'), { recursive: true });
-  writeFileSync(join(e.project, '.dovestar', 'profile.md'),
+  diskProfile(e.project,
     '## Delivery tools\n- none\n\n## Delivery commands\n- `\\bnetlify\\s+deploy\\b`\n- (unclosed\n\n## Caps\n');
   assert.equal(gate(e, shell('npx netlify deploy --prod')).status, 2);
   const r = gate(e, shell('npm test'));
@@ -424,9 +423,9 @@ test('no safety net fired during any of these runs', () => {
   }
 });
 
-test("reminder: the shell fallback prints the same line as the python fallback", () => {
+test('reminder: the shell fallback prints the same line as the python fallback', () => {
   const py = readFileSync(join(SCRIPTS, 'prompt_reminder.py'), 'utf8').match(/FALLBACK = \(([\s\S]*?)\)\n/)[1];
   const line = [...py.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('');
-  const sh = readFileSync(join(SCRIPTS, 'prompt-reminder.sh'), 'utf8');
-  assert.ok(sh.includes(`echo "${line}"`), line);
+  const sh = readFileSync(join(SCRIPTS, 'guard.sh'), 'utf8');
+  assert.ok(sh.includes(`FALLBACK="${line}"`), line);
 });

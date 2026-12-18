@@ -12,14 +12,19 @@ Make the ladder fit this project over time.
 
 Add one row to the profile's Sprint log table, or to the log its Sprint log section names (its columns: the `setup` skill's profile shape).
 
-If the profile's table has no Misses column yet (a profile written before 0.3.0), add it, with an empty cell in the older rows, and show the new header with the row.
+If the profile's table has no Misses column yet (a profile written before 0.3.0), or no Checks column (before 0.3.5), add it, with an empty cell in the older rows, and show the new header with the row.
 
 - **Team:** the agents used, with models.
-- **Misses:** each slip that reached the user, in a few words: work done beyond the agreed scope, a point taken as settled that wasn't, a check's warning missed, a wrong reading of an instruction; "none" if none. The learning loop reads these across sprints.
+- **Checks:** check runs, re-check rounds and hook time, from `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/guard_state.py" summary --file <state file>` (the `Dovestar state file` line of the reminder, as the `run` skill says); it also gives the Misses recorded for the sprint.
+- **Misses:** the entries from the summary, and each other slip that reached the user, in a few words: work done beyond the agreed scope, a point taken as settled that wasn't, a check's warning missed, a wrong reading of an instruction; "none" if none. The learning loop reads these across sprints.
 - **Estimate → actual:** time, and usage where the product shows it (for example a usage page per thread or session); otherwise "n/a".
 - **Note:** one line: what slowed it down or what was wasted (a late question, an idle agent, a repeated check).
 
 Show the row to the user before saving.
+
+## Guard modes
+
+For each blocking guard in the profile's Guard modes section, count a sprint off its warn period (`<N> sprints left`). When a guard has none left, ask the user whether to switch it to block, or to give it more sprints, one guard at a time (ladder, Guards). Record each answer in that section after their yes.
 
 ## Tune
 
@@ -27,7 +32,7 @@ After every few sprints (or when a sprint clearly missed), compare the rows:
 
 - Work sized M that a single developer finished quickly, repeatedly: propose a higher threshold for M.
 - Work sized S where the review found many problems: propose sizing similar work as M.
-- Questions found after "proceed": propose a sharper Explorer step for that kind of work.
+- Questions found after the plan was confirmed: propose a sharper Explorer step for that kind of work.
 - The same kind of miss twice: propose a rule, a check or a hook that would catch it, and a generic card if it holds for any project.
 
 Propose each change as a short before/after for the profile's Caps or a note in its Rules pointer. Change nothing until the user confirms.

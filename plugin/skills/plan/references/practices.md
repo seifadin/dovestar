@@ -12,7 +12,7 @@ The plugin carries no list of the library's cards. It knows the library exists, 
 
 ## The library
 
-- **Index:** `https://raw.githubusercontent.com/seifadin/dovestar/stable/practices/index.json`, a list of cards, each with its `number`, `title` and `file`, and the card format's fields (below) in camelCase.
+- **Index:** `https://raw.githubusercontent.com/seifadin/dovestar/stable/practices/index.json`, a list of cards, each with its `number`, `title` and `file`, and the card format's fields (below) in camelCase; `enforcedBy` lists a card's guards as `check`, `stage` and `mode`, and is empty for a card that says `none (judgment)`.
 - **A card:** the same address with `index.json` replaced by the card's `file`.
 - A project may name another library in its profile (a fork, a company's own); use that address instead.
 
@@ -42,6 +42,8 @@ A card answers 6W1H (card 0016), in these fields and sections:
 - **Applies when:** …
 - **Applies where:** …
 - **Status:** Proposed | Accepted | Retired
+- **Enforced by:** <check> (<stage>, block | warn)   (one line for each guard; a stage is one in `scripts/stages.json`)
+- **Enforced by:** none (judgment)   (instead, when no check can enforce the card)
 
 ## Practice
 

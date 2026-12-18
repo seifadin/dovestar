@@ -9,6 +9,7 @@
 - **Applies when:** a project has checks that must pass before work is shared
 - **Applies where:** the repository, on commit and push
 - **Status:** Accepted
+- **Enforced by:** hooks_wired (session-start, warn)
 
 ## Practice
 
@@ -20,4 +21,4 @@ Checks run by hand are forgotten under pressure, and checks run only in a remote
 
 ## How to check
 
-The repository holds its hook scripts and documents how to install them; making a change that breaks a check and committing it is stopped.
+The repository holds its hook scripts and documents how to install them; making a change that breaks a check and committing it is stopped. A hook warns, at the start of a session, when the repository has no hooks installed. That the checks themselves are the right ones stays judgment.

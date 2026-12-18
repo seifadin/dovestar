@@ -1,8 +1,8 @@
 ---
 name: run
 description: >
-  This skill should be used after the user confirms a Dovestar plan ("proceed", "go ahead",
-  "run the plan"), or when the user asks to "run the team" or "start the sprint". It runs the
+  This skill should be used after the user confirms a Dovestar plan with a bare yes (the ladder's
+  Limits name the words), or when the user asks to "run the team" or "start the sprint". It runs the
   confirmed team, enforces the limits, forces the final audit and delivers the work the way the
   project profile says.
 ---
@@ -11,21 +11,23 @@ Act as **Sentinel** and **Orchestrator** for the confirmed plan. Follow `${CLAUD
 
 ## 1. Before starting
 
-- Confirm there is a plan the user confirmed in this session or in a handoff. If not, run the `plan` skill instead.
+- Confirm there is a plan the user confirmed in this session or in a handoff: the plan file (the path is on the Dovestar reminder) says `confirmed`. If not, run the `plan` skill instead.
 - Re-read the profile's Ready, Done, Checks, Delivery and Caps, and start only when its Ready checklist is met (card 0014). A profile written before 0.3.2 has no Ready or Done section yet: card 0014's minimum applies, and offer to add them.
-- Prepare what every brief carries (ladder, Paths): the profile and rules the agent needs, pasted or written to a file in the working folder; the absolute paths of the ladder, of `practices.md` beside it and of `scripts/audit.sh` (the plugin folder, resolved now); and the profile's extra audit checks written to a file, one per line.
+- Prepare what every brief carries (ladder, Paths): the profile and rules the agent needs, pasted or written to a file in the working folder; the absolute paths of the ladder, of `practices.md` beside it, of `scripts/audit.sh` and of `scripts/check_selector.py` (the plugin folder, resolved now); and the profile's extra audit checks written to a file, one per line.
 - Note the start time; keep a short progress list (task list where available) so the user can follow without reading the details.
 - Start every agent, at any step and from any skill, on its level's model: the start value in the profile's Models section (ladder, Model levels), since agent files name no model. With no Models section yet, run the `setup` skill's Models step first; its second reader is started as that step says. If the host refuses a start value, or an agent comes back on another model than the one passed (the user's settings may force one model for every agent, for example `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`), tell the user before going on.
 - Put the plan's open questions and every point the user raised on the open-points list (ladder, Ready and Done), and keep it to the end as card 0014 says.
 
 ## 2. Build
 
-- Start each `developer` agent, in the background where possible, with: the plan, its own files (and that it may touch no others), the rules it needs, the reuse list, and the profile's checks to run before reporting.
+- Start each `developer` agent, in the background where possible, with: an `Owner: <name>` line (the guards link its writes to its part of the plan), the plan, its own files (and that it may touch no others), the rules it needs, the reuse list, and how to find its checks: `check_selector.py` prints those for what it changed (ladder, Checks by risk).
 - Do the Developer duty yourself whenever the plan says so (XS–M, rule 4), under the same rules.
 - At L, follow the `orchestrator`'s dispatch list: start what it lists, in its order, and send each finished report back to it to merge; you keep the stall rule and every decision for the user.
 - Run independent agents in parallel, never more than the profile's cap at once.
 
-Apply the stall rule (ladder, Stall rule) and the budget rule (ladder, Budget rule) throughout.
+Apply the stall rule (ladder, Stall rule) and the budget rule (ladder, Budget rule) throughout. The plan file's state moves forward only, through `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" state --file <plan file> --to building|checking|delivering`: `building` when the first agent or write starts after confirmation (the hook does it), `checking` when the developers report, `delivering` before section 4. `<state file>` below is the path the reminder prints as `Dovestar state file: <path>`.
+
+**A subagent's 🔴 question:** the agent stops and reports the question as the hook wrote it. Show it to the user exactly as written, and stop. Only the user's own bare yes answers it (ladder, Guards); a background agent's notification does not. After the yes, retry the blocked action yourself, or restart the agent.
 
 **Plan changes:** when an agent reports that the plan doesn't fit (a file it doesn't own, a source that doesn't work, a new question), stop that part and bring it to the user. Never improvise a new direction.
 
@@ -43,11 +45,11 @@ Every check is judged as card 0012 says.
 
 Check each finding before acting on it. Send a confirmed finding to the developer that owns the file; a fix that changes the plan goes to the user first.
 
-After fixes, re-check as the ladder's Checks by risk says.
+While building and in fix rounds, run only the commands `check_selector.py` prints for what changed; never the full set before delivery. After fixes, re-check as the ladder's Checks by risk says, and run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/guard_state.py" round --file <state file>` after each fix round.
 
 ## 4. Forced final audit
 
-Before anything reaches the user, always:
+Before anything reaches the user, always record the sprint's Misses (reuse-map misses, slips, or none): `guard_state.py miss --file <state file> --text "..."` or `miss --none`; the delivery guard asks for it. Then:
 
 1. Run `bash <plugin folder>/scripts/audit.sh --base <base-ref> --plan <file listing the planned paths> --extra <file of the profile's extra checks>` in the repository.
 2. At L, start the `auditor` now, last, with the script's output, the diff and the plan.
@@ -57,7 +59,7 @@ Never skip this step, and never deliver while a finding is unexplained.
 
 ## 5. Deliver
 
-Deliver only when the profile's Done checklist is met and nothing is open (card 0014); the delivery gate blocks it while a point is open. Deliver exactly as the profile's Delivery says (a patch, a branch, or changes left in place). When the profile asks for a commit rehearsal, run the exact commit command against the project's own commit hook in a throwaway copy, without pushing, and fix the message until it passes.
+Deliver only when the profile's Done checklist is met and nothing is open (card 0014); the delivery guards block it otherwise. Here, once, comes the whole of the profile's Checks, in the commit rehearsal (`check_selector.py --full` prints it). Deliver exactly as the profile's Delivery says (a patch, a branch, or changes left in place). When the profile asks for a commit rehearsal, run the exact commit command against the project's own commit hook in a throwaway copy, without pushing, and fix the message until it passes.
 
 The user commits, pushes and releases (ladder, Agents never commit, push or release).
 

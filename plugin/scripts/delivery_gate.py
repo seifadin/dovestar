@@ -1,24 +1,18 @@
-"""Dovestar delivery gate (PreToolUse, every tool): blocks handing work over while this chat's
-open-points list still has open points (Ready and Done). Exit 2 with the reason blocks the tool.
+"""Dovestar hand-over reading (the delivery stage's first step): does this tool call hand work over?
 
-It reads the open-points list first: with nothing open, no tool is even judged. Handing over means
-a tool that sends work out of the session, or a shell command that does the same; the plugin
-README (Hooks) lists both, and a project adds its own under "## Delivery tools" and
-"## Delivery commands" in .dovestar/profile.md (one name or regular expression per "- " line).
-Shell commands are read by shell_commands.py, which says what it can and can't read.
+Handing over means a tool that sends work out of the session, or a shell command that does the
+same; the plugin README (Hooks) lists both, and a project adds its own under "## Delivery tools" and
+"## Delivery commands" in its profile (one name or regular expression per "- " line). The checks of
+the delivery stage (checks/delivery.py) run only when delivery_reason says so. Shell commands are read
+by shell_commands.py, which says what it can and can't read.
 
-Every other tool passes untouched. Input it can't read, or a command it can't read, passes too,
-with a note: a gate on every tool that failed closed would stop all work, and the release guard
-stays the hard stop for pushes, publishing and deploying. Once a tool is known to hand work over,
-a list that exists but can't be read blocks it.
+Every other tool passes untouched. A command it can't read passes too, with a note: a gate on every
+tool that failed closed would stop all work, and the release guard stays the hard stop for pushes,
+publishing and deploying.
 """
-import json
-import os
-import re
-import sys
 
-from hook_support import record_error
-from open_points import open_points, path_for
+import re
+
 from releases import GH_OPTION_VALUES, WRITE_METHODS, release_reason
 from shell_commands import Unreadable, command_word, last_value, positional, simple_commands
 
@@ -46,7 +40,6 @@ CURL_VALUE_LETTERS = set("AbcCdDeEFHKmoPQrTtuUwxXyYz")
 CURL_DATA_LONG = ("data", "data-ascii", "data-binary", "data-raw", "data-urlencode", "form", "form-string",
                   "upload-file", "json")
 ABBREVIATION_MIN = 3   # curl accepts a long option shortened to this many letters or more
-SHOWN_POINTS = 8   # open points named in the block message
 CURL_GET_DATA = {"-d", "--data", "--data-ascii", "--data-binary", "--data-raw", "--data-urlencode"}
 WGET_SENDS = re.compile(r"--(?:post-data|post-file|body-data|body-file)(?:$|=)")
 # Options of scp and rsync that take a value (given as a separate word).
@@ -196,49 +189,35 @@ def shell_reason(words):
     return release_reason(name, args)
 
 
-def profile_section(cwd, heading):
-    """A list from the project's profile on disk ("- item" lines under the heading), if it has one;
-    a "none" line is no item."""
-    for base in filter(None, (os.environ.get("CLAUDE_PROJECT_DIR"), cwd)):
-        path = os.path.join(base, ".dovestar", "profile.md")
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
-            continue
-        section = re.search(r"^## " + heading + r"\s*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-        if section:
-            items = [m.strip().strip("`") for m in re.findall(r"^- (.+)$", section.group(1), re.MULTILINE)]
-            return [item for item in items if item.lower().rstrip(".") != "none"]
-    return []
-
-
-def shell_delivery(command, cwd):
-    """Why this command line hands work over, or None."""
+def shell_delivery(command, cwd, profile, notes):
+    """Why this command line hands work over, or None; what it could not judge goes into notes."""
     try:
         commands = simple_commands(command, cwd or None)
     except Unreadable as reason:   # judge what could be read; the rest goes through, with a note
-        sys.stderr.write(f"Dovestar delivery gate: {reason}; that part of the command was let through unread.\n")
+        notes.append(f"{reason}; that part of the command was let through unread.")
         commands = reason.commands
     for words in commands:
         reason = shell_reason(words)
         if reason:
             return reason
-    for pattern in profile_section(cwd, "Delivery commands"):
+    for pattern in profile.get("deliveryCommands") or []:
         try:
             if re.search(pattern, command):
                 return f"the profile's delivery command {pattern!r}"
         except re.error:
-            sys.stderr.write(f"Dovestar delivery gate: ignored the profile's delivery command {pattern!r}, "
-                             "which isn't a valid pattern; fix it under '## Delivery commands'.\n")
+            notes.append(f"ignored the profile's delivery command {pattern!r}, which isn't a valid pattern; "
+                         "fix it under '## Delivery commands'.")
     return None
 
 
-def delivery_reason(tool, tool_input, cwd):
-    """Why this tool call hands work over, or None."""
+def delivery_reason(tool, tool_input, cwd, profile=None, notes=None):
+    """Why this tool call hands work over, or None. The profile is the plan's snapshot or the profile on
+    disk, as a dict (profile_snapshot.parse); notes, if given, collects what could not be judged."""
+    profile = profile or {}
+    notes = notes if notes is not None else []
     if tool == "Bash":
         command = tool_input.get("command") if isinstance(tool_input, dict) else tool_input
-        reason = shell_delivery(command if isinstance(command, str) else str(command or ""), cwd)
+        reason = shell_delivery(command if isinstance(command, str) else str(command or ""), cwd, profile, notes)
         return f"this command ({reason})" if reason else None
     if tool == "Projects":
         method = tool_input.get("method") if isinstance(tool_input, dict) else None
@@ -246,56 +225,11 @@ def delivery_reason(tool, tool_input, cwd):
             return tool if method.strip().lower() in PROJECT_WRITES else None
         malformed = any(w in str(tool_input).lower() for w in PROJECT_WRITES)   # judge by its text
         return tool if malformed else None
-    for pattern in DELIVERY + profile_section(cwd, "Delivery tools"):
+    for pattern in DELIVERY + (profile.get("deliveryTools") or []):
         try:
             if re.fullmatch(pattern, tool):
                 return tool
         except re.error:
-            sys.stderr.write(f"Dovestar delivery gate: ignored the profile's delivery tool {pattern!r}, "
-                             "which isn't a valid pattern; fix it under '## Delivery tools'.\n")
+            notes.append(f"ignored the profile's delivery tool {pattern!r}, which isn't a valid pattern; "
+                         "fix it under '## Delivery tools'.")
     return None
-
-
-def main():
-    try:
-        data = json.loads(sys.stdin.read())
-    except ValueError:
-        data = None
-    if not isinstance(data, dict):
-        sys.stderr.write("Dovestar delivery gate: could not read the hook input; the tool was let through.\n")
-        return 0
-    tool = str(data.get("tool_name") or "")
-    session = data.get("session_id")
-    try:   # the list first: with nothing open, no tool needs judging
-        still_open, error = open_points(session), None
-    except OSError as failure:
-        still_open, error = None, failure
-    if not still_open and error is None:
-        return 0
-    what = delivery_reason(tool, data.get("tool_input"), str(data.get("cwd") or ""))
-    if not what:
-        return 0
-    if error is not None:
-        sys.stderr.write(f"Dovestar: {what} hands work over, but the open-points list {path_for(session)} "
-                         f"can't be read ({error.__class__.__name__}). Fix or remove it first.\n")
-        return 2
-    shown = "\n".join(f"  - {p}" for p in still_open[:SHOWN_POINTS])
-    shown += "\n  - …" if len(still_open) > SHOWN_POINTS else ""
-    sys.stderr.write(
-        f"Dovestar: {what} hands work over, but {len(still_open)} point(s) are still open in "
-        f"{path_for(session)}:\n{shown}\n"
-        "Settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first.\n")
-    return 2
-
-
-if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except SystemExit:
-        raise
-    except Exception as error:   # the safety net: say what happened, keep the details, let the tool through
-        log = record_error("delivery gate")
-        where = f" Details: {log}." if log else ""
-        sys.stderr.write(f"Dovestar delivery gate: unexpected {error.__class__.__name__}; "
-                         f"the tool was let through.{where}\n")
-        sys.exit(0)

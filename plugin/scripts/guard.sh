@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Dovestar guard (every stage): guard.sh <stage> runs guard_engine.py for that stage; stages.json lists them.
+# A guard that fails to run or runs longer than GUARD_SECONDS (defaults.json: stageSeconds) stops the call only at a fail-closed stage
+# (the shell stage, closed too when stages.json can't be read: hooks.json also sets onFailure "block", for
+# Claude Code 2.1.295 and later). Elsewhere it lets the call through and says so. Without python3 the shell stage falls back to a coarse check (any
+# command whose text has git and then push is blocked, some harmless ones too, and nothing else is checked;
+# without grep as well, every command is blocked), and the prompt stage prints the short reminder.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+stage=${1:-}
+# The stage's time is defaults.json's stageSeconds (inside the hook's 10 s; the tests set DOVESTAR_GUARD_SECONDS
+# shorter), read with bash alone (one key per line); 9 only when the file or the key can't be read.
+GUARD_SECONDS=''
+if [[ -r "${here}/defaults.json" ]]; then
+  while IFS= read -r line; do
+    if [[ ${line} =~ ^[[:space:]]*\"stageSeconds\"[[:space:]]*:[[:space:]]*([0-9]+(\.[0-9]+)?) ]]; then
+      GUARD_SECONDS=${BASH_REMATCH[1]}
+      break
+    fi
+  done < "${here}/defaults.json"
+fi
+GUARD_SECONDS=${DOVESTAR_GUARD_SECONDS:-${GUARD_SECONDS:-9}}
+closed=0   # read with bash alone (stages.json has one stage per line), so it works without grep and python3
+if [[ -r "${here}/stages.json" ]]; then
+  while IFS= read -r line; do
+    [[ ${line} == *"\"name\":\"${stage}\""*"\"failClosed\":true"* ]] && closed=1
+  done < "${here}/stages.json"
+elif [[ "${stage}" = "shell" ]]; then
+  closed=1   # no list of stages to read: the shell stage stays closed, as the list would have said
+fi
+FALLBACK="Dovestar reminder: open your reply with three lines, • Scope: … • Not: … • Stop: …; settle open points before handing anything over; read whole outputs."
+
+if command -v python3 >/dev/null 2>&1; then
+  limit=()
+  if command -v timeout >/dev/null 2>&1; then limit=(timeout "${GUARD_SECONDS}"); fi
+  PYTHONPATH="${here}${PYTHONPATH:+:${PYTHONPATH}}" "${limit[@]}" python3 -B "${here}/guard_engine.py" "${stage}"
+  status=$?
+  # 0 lets the call go on and 2 blocks it; anything else means the guard itself failed.
+  if [[ "${status}" -eq 0 ]] || [[ "${status}" -eq 2 ]]; then exit "${status}"; fi
+  if [[ "${closed}" -eq 1 ]]; then
+    echo "Dovestar: the ${stage} guard failed to run (exit ${status}), so the call was blocked to be safe." >&2
+    exit 2
+  fi
+  echo "Dovestar: the ${stage} guard failed to run (exit ${status}); the call went on unchecked." >&2
+  if [[ "${stage}" = "prompt" ]]; then echo "${FALLBACK}"; fi
+  exit 0
+fi
+
+input=$(cat)
+if [[ "${closed}" -eq 1 ]]; then
+  [[ "${DOVESTAR_ALLOW_PUSH:-0}" = "1" ]] && exit 0
+  printf '%s' "${input}" | grep -Eq 'git[^"]*[[:space:]]push([[:space:]"]|$)'
+  case $? in
+    0) echo "Dovestar: git push is blocked: the user pushes (python3 is missing, so this check is coarse)." >&2; exit 2 ;;
+    1) exit 0 ;;
+    *) echo "Dovestar: python3 and grep are missing, so the command was blocked to be safe." >&2; exit 2 ;;
+  esac
+fi
+echo "Dovestar guard (${stage}): python3 is missing, so nothing was checked." >&2
+if [[ "${stage}" = "prompt" ]]; then echo "${FALLBACK}"; fi
+exit 0

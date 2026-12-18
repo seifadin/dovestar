@@ -1,0 +1,376 @@
+{
+  "generatedBy": "scripts/records.js",
+  "generatedFrom": "practices/*.md",
+  "guards": [
+    {
+      "check": "hooks_wired",
+      "card": "0001",
+      "file": "0001-checks-run-by-hooks.md",
+      "priority": "Core",
+      "stage": "session-start",
+      "mode": "warn",
+      "event": "SessionStart",
+      "matcher": "startup|resume|clear|compact|fork"
+    },
+    {
+      "check": "profile_health",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
+      "priority": "Core",
+      "stage": "session-start",
+      "mode": "warn",
+      "event": "SessionStart",
+      "matcher": "startup|resume|clear|compact|fork"
+    },
+    {
+      "check": "snapshot_restored",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
+      "priority": "Core",
+      "stage": "session-start",
+      "mode": "warn",
+      "event": "SessionStart",
+      "matcher": "startup|resume|clear|compact|fork"
+    },
+    {
+      "check": "self_integrity",
+      "card": "0018",
+      "file": "0018-guards-check-themselves.md",
+      "priority": "Core",
+      "stage": "session-start",
+      "mode": "warn",
+      "event": "SessionStart",
+      "matcher": "startup|resume|clear|compact|fork"
+    },
+    {
+      "check": "working_reminder",
+      "card": "0013",
+      "file": "0013-scope-line-first.md",
+      "priority": "Core",
+      "stage": "prompt",
+      "mode": "warn",
+      "event": "UserPromptSubmit",
+      "matcher": null
+    },
+    {
+      "check": "record_confirmation",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
+      "priority": "Core",
+      "stage": "prompt",
+      "mode": "warn",
+      "event": "UserPromptSubmit",
+      "matcher": null
+    },
+    {
+      "check": "record_yes_no",
+      "card": "0017",
+      "file": "0017-mechanical-safeguards-over-remembered-rules.md",
+      "priority": "Core",
+      "stage": "prompt",
+      "mode": "warn",
+      "event": "UserPromptSubmit",
+      "matcher": null
+    },
+    {
+      "check": "secrets_in_write",
+      "card": "0005",
+      "file": "0005-secrets-out-of-the-repository.md",
+      "priority": "Core",
+      "stage": "write",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Edit|Write|NotebookEdit"
+    },
+    {
+      "check": "ready_gate",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
+      "priority": "Core",
+      "stage": "write",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Edit|Write|NotebookEdit"
+    },
+    {
+      "check": "one_owner_per_file",
+      "card": "0016",
+      "file": "0016-describe-with-6w1h.md",
+      "priority": "Core",
+      "stage": "write",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Edit|Write|NotebookEdit"
+    },
+    {
+      "check": "guard_data_protected",
+      "card": "0018",
+      "file": "0018-guards-check-themselves.md",
+      "priority": "Core",
+      "stage": "write",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Edit|Write|NotebookEdit"
+    },
+    {
+      "check": "ready_gate_agents",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
+      "priority": "Core",
+      "stage": "agent-start",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Agent|Task"
+    },
+    {
+      "check": "agent_budget",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "agent-start",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Agent|Task"
+    },
+    {
+      "check": "agent_level",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "agent-start",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Agent|Task"
+    },
+    {
+      "check": "brief_6w1h",
+      "card": "0016",
+      "file": "0016-describe-with-6w1h.md",
+      "priority": "Core",
+      "stage": "agent-start",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Agent|Task"
+    },
+    {
+      "check": "read_only_roles",
+      "card": "0004",
+      "file": "0004-independent-review.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
+      "check": "release_guard",
+      "card": "0006",
+      "file": "0006-the-human-releases.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
+      "check": "pipes_hide_output",
+      "card": "0012",
+      "file": "0012-read-the-whole-output.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
+      "check": "check_run_budget",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
+      "check": "full_set_once",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
+      "check": "guard_data_protected_shell",
+      "card": "0018",
+      "file": "0018-guards-check-themselves.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
+      "check": "accepted_warnings_listed",
+      "card": "0012",
+      "file": "0012-read-the-whole-output.md",
+      "priority": "Core",
+      "stage": "after-check",
+      "mode": "warn",
+      "event": "PostToolUse",
+      "matcher": "Bash|Agent|Task"
+    },
+    {
+      "check": "hook_time_share",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "after-check",
+      "mode": "warn",
+      "event": "PostToolUse",
+      "matcher": "Bash|Agent|Task"
+    },
+    {
+      "check": "record_passing_code",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "after-check",
+      "mode": "warn",
+      "event": "PostToolUse",
+      "matcher": "Bash|Agent|Task"
+    },
+    {
+      "check": "record_agent_owner",
+      "card": "0016",
+      "file": "0016-describe-with-6w1h.md",
+      "priority": "Core",
+      "stage": "after-check",
+      "mode": "warn",
+      "event": "PostToolUse",
+      "matcher": "Bash|Agent|Task"
+    },
+    {
+      "check": "record_review_done",
+      "card": "0004",
+      "file": "0004-independent-review.md",
+      "priority": "Core",
+      "stage": "agent-stop",
+      "mode": "warn",
+      "event": "SubagentStop",
+      "matcher": null
+    },
+    {
+      "check": "guards_not_loosened",
+      "card": "0002",
+      "file": "0002-guards-never-loosened.md",
+      "priority": "Core",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
+      "check": "review_after_last_edit",
+      "card": "0004",
+      "file": "0004-independent-review.md",
+      "priority": "Core",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
+      "check": "projects_self_contained",
+      "card": "0007",
+      "file": "0007-projects-self-contained.md",
+      "priority": "Core",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
+      "check": "records_linked",
+      "card": "0008",
+      "file": "0008-decision-records.md",
+      "priority": "Recommended",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
+      "check": "reuse_map_followed",
+      "card": "0009",
+      "file": "0009-one-source-for-everything.md",
+      "priority": "Core",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
+      "check": "generated_current",
+      "card": "0010",
+      "file": "0010-generated-files-checked.md",
+      "priority": "Recommended",
+      "stage": "delivery",
+      "mode": "warn",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
+      "check": "ui_comparison",
+      "card": "0011",
+      "file": "0011-before-and-after-for-visible-changes.md",
+      "priority": "Situational",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
+      "check": "done_gate",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
+      "priority": "Core",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
+      "check": "misses_logged",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
+      "priority": "Core",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
+      "check": "keep_instructions",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
+      "priority": "Core",
+      "stage": "compaction",
+      "mode": "warn",
+      "event": "PreCompact",
+      "matcher": "manual|auto"
+    },
+    {
+      "check": "save_snapshot",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
+      "priority": "Core",
+      "stage": "compaction",
+      "mode": "warn",
+      "event": "PreCompact",
+      "matcher": "manual|auto"
+    }
+  ]
+}

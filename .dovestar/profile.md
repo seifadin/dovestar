@@ -16,6 +16,16 @@ Beyond card 0014: every command in Checks passes; delivered as Delivery says.
 
 `npm test` and `npm run lint:docs` must pass before delivery; `claude plugin validate plugin` and `npm run package` when the plugin changed.
 
+## Checks by path
+
+- `practices/**`: `node scripts/records.js --check`, `node --test tests/records.test.js`
+- `scripts/records.js`: `node scripts/records.js --check`, `node --test tests/records.test.js`
+- `plugin/scripts/**`: `node --test tests/guards.test.js tests/hooks.test.js tests/shell.test.js tests/release-guard.test.js tests/audit.test.js tests/plan-file.test.js tests/check-selector.test.js`, `bash scripts/check-style.sh`
+- `plugin/skills/**`: `node --test tests/plugin.test.js tests/model-levels.test.js`
+- `plugin/agents/**`: `node --test tests/plugin.test.js tests/model-levels.test.js`
+- `tests/*.test.js`: `node --test {files}`
+- `**/*.md`: `npx markdownlint-cli2 {files}`
+
 ## Delivery
 
 A patch, applied to a fresh clone of `main` with the hooks installed and checked there; the exact commit command rehearsed against the commit hook. The maintainer commits, pushes, and moves `stable`.
@@ -23,6 +33,12 @@ A patch, applied to a fresh clone of `main` with the hooks installed and checked
 ## User interface
 
 None.
+
+## Shared paths
+
+- `plugin/scripts/hook_support.py`
+- `plugin/scripts/checks/__init__.py`
+- `plugin/scripts/profile_snapshot.py`
 
 ## Extra audit checks
 
@@ -34,11 +50,15 @@ lint rule turned off | :[[:space:]]*false | .markdownlint-cli2.jsonc
 
 All Core cards: followed (this repository is where they come from).
 
+- 0008: followed
+- 0010: followed
+- 0011: not followed (no user interface)
+
 ## Accepted warnings
 
 - `claude plugin validate`: "Hosts not read for: hooks (N), skills (N)". The validator can't read hosts from scripts and skill text; the one host the plugin reaches is declared in `plugin.json`, and a test keeps it in step with `practices.md`.
 - `claude plugin validate`, its notes on what it covers: "About these checks" (the repository root taken to be this repository's top folder, and LICENSE taken from it; both right: the plugin folder has none of its own, and packaging adds the repository's), and that the plugin directory's checks are a subset and its safety scan and policy review run only there. They describe the validator, not a problem in the plugin.
-- ruff BLE001 ("blind except"), ignored for these three files in `ruff.toml`: the last-resort `except Exception` in `release_guard.py`, `delivery_gate.py` and `prompt_reminder.py`. Each is a hook's safety net, which decides what happens if the hook itself fails (the guard blocks; the gate and the reminder let work go on); it writes the full report to `errors.log`, and tests fail if it fires on any normal case ([0014](../docs/adr/0014-one-shell-reader-for-both-hooks.md)).
+- ruff BLE001 ("blind except"), ignored only for `plugin/scripts/guard_engine.py` in `ruff.toml`: its two `except Exception` safety nets, `guarded()` around each check and the last resort around the whole stage, which decide what happens if a check or the engine itself fails (fail-closed checks and the shell stage block; the others let work go on). It writes the full report to `errors.log`, and tests fail if it fires on any normal case ([0014](../docs/adr/0014-one-shell-reader-for-both-hooks.md)).
 
 ## Delivery tools
 
@@ -47,6 +67,31 @@ None beyond the plugin's defaults.
 ## Delivery commands
 
 None beyond the plugin's defaults.
+
+## Guard modes
+
+Every new blocking check starts at warn, with 2 sprints left; the `log` skill asks after that. `release_guard` and `done_gate` block, as they do today.
+
+- release_guard: block
+- done_gate: block
+- secrets_in_write: warn, 2 sprints left
+- ready_gate: warn, 2 sprints left
+- one_owner_per_file: warn, 2 sprints left
+- ready_gate_agents: warn, 2 sprints left
+- agent_budget: warn, 2 sprints left
+- agent_level: warn, 2 sprints left
+- brief_6w1h: warn, 2 sprints left
+- read_only_roles: warn, 2 sprints left
+- pipes_hide_output: warn, 2 sprints left
+- check_run_budget: warn, 2 sprints left
+- guards_not_loosened: warn, 2 sprints left
+- review_after_last_edit: warn, 2 sprints left
+- projects_self_contained: warn, 2 sprints left
+- records_linked: warn, 2 sprints left
+- reuse_map_followed: warn, 2 sprints left
+- ui_comparison: warn, 2 sprints left
+- misses_logged: warn, 2 sprints left
+- full_set_once: warn, 2 sprints left
 
 ## Models
 

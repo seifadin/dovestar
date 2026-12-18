@@ -21,7 +21,8 @@ Show two short tables.
 1. **Settings:** one row per adjustable setting in the ladder's Defaults table (`${CLAUDE_PLUGIN_ROOT}/skills/plan/references/ladder.md`): the setting, its value in this project, its default, and the profile section it lives in. A setting the profile doesn't change shows "default".
 2. **Records:** what the work produced, with where each is kept:
    - the profile's Models rows, with the date they were read;
-   - the profile's Practices, Accepted warnings and Sprint log (the last few rows, from the log its section names when kept elsewhere);
+   - the profile's Checks by path, User interface, Other projects, Shared paths, Practices, Guard modes (each guard's mode and sprints left), Accepted warnings and Sprint log (the last few rows, from the log its section names when kept elsewhere);
+   - this chat's plan file (the file the Dovestar reminder names): its state, size and estimate;
    - this chat's open-points list (the file the Dovestar reminder names): its open points in full;
    - a handoff beside the profile, if there is one;
    - draft practice cards not yet sent to the library, if the user keeps any;
@@ -31,7 +32,7 @@ Ask what the user wants to look at more closely; never print a whole file unaske
 
 ## Change
 
-The user names a change. Show the profile's section before and after, and write it only after their yes. A change to a rule the plugin owns (a card, the ladder) is not a setting: say so, and offer to draft it as a proposal for the plugin's repository instead.
+The user names a change, in any profile section, the new ones included (Checks by path, User interface, Other projects, Shared paths, Practices as `- NNNN: followed|not followed` lines, Guard modes). Show the profile's section before and after, and write it only after their yes. A change to a guard's mode is a line in Guard modes, never an edit to a card. A change to a rule the plugin owns (a card, the ladder) is not a setting: say so, and offer to draft it as a proposal for the plugin's repository instead.
 
 ## Export
 

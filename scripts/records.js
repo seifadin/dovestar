@@ -1,10 +1,13 @@
 // Writes the generated files from the records themselves, each time (never typed by hand):
 //   docs/adr/README.md          the decision records
 //   practices/README.md         the practice cards, for people
-//   practices/index.json        the practice cards, for the plugin (it searches this online)
+//   practices/index.json        the practice cards, for the plugin (it searches this online), with each card's guards
+//   plugin/scripts/guards.json  every guard the Accepted cards name (their `Enforced by` lines), for the hooks
+//   plugin/skills/plan/references/ladder.md   only its two generated blocks (the defaults and the allowance
+//                               tables), filled from plugin/scripts/defaults.json; the rest is written by hand
 //   plugin/skills/plan/references/practices/   the Accepted Core cards, bundled in the plugin so
 //                               every install carries them (each card is written once: practices/)
-// The commit hook runs it when anything under docs/adr/, practices/ or the bundle is staged; tests/records.test.js and `npm test` fail when a
+// The commit hook runs it when anything under docs/adr/, practices/, the bundle, the ladder or the guards' data files is staged; tests/records.test.js and `npm test` fail when a
 // committed index differs from what this writes.
 //
 //   node scripts/records.js            write the indexes
@@ -45,8 +48,49 @@ export const KINDS = {
       Status: /^(Proposed|Accepted|Retired)$/,
     },
     sections: ['Practice', 'Why', 'How to check'],
+    // A field that may repeat, one guard per line: `<check> (<stage>, <mode>)`, or exactly `none (judgment)`.
+    repeated: { 'Enforced by': /^([a-z][a-z0-9_]*) \(([a-z-]+), (block|warn)\)$/ },
   },
 };
+export const NONE = 'none (judgment)';
+
+// A file the generated output needs is missing or unreadable: said plainly, never a stack trace.
+export class GenerateError extends Error {}
+
+const STAGES = join(REPO, 'plugin', 'scripts', 'stages.json');
+const DEFAULTS = join(REPO, 'plugin', 'scripts', 'defaults.json');
+const GUARDS = join(REPO, 'plugin', 'scripts', 'guards.json');
+const LADDER = join(REPO, 'plugin', 'skills', 'plan', 'references', 'ladder.md');
+
+function readJson(path, what) {
+  if (!isRegular(path)) throw new GenerateError(`${relative(REPO, path)} is missing (${what}); it is not written by this script`);
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (e) {
+    throw new GenerateError(`${relative(REPO, path)} can't be read as JSON: ${e.message}`);
+  }
+}
+
+// The stages a guard may run at, in order, from plugin/scripts/stages.json: [{name, event, matcher, failClosed}].
+export function loadStages(path = STAGES) {
+  const data = readJson(path, 'the stages every guard runs at');
+  if (!Array.isArray(data.stages) || !data.stages.length || data.stages.some((s) => typeof s.name !== 'string' || typeof s.event !== 'string')) {
+    throw new GenerateError(`${relative(REPO, path)}: expected {"stages": [{"name", "event", "matcher"}, ...]}`);
+  }
+  return data.stages;
+}
+
+// The settings and the allowance table for the ladder, from plugin/scripts/defaults.json.
+export function loadDefaults(path = DEFAULTS) {
+  const data = readJson(path, 'the settings and the allowance the ladder shows');
+  const bad = [];
+  if (!Array.isArray(data.settings) || !data.settings.length) bad.push('settings');
+  else if (data.settings.some((s) => ['label', 'default', 'profileSection'].some((k) => typeof s[k] !== 'string'))) bad.push('settings (label, default, profileSection)');
+  if (!Array.isArray(data.allowance) || !data.allowance.length) bad.push('allowance');
+  else if (data.allowance.some((a) => typeof a.size !== 'string' || ['agents', 'checkRuns', 'rounds'].some((k) => typeof a[k] !== 'number'))) bad.push('allowance (size, agents, checkRuns, rounds)');
+  if (bad.length) throw new GenerateError(`${relative(REPO, path)}: missing or not allowed: ${bad.join(', ')}`);
+  return data;
+}
 
 export const fieldKey = (name) => name.replace(/ (\w)/g, (_, c) => c.toUpperCase()).replace(/^\w/, (c) => c.toLowerCase());
 
@@ -63,14 +107,22 @@ export function records(kind, dir = KINDS[kind].dir) {
       for (const name of Object.keys(fields)) {
         r[fieldKey(name)] = text.match(new RegExp(`^- \\*\\*${name}:\\*\\* (.+)$`, 'm'))?.[1].trim();
       }
+      for (const [name, rule] of Object.entries(KINDS[kind].repeated ?? {})) {
+        const lines = [...text.matchAll(new RegExp(`^- \\*\\*${name}:\\*\\* (.+)$`, 'gm'))].map((m) => m[1].trim());
+        r[`${fieldKey(name)}Lines`] = lines;
+        r[fieldKey(name)] = lines.map((l) => l.match(rule)).filter(Boolean).map((m) => ({ check: m[1], stage: m[2], mode: m[3] }));
+      }
       return r;
     });
 }
 
 // What makes a record unreadable for its index, one line each (empty = fine).
-export function problems(kind, list = records(kind)) {
-  const { fields, sections } = KINDS[kind];
+// `stages` are the stages a guard may name (loaded from plugin/scripts/stages.json when a card is checked).
+export function problems(kind, list = records(kind), stages) {
+  const { fields, sections, repeated = {} } = KINDS[kind];
   const out = [];
+  const stageNames = Object.keys(repeated).length ? new Set((stages ?? loadStages()).map((s) => s.name)) : null;
+  const owners = new Map();   // check name -> the Accepted card that has it
   list.forEach((r, i) => {
     if (r.notFile) { out.push(`${r.file}: not a regular file`); return; }
     const want = String(i + 1).padStart(4, '0');
@@ -80,6 +132,27 @@ export function problems(kind, list = records(kind)) {
       if (!r[fieldKey(name)] || !rule.test(r[fieldKey(name)])) out.push(`${r.file}: ${name} missing or not allowed`);
     }
     for (const s of sections) if (!r.text.includes(`\n## ${s}\n`)) out.push(`${r.file}: no "## ${s}" section`);
+    for (const [name, rule] of Object.entries(repeated)) {
+      const lines = r[`${fieldKey(name)}Lines`] ?? [];
+      const none = lines.filter((l) => l === NONE).length;
+      if (r.status === 'Accepted' && !lines.length) out.push(`${r.file}: ${name} missing (a card with no check says "${NONE}")`);
+      if (none && lines.length > 1) out.push(`${r.file}: ${name} "${NONE}" can't be combined with another line`);
+      for (const l of lines) {
+        const m = l.match(rule);
+        if (l === NONE) continue;
+        if (!m) out.push(`${r.file}: ${name} line not allowed: "${l}" (expected "<check> (<stage>, block|warn)" or "${NONE}")`);
+        else if (!stageNames.has(m[2])) out.push(`${r.file}: ${name} names an unknown stage "${m[2]}" (stages: ${[...stageNames].join(', ')})`);
+      }
+      // Only Accepted cards have guards; a check name belongs to one card, once.
+      if (r.status === 'Accepted') {
+        for (const l of lines) {
+          const m = l.match(rule);
+          if (!m) continue;
+          if (owners.has(m[1])) out.push(`${r.file}: check ${m[1]} is already on ${owners.get(m[1])}`);
+          else owners.set(m[1], r.file);
+        }
+      }
+    }
   });
   return out;
 }
@@ -121,7 +194,7 @@ function practicesIndex(list) {
 }
 
 function practicesJson(list) {
-  const keys = ['number', 'title', 'file', ...Object.keys(KINDS.practices.fields).map(fieldKey)];
+  const keys = ['number', 'title', 'file', ...Object.keys(KINDS.practices.fields).map(fieldKey), ...Object.keys(KINDS.practices.repeated).map(fieldKey)];
   const cards = list.map((r) => Object.fromEntries(keys.map((k) => [k, r[k]])));
   return `${JSON.stringify(cards, null, 2)}\n`;
 }
@@ -132,14 +205,51 @@ export const bundled = (list) => list.filter((r) => r.priority === 'Core' && r.s
 // A bundled card is its source with a note under the heading (card 0010).
 const bundledText = (r) => r.text.replace(/^(# .+\n)/, `$1\n<!-- Generated by scripts/records.js from practices/${r.file}: never edit by hand. -->\n`);
 
+// Every guard the Accepted cards name, in stage order, then card number, then check (a Proposed or Retired card has none).
+export function guardsJson(list, stages = loadStages()) {
+  const at = new Map(stages.map((s, i) => [s.name, i]));
+  const guards = list.filter((r) => r.status === 'Accepted').flatMap((r) => r.enforcedBy.map((g) => ({
+    check: g.check, card: r.number, file: r.file, priority: r.priority, stage: g.stage, mode: g.mode,
+    event: stages[at.get(g.stage)]?.event, matcher: stages[at.get(g.stage)]?.matcher ?? null,
+  })));
+  guards.sort((a, b) => at.get(a.stage) - at.get(b.stage) || a.card.localeCompare(b.card) || a.check.localeCompare(b.check));
+  return `${JSON.stringify({ generatedBy: 'scripts/records.js', generatedFrom: 'practices/*.md', guards }, null, 2)}\n`;
+}
+
+// The ladder's two generated blocks: from the line `<!-- BEGIN generated: NAME (...) -->` to `<!-- END generated: NAME -->`.
+const BLOCK_NOTE = 'Generated by scripts/records.js from plugin/scripts/defaults.json: never edit by hand.';
+const blockTable = {
+  defaults: (d) => ['| Setting | Default | Changed in the profile\'s |', '|---|---|---|', ...d.settings.map((s) => `| ${cell(s.label)} | ${cell(s.default)} | ${cell(s.profileSection)} |`)],
+  allowance: (d) => ['| Size | Agents | Check runs | Rounds |', '|---|---|---|---|', ...d.allowance.map((a) => `| ${cell(a.size)} | ${a.agents} | ${a.checkRuns} | ${a.rounds} |`)],
+};
+export function ladderText(text, defaults = loadDefaults(), file = relative(REPO, LADDER)) {
+  let out = text;
+  for (const [name, table] of Object.entries(blockTable)) {
+    const begin = out.split('\n').filter((l) => l.startsWith(`<!-- BEGIN generated: ${name} (`));
+    const endLine = `<!-- END generated: ${name} -->`;
+    const ends = out.split('\n').filter((l) => l === endLine).length;
+    if (begin.length !== 1 || ends !== 1) {
+      throw new GenerateError(`${file}: needs exactly one "<!-- BEGIN generated: ${name} (from plugin/scripts/defaults.json) -->" line and one "${endLine}" line (found ${begin.length} and ${ends})`);
+    }
+    const from = out.indexOf(begin[0]);
+    const to = out.indexOf(endLine);
+    if (to < from) throw new GenerateError(`${file}: the "${name}" END line comes before its BEGIN line`);
+    out = `${out.slice(0, from + begin[0].length)}\n\n${table(defaults).join('\n')}\n\n${BLOCK_NOTE}\n\n${out.slice(to)}`;
+  }
+  return out;
+}
+
 // Every generated file, path → content.
 export function outputs() {
   const adr = records('adr');
   const cards = records('practices');
+  if (!isRegular(LADDER)) throw new GenerateError(`${relative(REPO, LADDER)} is missing (the ladder, which holds the generated tables)`);
   return {
     [join(KINDS.adr.dir, 'README.md')]: adrIndex(adr),
     [join(KINDS.practices.dir, 'README.md')]: practicesIndex(cards),
     [join(KINDS.practices.dir, 'index.json')]: practicesJson(cards),
+    [GUARDS]: guardsJson(cards),
+    [LADDER]: ladderText(readFileSync(LADDER, 'utf8')),
     ...Object.fromEntries(bundled(cards).map((r) => [join(BUNDLE, r.file), bundledText(r)])),
   };
 }
@@ -177,7 +287,7 @@ export function strays(out = outputs(), dir = BUNDLE) {
   return readdirSync(dir).filter((f) => !want.has(f)).map((f) => join(dir, f));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function main() {
   const bad = [...problems('adr'), ...problems('practices')];
   if (bad.length) {
     console.error(bad.join('\n'));
@@ -213,4 +323,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   }
   if (stale) process.exit(1);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    main();
+  } catch (e) {
+    if (!(e instanceof GenerateError)) throw e;
+    console.error(`${e.message}\nThe generated files can't be checked or written until it is fixed.`);
+    process.exit(1);
+  }
 }

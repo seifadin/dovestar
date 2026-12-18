@@ -9,6 +9,7 @@
 - **Applies when:** a project uses keys, tokens or passwords
 - **Applies where:** the repository, environment files and secret stores
 - **Status:** Accepted
+- **Enforced by:** secrets_in_write (write, block)
 
 ## Practice
 
@@ -20,4 +21,4 @@ A secret committed once stays in the history, even after it is deleted, and a pu
 
 ## How to check
 
-The ignore file covers the environment files; an example file lists the names; a scan of the diff finds no key-like values.
+The ignore file covers the environment files; an example file lists the names; a scan of the diff finds no key-like values. A check before each write blocks a key-like value. Whether the ignore file and the example file are complete stays judgment.

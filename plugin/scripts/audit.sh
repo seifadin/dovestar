@@ -2,7 +2,8 @@
 # Dovestar audit: the mechanical part of the forced final audit, run on every change.
 # Looks only at lines the change adds (git diff against --base), plus files the change touches.
 #
-#   bash audit.sh --base <ref> [--plan <file>] [--extra <file>]
+#   bash audit.sh --base <ref> [--plan <file>] [--extra <file>] [--reuse <file>] [--shared <glob>]...
+#                 [--records <glob>]...
 #
 #   --base   what the change is compared with (default: HEAD, i.e. uncommitted work)
 #   --plan   a file listing the paths (or globs) the plan allows, one per line; any other changed
@@ -10,10 +11,19 @@
 #   --extra  the project's own checks, one per line: label | regular expression | glob
 #            (split on the first and last " | ", so the expression may contain "|" without spaces
 #            around it; the glob limits which files the check applies to, "*" or omitted for all)
+#   --reuse  the plan's reuse map, one path or glob per line: a file the change adds under a --shared glob
+#            (a new component, builder or style file) that no line of the map names is reported
+#   --shared a glob for such shared files (repeatable; "**/" at the start also matches the top folder)
+#   --records a glob for decision records (repeatable): a changed record that names none of the other
+#            changed files is reported, when other files changed
+#
+# The secret patterns are in secret-patterns.txt beside this script (shared with the write stage's check).
 #
 # Prints each finding as "check: file:line: text" and exits 1 if there are any, 0 if none.
 set -u
-base=HEAD plan='' extra=''
+base=HEAD plan='' extra='' reuse=''
+shared=() records=()
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # A file's absolute path, so it stays valid after the cd to the repository root.
 absolute() {
   local dir=${1%/*} name=${1##*/}
@@ -26,6 +36,9 @@ while [[ $# -gt 0 ]]; do
     --base) need "$1" "${2:-}"; base=$2; shift 2 ;;
     --plan) need "$1" "${2:-}"; plan=$(absolute "$2"); shift 2 ;;
     --extra) need "$1" "${2:-}"; extra=$(absolute "$2"); shift 2 ;;
+    --reuse) need "$1" "${2:-}"; reuse=$(absolute "$2"); shift 2 ;;
+    --shared) need "$1" "${2:-}"; shared+=("$2"); shift 2 ;;
+    --records) need "$1" "${2:-}"; records+=("$2"); shift 2 ;;
     *) echo "audit.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -88,8 +101,18 @@ check "stub" "not implemented|NotImplementedError|unimplemented!|todo![(]|throw 
 check "unfinished marker" "${B}(TODO|FIXME|XXX|HACK)([^A-Za-z0-9_]|$)"
 # Debug leftovers
 check "debug leftover" "console[.](log|debug)[(]|${B}debugger([^A-Za-z0-9_]|$)|${B}breakpoint[(][)]|pdb[.]set_trace[(]|var_dump[(]"
-# Secrets
-check "possible secret" "-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|(api[_-]?key|secret|token|password)[A-Za-z_]*[\"' ]*[:=][ ]*[\"'][A-Za-z0-9_/+=.-]{16,}[\"']" "*" i
+# Secrets: the patterns are shared with the write stage's check (label | pattern, or label | pattern | case
+# for a format whose spelling is fixed; the others are matched without regard to case)
+patterns="${here}/secret-patterns.txt" used=0
+[[ -f "${patterns}" ]] && [[ -r "${patterns}" ]] || { echo "audit.sh: cannot read the secret patterns ${patterns}" >&2; exit 2; }
+while IFS= read -r row || [[ -n "${row}" ]]; do   # the last line may have no newline
+  [[ -z "${row}" ]] || [[ "${row:0:1}" = "#" ]] && continue
+  label=${row%% | *}; re=${row#* | }; ignore=i
+  if [[ ${re} == *" | case" ]]; then re=${re% | case}; ignore=''; fi
+  used=$((used + 1))
+  check "possible secret (${label})" "${re}" "*" "${ignore}"
+done < "${patterns}"
+[[ "${used}" -gt 0 ]] || { echo "audit.sh: the secret patterns ${patterns} hold no pattern, or could not be read" >&2; exit 2; }
 # Checks loosened in place
 check "check loosened" "eslint-disable|@ts-ignore|@ts-nocheck|#[ ]*noqa|#[ ]*type:[ ]*ignore|--no-verify|[|][|][ ]*true([^A-Za-z0-9_]|$)"
 
@@ -108,6 +131,53 @@ if [[ -n "${plan}" ]]; then
     done < "${plan}"
     [[ "${ok}" = 1 ]] || report "outside the plan" "${f}"
   done < "${tmp}/changed"
+fi
+
+# The reuse map: a new shared file the map doesn't name
+matches() { # a path, a glob: whether it matches (a leading "**/" also matches the top folder)
+  local path=$1 glob=$2
+  # shellcheck disable=SC2053
+  [[ ${path} == ${glob} ]] || [[ ${path} == ${glob#\*\*/} ]]
+}
+if [[ -n "${reuse}" ]] && [[ ${#shared[@]} -gt 0 ]]; then
+  [[ -r "${reuse}" ]] || { echo "audit.sh: cannot read reuse map ${reuse}" >&2; exit 2; }
+  g diff --name-only --diff-filter=A "${base}" > "${tmp}/added-tracked" || exit 2
+  g ls-files --others --exclude-standard > "${tmp}/added-untracked" || exit 2
+  sort -u "${tmp}/added-tracked" "${tmp}/added-untracked" > "${tmp}/added"
+  while IFS= read -r f; do
+    [[ -z "${f}" ]] && continue
+    is_shared=0
+    for glob in "${shared[@]}"; do matches "${f}" "${glob}" && { is_shared=1; break; }; done
+    [[ "${is_shared}" = 1 ]] || continue
+    listed=0
+    while IFS= read -r entry; do
+      entry=${entry%%#*}; entry=$(printf '%s' "${entry}" | sed 's/[[:space:]]*$//')
+      [[ -z "${entry}" ]] && continue
+      matches "${f}" "${entry}" && { listed=1; break; }
+    done < "${reuse}"
+    [[ "${listed}" = 1 ]] || report "new shared file not in the reuse map" "${f}"
+  done < "${tmp}/added"
+fi
+
+# Decision records that name no changed path
+if [[ ${#records[@]} -gt 0 ]]; then
+  printf '%s\n' "${changed}" | sort -u > "${tmp}/all"
+  while IFS= read -r f; do
+    [[ -z "${f}" ]] && continue
+    is_record=0
+    for glob in "${records[@]}"; do matches "${f}" "${glob}" && { is_record=1; break; }; done
+    [[ "${is_record}" = 1 ]] && [[ -f "${f}" ]] || continue
+    linked=0 others=0
+    while IFS= read -r other; do
+      [[ -z "${other}" ]] || [[ "${other}" = "${f}" ]] && continue
+      is_other_record=0
+      for glob in "${records[@]}"; do matches "${other}" "${glob}" && { is_other_record=1; break; }; done
+      [[ "${is_other_record}" = 1 ]] && continue
+      others=1
+      grep -qF -- "${other}" "${f}" && { linked=1; break; }
+    done < "${tmp}/all"
+    [[ "${others}" = 0 ]] || [[ "${linked}" = 1 ]] || report "record not linked to a path" "${f}"
+  done < "${tmp}/all"
 fi
 
 # The project's own checks

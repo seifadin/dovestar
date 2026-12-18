@@ -10,13 +10,13 @@ Every role is a duty done on every piece of work, however small. Scaling changes
 |---|---|---|
 | **Sentinel** | Takes the request; keeps the human's decisions with the human; starts and stops every agent and applies the stall rule; writes the handoff. Writes no code | The main session, always |
 | **Orchestrator** | Sizes the team; sets the milestones; writes each agent's brief and files; merges the agents' reports into one result. Writes no code | The main session (XS–M); the `orchestrator` agent at L, which returns a dispatch list that the main session carries out |
-| **Explorer** | Maps what the change touches, proposes the approaches with their trade-offs, finds what to reuse and every question for the human. Writes no code | The main session (XS–M); the `explorer` agent (L) |
+| **Explorer** | Maps what the change touches, proposes the approaches with their trade-offs, finds what to reuse and every question for the human. Writes no code | The main session (XS–M, and L when it already holds a map of the work); otherwise the `explorer` agent (L) |
 | **Researcher** | Checks outside facts with sources: versions and their age, advisories, platform behaviour | The main session, or one `researcher` agent per open question |
 | **Developer** | Writes the code for files it alone owns, its docs and built files | The main session (XS–M, rule 4); `developer` agents, one per independent group of files, when rule 4 allows |
 | **Tester** | Runs the project's checks and tries to break the change. Changes no code | The main session (XS–S); the `tester` agent (M–L) |
 | **Visual checker** | Compares what the user sees before and after (only for projects with a user interface). Changes no code | The `tester` (M); the `visual-checker` agent (L) |
 | **Reviewer** | Independent review against the plan and the project's rules, including design and interfaces: boundaries, names, what each part exposes. Never the change's author; changes no code | The human (XS); a fresh `reviewer` agent from S upward |
-| **Auditor** | Forced final check for shortcuts before anything reaches the human, always last. Changes no code | `scripts/audit.sh` always; the `reviewer` judges its findings at S and M; the `auditor` agent at L |
+| **Auditor** | Forced final check for shortcuts before anything reaches the human, always last. Changes no code | `scripts/audit.sh` always (the delivery guards run it too); the `reviewer` judges its findings at S and M; the `auditor` agent at L |
 
 ## The ladder
 
@@ -35,7 +35,7 @@ Then pick the smallest size that fits. "Sessions" counts the main session plus t
 | **XS** | A typo, or a one-line change to docs or comments; Low risk only, no unknowns | 1 | The main session wears every role but Reviewer and Auditor, and runs the audit script; the human reviews and judges its findings |
 | **S** | One surface, a few files, no visible change and no high-risk part | 2 | The main session: every role but Reviewer and Auditor, and runs the audit script. A fresh `reviewer`: the review, and its judgment of the audit findings |
 | **M** | Several files or two surfaces, a visible change, or a high-risk part | 3–4 | The main session: Sentinel, Orchestrator, Explorer, Researcher, and Developer when it holds the context (rule 4), otherwise a `developer`; the `tester`, also doing the Visual-checker duty when the work can change what users see; the `reviewer`, also judging the audit findings |
-| **L** | Many files, several surfaces, unknowns or decisions | 6–9+ | The main session (Sentinel); the `explorer` first; a `researcher` per question; the `orchestrator` for milestones and dispatch; 1–3 `developer`s; then the `tester`, the `visual-checker` when the work can change what users see, and the `reviewer` together; the `auditor` last, after the fixes |
+| **L** | Many files, several surfaces, unknowns or decisions | 6–9+ | The main session (Sentinel); the `explorer` first, unless the main session holds the map already: it then does the Explorer duty, and the plan says so; a `researcher` per question; the `orchestrator` for milestones and dispatch; 1–3 `developer`s; then the `tester`, the `visual-checker` when the work can change what users see, and the `reviewer` together; the `auditor` last, after the fixes |
 
 A separate **stream** (work sharing no file with the current work) gets its own chain, sized by the same ladder.
 
@@ -58,7 +58,7 @@ The main session runs on whatever the human chose. A profile may move a role to 
 
 ## Checks by risk
 
-Card 0015 sets the risk levels and the checks each calls for. Dovestar staffs them so:
+Card 0015 sets the risk levels and the checks each calls for. Which commands run depends on what changed: while building and in each fix round, only the commands `check_selector.py` prints for the changed files (it reads the profile's Checks by path); the full set of the profile's Checks runs once, at delivery, in the fresh-clone rehearsal. Developers and testers never run the full set before that. Dovestar staffs the checks so:
 
 | Risk | Staffing |
 |---|---|
@@ -70,7 +70,7 @@ Checks are grouped: in each round, one agent per role and model level, never one
 
 ## The four rules
 
-1. **Independence** (card 0004). From S upward the Reviewer and Auditor roles go to fresh agents; at XS the audit script and the human cover them.
+1. **Independence** (card 0004). From S upward the Reviewer and Auditor roles go to fresh agents; at XS the audit script and the human cover them. Enforced by `review_after_last_edit` (delivery stage) and `read_only_roles` (shell stage).
 2. **Scripts for mechanical duties.** What a script can check (skipped tests, stubs, debug leftovers, secrets, files outside the plan, the project's own extra patterns) runs as `scripts/audit.sh`, every time. Agents are for judgment.
 3. **Split only for a reason:** parallel work saves real time; independence is required; or one agent's context would grow too large, in which case write a handoff and continue fresh. Otherwise keep roles merged; merged is cheaper.
 4. **Cost before speed.** Every new agent starts cold and rebuilds the context it needs. Split work across agents only when the time saved is worth that cost; the session that already holds the context builds, unless the work is too large for one session. Estimate usage in the plan, so the human weighs it.
@@ -79,24 +79,37 @@ Checks are grouped: in each round, one agent per role and model level, never one
 
 These hold on every request, not only inside a plan: the plugin's reminder hook repeats the first three with each message.
 
-- **Scope line** (card 0013).
-- **Ready and Done** (card 0014). The checklists are the profile's Ready and Done sections; the open-points list is one file per chat in the plugin's data folder, and the delivery gate blocks handing work over while it has open points.
-- **Whole output** (card 0012). A project's accepted warnings go in its profile's Accepted warnings section.
+- **Scope line** (card 0013), three lines. The reminder hook (`working_reminder`, prompt stage) repeats it.
+- **Ready and Done** (card 0014). The checklists are the profile's Ready and Done sections; the open-points list is one file per chat in the plugin's data folder, and the guards `ready_gate` (write stage), `ready_gate_agents` (agent-start stage) and `done_gate` (delivery stage) stop the action (when each blocks: Guards, Modes), and `misses_logged` (delivery) asks for the sprint log's Misses entry.
+- **Whole output** (card 0012). A project's accepted warnings go in its profile's Accepted warnings section. Enforced by `pipes_hide_output` (shell stage) and `accepted_warnings_listed` (after-check stage).
+- **Hand-over is through a tool.** The delivery guards fire on a tool or command that hands work over (the profile's Delivery tools and commands, else the plugin's own list). A final reply fires nothing, so a profile delivers through a tool; no hook stops every reply, since that would block questions to the human too.
 - **Handoff when the context isn't needed.** Propose a fresh session only when the current one's context isn't needed for the next work, and say why either way.
-- **Nothing starts without the human's confirmation** of the plan, team included.
+- **Nothing starts without the human's confirmation** of the plan, team included. The plan is confirmed only by the human's own message, a bare yes as Guards, The y/N question says, recorded by the hook (`record_confirmation`, prompt stage). `ready_gate` and `ready_gate_agents` stop writes and agent starts until then (once a Guard modes line sets them to block), except the read-only roles (`readOnlyRoles` in `defaults.json`), which start without asking. Writes to the profile, by `setup` or `settings`, ask the human y/N.
 - **Every question for the human is asked in the plan**, before work starts.
-- **Agents never commit, push or release** (card 0006). The plugin's release guard blocks it; delivery follows the profile.
-- **One owner per file.** Two parts needing one file are one part. A developer that finds it needs another's file stops and reports.
-- **Caps** (from the profile, else the defaults below): agents running at once, the main session not counted; a fresh agent per task; a role moved to another level; agent runs.
-- **Budget rule:** the Agent runs cap (Caps) counts the agent runs the work should take. Before starting a run beyond that count, re-checks included, the Sentinel stops and asks the human, saying what the runs so far found and what the next would cost.
+- **Agents never commit, push or release** (card 0006). `release_guard` (shell stage) blocks it, with no y/N override; delivery follows the profile.
+- **One owner per file.** Two parts needing one file are one part. A developer that finds it needs another's file stops and reports. Enforced by `one_owner_per_file` (write stage), which finds a developer's part from the `Owner: <name>` line every developer brief carries.
+- **Caps** (from the profile, else the defaults below): agents running at once, the main session not counted; a fresh agent per task; a role moved to another level; agent runs. `agent_level` (agent-start stage) holds each agent to its level.
+- **Budget rule:** the Agent runs cap (Caps) counts the agent runs the work should take. Before starting a run beyond that count, re-checks included, the Sentinel stops and asks the human, saying what the runs so far found and what the next would cost. Enforced against the Allowance table by `agent_budget` (agent-start stage) and `check_run_budget` (shell stage).
 - **Stall rule:** start agents in the background where the product allows, and watch their elapsed time. An agent still running past the stall time (Caps) or twice its estimate is stopped; the Sentinel reports what it finished and what's left, and decides with the human whether to restart it fresh or narrow its task.
-- **Paths:** agents may not see the plugin's folder variable or the project's documents. Every brief answers 6W1H (card 0016) and carries what the agent needs: the relevant parts of the profile and rules (pasted, or as files on disk), each part's risk level, and absolute paths to this ladder, to `scripts/audit.sh` and to the practices (`practices.md`).
-- **Self-contained projects** (card 0007). Dovestar works inside one project at a time; what it learns is shared only as a generic practice card, after the human confirms.
-- **One source for everything** (card 0009). The plan names what already covers the work before proposing anything new.
+- **Paths:** agents may not see the plugin's folder variable or the project's documents. Every brief answers 6W1H (card 0016) and carries what the agent needs: the relevant parts of the profile and rules (pasted, or as files on disk), each part's risk level, and absolute paths to this ladder, to `scripts/audit.sh` and to the practices (`practices.md`). Enforced by `brief_6w1h` (agent-start stage).
+- **Self-contained projects** (card 0007). Dovestar works inside one project at a time; what it learns is shared only as a generic practice card, after the human confirms. Enforced by `projects_self_contained` (delivery stage).
+- **One source for everything** (card 0009). The plan names what already covers the work before proposing anything new; `reuse_map_followed` (delivery stage) checks the diff against the plan's reuse map.
+
+## Guards
+
+Mechanical safeguards replace recall wherever a check can do the job (card 0017). Each card's Enforced-by lines name its checks, their stage and mode; `plugin/scripts/guards.json` (generated) lists them all, and one hook per stage runs only that stage's guards: session-start, prompt, write, agent-start, shell, after-check, agent-stop, delivery, compaction. Where no check can, the rule stays text, and its card says so.
+
+- **Plan file and state:** one plan file and one state file per chat hold the plan, the profile's machine-read sections and the counts the guards read. Skills use them only through `plan_file.py` and `guard_state.py`.
+- **Modes:** a guard blocks or warns. A new blocking guard warns for 2 sprints first: with no line for it in the profile's Guard modes section, it warns (the 0.3.4 hand-over gate, `done_gate`, is the exception: `blockFromStart` in `defaults.json` lists it, and with no line it uses its card's mode; a check that can't be overridden always blocks at a stage that can deny). A line sets its mode and the sprints it has left (the section is optional), and after those sprints the `log` skill asks the human, gate by gate, whether to switch it to block (decision 10).
+- **The y/N question:** a blocking guard asks the human through the hook (card 0017); only his next message answers it. A bare yes (the `yes` list in `defaults.json`) lets the call through once; any other message, a bare no (the `no` list) included, clears the question and means no. A message that carries one of the `notificationMarkers` in `defaults.json` within its first characters is a background agent's notification, not his: it answers, clears, confirms and expires nothing. The same bare yes confirms a planned plan, when no question is pending or the pending one is a ready gate's (`readyChecks`). A pass expires at his next message. `release_guard` never asks.
+- **Self-integrity:** the guards check themselves at session start, and again only when the plugin, its guards or Claude Code change (card 0018). The checks that stop work when a field they need is missing are those registered as fail-closed in `plugin/scripts/checks/__init__.py`; the others warn and go on.
+- **Hook time:** logged per stage; `hook_time_share` (after-check stage) flags it against the share in `defaults.json` (decision 12). No fixed number is in the code.
 
 ## Defaults
 
 Each adjustable setting's default, written here once; a project changes it in its profile, and the `settings` skill shows both.
+
+<!-- BEGIN generated: defaults (from plugin/scripts/defaults.json) -->
 
 | Setting | Default | Changed in the profile's |
 |---|---|---|
@@ -108,8 +121,29 @@ Each adjustable setting's default, written here once; a project changes it in it
 | Practices library | Dovestar's own, as `practices.md` says | Practices |
 | Models read again after | about a month, unless the vendor's notice period is shorter | Models |
 | Sprint log | at the end of the profile | Sprint log |
-| Delivery tools and commands | the plugin's own list (README, Hooks); none added | Delivery tools, Delivery commands |
+| Delivery tools and commands | the plugin's own list (the plugin README's Hooks row); none added | Delivery tools, Delivery commands |
 | Accepted warnings, extra audit checks | none | their own sections |
+
+Generated by scripts/records.js from plugin/scripts/defaults.json: never edit by hand.
+
+<!-- END generated: defaults -->
+
+### Allowance
+
+What a change of each size may use: agent runs, check runs and re-check rounds. A high-risk part already raises the size, so size alone sets the row. It is checked before each costly action (an agent start, a check command) by `agent_budget` and `check_run_budget`, and at planning by `plan_file.py score`, whose result the plan's Estimate shows. Over the row, the guard asks the human (y/N, card 0017) instead of going on.
+
+<!-- BEGIN generated: allowance (from plugin/scripts/defaults.json) -->
+
+| Size | Agents | Check runs | Rounds |
+|---|---|---|---|
+| XS | 0 | 2 | 0 |
+| S | 1 | 4 | 1 |
+| M | 4 | 8 | 2 |
+| L | 13 | 16 | 3 |
+
+Generated by scripts/records.js from plugin/scripts/defaults.json: never edit by hand.
+
+<!-- END generated: allowance -->
 
 ## Every agent
 

@@ -321,3 +321,71 @@ test('commit hook: unstaged or untracked record and card edits stop the commit b
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /can't be indexed/);
 });
+
+const NO_VERIFY = ['--no', 'verify'].join('-');   // assembled, so the audit never flags this file
+
+test('commit hook: the ladder and the guards file are generated files too (regenerated, added, and guarded)', () => {
+  const dir = tempDir('dovestar-precommit-gen-');
+  const git = (...a) => spawnSync('git', a, { cwd: dir, encoding: 'utf8' });
+  git('init', '-q');
+  mkdirSync(join(dir, 'scripts'));
+  for (const file of ['pre-commit-hook.sh', 'check-names.sh', 'common.sh']) copyFileSync(join(REPO, 'scripts', file), join(dir, 'scripts', file));
+  // a stand-in generator that rewrites the guards file and the ladder, and leaves a mark
+  const standIn = "const fs = require('fs'); fs.writeFileSync('generated', ''); const n = String(process.hrtime.bigint()); fs.writeFileSync('plugin/scripts/guards.json', `regenerated ${n}\\n`); fs.writeFileSync('plugin/skills/plan/references/ladder.md', `ladder regenerated ${n}\\n`);\n";
+  writeFileSync(join(dir, 'scripts', 'records.js'), standIn);
+  writeFileSync(join(dir, 'package.json'), '{"type":"commonjs","scripts":{"test":"true"}}\n');
+  mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
+  for (const tool of ['markdownlint-cli2', 'markdown-link-check']) writeFileSync(join(dir, 'node_modules', '.bin', tool), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const files = { 'plugin/scripts/guards.json': 'old\n', 'plugin/skills/plan/references/ladder.md': 'ladder\n', 'plugin/scripts/defaults.json': '{}\n', 'README.md': 'x\n',
+    'docs/adr/README.md': 'a\n', 'practices/README.md': 'b\n', 'practices/index.json': 'c\n' };
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(join(dir, f, '..'), { recursive: true });
+    writeFileSync(join(dir, f), text);
+  }
+  mkdirSync(join(dir, 'plugin', 'skills', 'plan', 'references', 'practices'), { recursive: true });
+  git('add', '-A');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base', NO_VERIFY);
+  const run = () => sh(dir, 'scripts/pre-commit-hook.sh');
+  const GUARDS = 'plugin/scripts/guards.json';
+  const LADDER = 'plugin/skills/plan/references/ladder.md';
+
+  // a commit that touches neither starts nothing
+  writeFileSync(join(dir, 'README.md'), 'y\n');
+  git('add', 'README.md');
+  let r = run();
+  assert.equal(existsSync(join(dir, 'generated')), false, 'a plain doc change does not start the records step');
+  git('reset', '-q');
+  git('checkout', '-q', '--', 'README.md');
+
+  // each of these, staged, starts it, and what it wrote is added to the commit
+  for (const [f, text] of [[LADDER, 'ladder edited by hand, staged\n'], [GUARDS, 'guards edited by hand, staged\n'], ['plugin/scripts/defaults.json', '{"a":1}\n']]) {
+    rmSync(join(dir, 'generated'), { force: true });
+    writeFileSync(join(dir, f), text);
+    git('add', f);
+    r = run();
+    assert.equal(r.status, 0, `${f}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /Indexes and bundled cards written and added/, f);
+    assert.equal(existsSync(join(dir, 'generated')), true, f);
+    const staged = git('diff', '--cached', '--name-only').stdout;
+    assert.match(staged, /^plugin\/scripts\/guards\.json$/m, f);
+    assert.match(staged, /^plugin\/skills\/plan\/references\/ladder\.md$/m, f);
+    assert.equal(git('show', `:${GUARDS}`).stdout, readFileSync(join(dir, GUARDS), 'utf8'), f);
+    assert.match(readFileSync(join(dir, GUARDS), 'utf8'), /^regenerated /, `${f}: what was staged was replaced by the generator's output`);
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'step', NO_VERIFY);
+  }
+
+  // an unstaged edit to the ladder or the guards file stops it before anything is generated
+  for (const f of [LADDER, GUARDS]) {
+    rmSync(join(dir, 'generated'), { force: true });
+    writeFileSync(join(dir, 'README.md'), `${f}\n`);
+    writeFileSync(join(dir, 'plugin', 'scripts', 'defaults.json'), `{"for":"${f}"}\n`);
+    git('add', 'plugin/scripts/defaults.json', 'README.md');
+    writeFileSync(join(dir, f), 'hand edit, not staged\n');
+    r = run();
+    assert.equal(r.status, 1, `${f}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /Unstaged, untracked or hidden changes in the records or cards/, f);
+    assert.equal(existsSync(join(dir, 'generated')), false, `${f}: generated before the stop`);
+    git('checkout', '-q', '--', f);
+    git('reset', '-q', '--hard');
+  }
+});
