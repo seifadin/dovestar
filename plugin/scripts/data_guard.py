@@ -19,13 +19,22 @@ built (`$`, a substitution; a glob is judged by what it can select), and makes `
 A variable set earlier on the line to a literal value (`f=…`, `export f=…`) is read as that value, in words and
 in redirect targets. The words an output command prints (defaults' textCommands: echo, printf) are text, not
 paths, so quotes, brackets or backticks in them make nothing suspect; where they write is judged by the redirect.
+A step that only sets variables to literal values (`f=…`, with no command after it) writes nothing, so it is not
+judged, but only when every later step on the line is the plugin's own tool or another such assignment (a variable
+the shell already exports, like HOME, TMPDIR or LESSOPEN, reaches any later program, even a read-only one; `cd`,
+`.`, `source` and `eval` read variables too), the line exports nothing (`export`, `declare -x`, `set -a`), and each
+of those variables is set once (redirects are judged with each variable's last value). Variables kept from one shell
+call to the next are out of its sight. A plan_file.py or guard_state.py run from any other folder (an old copy, a
+path from before the plugin was reinstalled) is named as such, with the folder expected.
 The plugin's own tool doesn't count on a line that sets or exports a PYTHON… variable. What it can't know: a path
 built from variables the line doesn't name, a loop that reads names from a pipe, and what an interpreter does with
 text.
 """
 import fnmatch
+import itertools
 import os
 import re
+from collections import Counter
 
 from guard_context import PROTECTED
 from shell_commands import SUB, Unreadable, command_word, simple_commands
@@ -38,6 +47,8 @@ LONGEST_WORD = 1024   # a longer word is text (code, a message), not a path
 PYTHON_CODE_OPTION = re.compile(r"^-[A-Za-z]*[cm]")   # -c, -m, or a cluster holding one (python -Bc …)
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+EXPORTS = re.compile(r"(?:^|[;&|(\s])(?:export|(?:declare|typeset)\s+-[A-Za-z]*x"
+                     r"|set\s+(?:-[A-Za-z]*a|-o\s+allexport))\b")
 PYTHON_SET = re.compile(r"(?:^|[;&|(\s])(?:export\s+|declare\s+-x\s+)?PYTHON[A-Z_]*=")
 
 
@@ -155,6 +166,18 @@ class DataGuard:
             return os.path.basename(real) in OWN_TOOLS and os.path.dirname(real).casefold() == self.scripts.casefold()
         return False
 
+    def foreign_tool(self, program, args, here):
+        """The real path of a plan_file.py or guard_state.py run from outside the scripts folder, or None."""
+        if not os.path.basename(program or "").startswith("python"):
+            return None
+        arg = next((a for a in args if not a.startswith("-")), None)
+        if not arg or any(PYTHON_CODE_OPTION.match(a) for a in args):
+            return None
+        real = os.path.realpath(self.absolute(arg, here))
+        if os.path.basename(real) in OWN_TOOLS and os.path.dirname(real).casefold() != self.scripts.casefold():
+            return real
+        return None
+
     def reads_only(self, base, _args):
         return base in self.read_only
 
@@ -184,9 +207,50 @@ class DataGuard:
     def built(word):
         return SUB in word or "$" in word or "`" in word   # a glob is judged by what it can select (refers)
 
+    def harmless_after(self, later, python_set):
+        """Whether every step after an assignment only runs the plugin's own tool or assigns again (later: the
+        line's steps and the index of the first one after it, so that a long line isn't copied per step)."""
+        steps, start = later
+        for words, program, args, base, where, _inside, _refs in itertools.islice(steps, start, None):
+            if base in MOVES or base in (".", "source", "eval"):
+                return False
+            if program and (python_set or not self.own_tool(program, args, where, words)):
+                return False
+        return True
+
+    def allowed(self, step, named, python_set, later=((), 0)):
+        """Whether one simple command of a line may run (the rules in the module's note)."""
+        words, program, args, base, where, inside, refs = step
+        fed = base in self.fed or any(os.path.basename(w) in self.fed for w in words if w != program)
+        judged = words if base not in self.text else [w for w in words if w not in args]
+        suspect = named and (any(self.built(w) for w in judged) or fed)
+        if base in MOVES or not (refs or inside or suspect):
+            return True
+        if (not program and self.plain_assignment and not any(self.built(w) or self.set_twice(w) for w in words)
+                and self.harmless_after(later, python_set)):
+            return True   # only sets variables to literal values: writes nothing
+        if (not python_set and self.own_tool(program, args, where, words)) or self.reads_only(base, args):
+            return True
+        return bool(refs and not inside and not suspect and all(self.keeps(w, where) for w in refs))
+
+    def set_twice(self, word):
+        return word.partition("=")[0] in self.repeated
+
+    def denied(self, words, program, args, where):
+        """The finding for a simple command that may not run; a plugin tool from another folder is named as such."""
+        foreign = self.foreign_tool(program, args, where)
+        if not foreign:
+            return f"`{' '.join(words)[:80]}` names the data folder"
+        name = os.path.basename(foreign)
+        self.fix = (f"run {name} by its path in the plugin's scripts folder, {self.scripts} (a chat started before "
+                    "the plugin was reinstalled can still name the old folder)")
+        return (f"`{' '.join(words)[:80]}` names the data folder: {foreign} is not the plugin's own {name}, which is "
+                f"in {self.scripts}")
+
     def judge(self, command, cwd):
         """The text of what is wrong with the command, or None. A line that can't be read and names the folder is
         wrong too: it can't be judged."""
+        self.fix, self.repeated, self.plain_assignment = None, set(), False
         try:
             commands, unreadable = simple_commands(command, cwd or None), None
         except Unreadable as reason:
@@ -209,17 +273,12 @@ class DataGuard:
                     places.append(here)
         named = any(s[6] or s[5] for s in steps)
         python_set = bool(PYTHON_SET.search(command))
-        for words, program, args, base, where, inside, refs in steps:
-            fed = base in self.fed or any(os.path.basename(w) in self.fed for w in words if w != program)
-            judged = words if base not in self.text else [w for w in words if w not in args]
-            suspect = named and (any(self.built(w) for w in judged) or fed)
-            if base in MOVES or not (refs or inside or suspect):
-                continue
-            if (not python_set and self.own_tool(program, args, where, words)) or self.reads_only(base, args):
-                continue
-            if refs and not inside and not suspect and all(self.keeps(w, where) for w in refs):
-                continue
-            return f"`{' '.join(words)[:80]}` names the data folder"
+        counts = Counter(w.partition("=")[0] for s in steps for w in s[0] if ASSIGNMENT.match(w))
+        self.repeated = {n for n, c in counts.items() if c > 1}
+        self.plain_assignment = not EXPORTS.search(command)
+        for i, step in enumerate(steps):
+            if not self.allowed(step, named, python_set, (steps, i + 1)):
+                return self.denied(step[0], step[1], step[2], step[4])
         for target in (self.substitute(strip_quotes(t), known) for t in REDIRECT.findall(command)):
             if named and self.built(target):
                 return f"a redirect into {target[:80]}, a path built on a line that names the data folder"

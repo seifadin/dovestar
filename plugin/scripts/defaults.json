@@ -269,7 +269,9 @@
  "notificationMarkers": [
   "<task-notification>",
   "Another Claude session sent a message",
-  "[SYSTEM NOTIFICATION"
+  "[SYSTEM NOTIFICATION",
+  "[Subagent hand-back]",
+  "<agent-message"
  ],
  "parentDestroyingCommands": [
   "rm",
@@ -305,7 +307,6 @@
   "npm t": "npm test",
   "npm run-script": "npm run"
  },
- "notificationHeadChars": 300,
  "readyChecks": [
   "ready_gate",
   "ready_gate_agents"

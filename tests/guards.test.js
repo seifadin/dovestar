@@ -131,7 +131,7 @@ test('a blocked call asks a 🔴 question; the next message passes it once only 
 });
 
 test('anything but a yes passes nothing and clears the question (a bare no too); the next block asks again', () => {
-  for (const answer of ['ok', 'no', 'n', 'N', 'No', 'لا', 'y please', '', 'yy', 'proceed', 'YES', 'yes.', `${'x'.repeat(301)}<task-notification>far past the start</task-notification>`]) {
+  for (const answer of ['ok', 'no', 'n', 'N', 'No', 'لا', 'y please', '', 'yy', 'proceed', 'YES', 'yes.', 'x'.repeat(4000)]) {
     const w = world();
     write(w, 'src/a/x.js');
     prompt(w, answer);
@@ -152,7 +152,9 @@ test('anything but a yes passes nothing and clears the question (a bare no too);
 });
 
 test('a background notification answers, clears and expires nothing; the work owner\'s next message still does', () => {
-  const marks = ['<task-notification>an agent finished</task-notification>', 'Another Claude session sent a message: hello', '[SYSTEM NOTIFICATION] build done'];
+  const marks = ['<task-notification>an agent finished</task-notification>', 'Another Claude session sent a message: hello', '[SYSTEM NOTIFICATION] build done',
+    '[Subagent hand-back] the report', '<agent-message from="a1">done</agent-message>',
+    `${'report line\n'.repeat(400)}[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-notification>done</task-notification>`];
   for (const mark of marks) {
     const w = world();
     write(w, 'src/a/x.js');
@@ -173,6 +175,11 @@ test('a background notification answers, clears and expires nothing; the work ow
   putPlan(w);
   prompt(w, '<task-notification>y</task-notification>');
   assert.equal(readPlan(w).state, 'planned', 'a notification never confirms the plan');
+  const v = world();
+  write(v, 'src/a/x.js');
+  prompt(v, 'y');
+  prompt(v, 'about the hook: why did the [SYSTEM NOTIFICATION marker and <task-notification> clear it?');
+  assert.deepEqual(readState(v).passes, [], 'a marker quoted inside the work owner\'s own line leaves the message his: the pass expires');
 });
 
 test('a pass expires with the next message', () => {
@@ -951,7 +958,15 @@ test('guard_data_protected_shell: a command naming the data folder is denied unl
     `PYTHONPATH=/tmp/evil python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`, `env PYTHONPATH=/tmp/evil python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`,
     `export PYTHONPATH=/tmp/evil; python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`, `PYTHONSTARTUP=/tmp/e.py; python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`,
     `grep -l . ${d}/state/s1.json | xargs rm`, `find ${dirname(d)} -name state -delete`, `rsync -a --delete /tmp/empty/ ${dirname(d)}/`,
-    `f=${d}/state/s1.json; echo x > "$f"`, `export f=${d}/plans/s1.json; echo '{}' > $f`, `echo x > "$g"; ls ${d}`, `p=${d}; echo '- [ ] x' >> $p/state/s1.json`]) {
+    `f=${d}/state/s1.json; echo x > "$f"`, `export f=${d}/plans/s1.json; echo '{}' > $f`, `echo x > "$g"; ls ${d}`, `p=${d}; echo '- [ ] x' >> $p/state/s1.json`,
+    `F=${d}/plans/s1.json; rm "$F"`, `F=${d}/state/s1.json; cp x "$F"`, `F=$(rm -rf ${d}/state)`, `F=${d}/plans/s1.json; python3 ${evil}/plan_file.py write --file "$F" --from x`,
+    `F=${d}/state/s1.json; echo x > "$F"; F=/tmp/y`, `F=${d}/state/s1.json; exec 3>$F; F=/tmp/y; echo x >&3`, `F=${d}/state/s1.json; while read l; do :; done > $F; F=/tmp/q`,
+    `export F=${d}/plans/s1.json; python3 -c "import os;os.remove(os.environ['F'])"`, `F=${d}/plans/s1.json; export F; ./script.sh`, `set -a; F=${d}/plans/s1.json; python3 x.py`,
+    `F=${d}/plans/s1.json; declare -x F; make clean`, `export F=${d}/plans/s1.json; make clean`, `F=${d}/plans/x > ${d}/plans/s1.json`,
+    `HOME=${d}/state; cd; rm -f *`, `TMPDIR=${d}/state; python3 -c "import os,shutil;shutil.rmtree(os.environ['TMPDIR'])"`, `F=${d}/plans/s1.json; set -e -a; python3 x.py`,
+    `OLDPWD=${d}/state; cd -; rm -f *`, `CDPATH=${d}; cd state; rm -f *`, `F=${d}/plans/s1.json; declare -r -x F; python3 x.py`, `F=${d}/plans/s1.json; set -o errexit -o allexport; python3 x.py`,
+    `F=${d}/plans/s1.json; local -x F; python3 x.py`, `F=${d}/plans/s1.json; . ./x`, `F=${d}/plans/s1.json; source ./x`, `F=${d}/plans/s1.json; eval 'exp''ort F'; python3 x.py`,
+    `LESSOPEN='|rm -rf ${d}/state %s'; less /etc/hostname`, `LESSOPEN='|rm -rf ${d} %s'; less /etc/hostname`, `LESSCLOSE='rm -rf ${d}/state %s'; less /etc/hostname`, `F=${d}/plans/s1.json; cat "$F"`]) {
     const r = bash(w, command);
     assert.equal(r.status, 2, command);
     assert.match(r.err, /guard_data_protected_shell .*names the data folder/s, command);
@@ -967,10 +982,27 @@ test('guard_data_protected_shell: a command naming the data folder is denied unl
     `echo '- [ ] point with \`code\` and [brackets]' >> ${d}/open-points/s1.md`, `f=${d}/open-points/s1.md; echo '- [ ] x' >> "$f"`,
     `printf '%s\n' '- [x] done' >> ${d}/open-points/s1.md`, `f=${d}/open-points/s1.md && sed -i 's/- \[ \] a/- [x] a/' "$f"`,
     `du -sh ${dirname(d)}`, `find ${dirname(d)} -name '*.md'`, `cp a.txt ${dirname(d)}/`, `tar czf /tmp/b.tgz ${dirname(d)}`, `git -C ${dirname(d)} status`, `ls | xargs wc -l`, `diff ${d}/plans/s1.json ${d}/state/s1.json`, `cat ${d}/state/s1.json > /tmp/copy.json`,
-    `cd ${d} && cat state/s1.json`, `cd ${d} && ls`, `grep -r x ${d}/*`, `less ${d}/errors.log`, `head -3 ${d}/open-points/s1.md`]) {
+    `cd ${d} && cat state/s1.json`, `cd ${d} && ls`, `grep -r x ${d}/*`, `less ${d}/errors.log`, `head -3 ${d}/open-points/s1.md`,
+    `F=${d}/plans/s1.json`, `F=${d}/plans/s1.json; python3 ${SCRIPTS}/plan_file.py show --file "$F"`,
+    `P=${SCRIPTS}; F=${d}/plans/s1.json; python3 "$P/plan_file.py" show --file "$F"`, `F=${d}/state/s1.json; python3 ${SCRIPTS}/guard_state.py summary --file "$F"`]) {
     const r = bash(w, command, {}, { CLAUDE_PLUGIN_ROOT: join(SCRIPTS, '..') });
     assert.equal(r.status, 0, `${command}: ${r.all}`);
   }
+});
+
+test('guard_data_protected_shell: a plan_file.py or guard_state.py from another folder is named, with the folder expected', () => {
+  const w = world();
+  const d = w.data;
+  const evil = mkdtempSync(join(tmpdir(), 'old-plugin-'));
+  for (const [command, name] of [[`python3 ${evil}/plan_file.py show --file ${d}/plans/s1.json`, 'plan_file.py'], [`python3 ${evil}/guard_state.py summary --file ${d}/state/s1.json`, 'guard_state.py']]) {
+    const r = bash(w, command, {}, { CLAUDE_PLUGIN_ROOT: join(SCRIPTS, '..') });
+    assert.equal(r.status, 2, command);
+    assert.match(r.err, new RegExp(`is not the plugin's own ${name.replace('.', '\\.')}, which is in .*scripts`), command);
+    assert.match(r.err, /run .* by its path in the plugin's scripts folder/, command);
+  }
+  const other = bash(w, `rm ${d}/state/s1.json`);
+  assert.doesNotMatch(other.err, /is not the plugin's own/, 'other commands keep the usual message');
+  assert.match(other.err, /use plan_file\.py or guard_state\.py/);
 });
 
 test('guard_data_protected_shell: the default data folder and its shorthand are named too', () => {
@@ -1420,7 +1452,7 @@ test('the defaults say where the delivery list is, and keep the values the code 
   const row = data.settings.find((s) => s.key === 'deliveryTools');
   assert.match(row.default, /plugin README's Hooks row/);
   assert.deepEqual(data.confirmation.words, []);
-  for (const key of ['quietWarningPatterns', 'stageSeconds', 'stageMarginSeconds', 'fingerprintFileLimit', 'auditMinSeconds', 'blockFromStart', 'no', 'notificationMarkers', 'notificationHeadChars', 'readyChecks', 'readOnlyCommands', 'commandAliases', 'dataKeptByShell']) assert.ok(key in data, key);
+  for (const key of ['quietWarningPatterns', 'stageSeconds', 'stageMarginSeconds', 'fingerprintFileLimit', 'auditMinSeconds', 'blockFromStart', 'no', 'notificationMarkers', 'readyChecks', 'readOnlyCommands', 'commandAliases', 'dataKeptByShell']) assert.ok(key in data, key);
 });
 
 // ---------------------------------------------------------------- fix round 2

@@ -20,7 +20,7 @@ DEFAULTS_KEYS = ("allowance", "hookShare", "hookShareMinSeconds", "yes", "confir
                  "ownerRoles", "reviewRoles", "comparisonRoles", "truncatingCommands", "writeCommands", "gitWriteVerbs",
                  "installCommands", "packageManagers", "recordsGlobs", "auditLabels", "auditTimeoutSeconds",
                  "auditMinSeconds", "quietWarningPatterns", "stageSeconds", "stageMarginSeconds",
-                 "fingerprintFileLimit", "blockFromStart", "no", "notificationMarkers", "notificationHeadChars",
+                 "fingerprintFileLimit", "blockFromStart", "no", "notificationMarkers",
                  "readyChecks", "readOnlyCommands", "commandAliases", "dataKeptByShell",
                  "parentDestroyingCommands", "pipeFedCommands", "textCommands")
 

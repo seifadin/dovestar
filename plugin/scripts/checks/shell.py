@@ -34,14 +34,14 @@ def guard_data_protected_shell(ctx):
         return None
     default = (os.path.normpath(ctx.data_dir) == os.path.normpath(data_folder())
                and not os.environ.get("CLAUDE_PLUGIN_DATA"))
-    why = DataGuard(ctx.data_dir, ctx.defaults, os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                    default).judge(ctx.command, ctx.cwd or ctx.project_dir)
+    guard = DataGuard(ctx.data_dir, ctx.defaults, os.path.dirname(os.path.dirname(os.path.abspath(__file__))), default)
+    why = guard.judge(ctx.command, ctx.cwd or ctx.project_dir)
     if not why:
         return None
     return {"finding": f"{why}; the guards' own records (the plans, the state files, the integrity file) are written "
                        "only by the hooks and the plan_file.py and guard_state.py tools.",
-            "fix": "use plan_file.py or guard_state.py for the plan and the counts; read with cat or grep; keep the "
-                   "open-points list by a named file inside open-points/"}
+            "fix": guard.fix or ("use plan_file.py or guard_state.py for the plan and the counts; read with cat or "
+                                 "grep; keep the open-points list by a named file inside open-points/")}
 
 
 SEPARATORS = re.compile(r"\|\||&&|\|&|\||&|;;|;|\(|\)|\n")

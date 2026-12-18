@@ -36,9 +36,11 @@ def prompt_text(ctx):
 
 def is_notification(ctx):
     """Whether the message is a background notification, not the work owner's own (a marker from defaults'
-    notificationMarkers in its first notificationHeadChars characters): it answers, clears and expires nothing."""
-    head = prompt_text(ctx)[:ctx.defaults.get("notificationHeadChars", 0)]
-    return any(marker in head for marker in ctx.defaults.get("notificationMarkers", []))
+    notificationMarkers at the start of any of its lines: a hand-back can put the agent's whole report before its
+    marker, while a marker quoted inside one of the work owner's lines leaves the message his): it answers, clears
+    and expires nothing."""
+    lines = [line.lstrip() for line in prompt_text(ctx).splitlines()]
+    return any(line.startswith(marker) for line in lines for marker in ctx.defaults.get("notificationMarkers", []))
 
 
 def is_yes(ctx):
