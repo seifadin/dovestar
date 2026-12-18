@@ -126,14 +126,29 @@ def prompt(vendor, ids=(), table=None):
 
 
 def price_prompt(vendor, ids, table=None):
-    url = (table or vendors())[vendor]["pricing"]
+    known = (table or vendors())[vendor]
+    url, docs = known["pricing"], " and ".join(known.get("docs") or [])
     return (
-        f"Read only this page: {url} . For each model ID below give its standard price in US dollars per "
-        "1 million tokens: input and output (including thinking). If the page gives no price for a model ID, "
-        "use null for both.\n"
+        f"Read only these pages: {url}" + (f" and {docs}" if docs else "") + " . For each model ID below give, from "
+        f"{url}, its standard price in US dollars per 1 million tokens: input, output (including thinking), cache "
+        "read (a cache hit) and cache write (the shortest cache lifetime the page lists); and, from the models "
+        "page, its context window in tokens. If a page gives no value for a model ID, use null for it. If a "
+        "price changes with the prompt's length, give the price for the shortest prompts.\n"
         f"Model IDs: {', '.join(ids)}\n"
-        'Answer only JSON, no other text: [{"id":"","input":0,"output":0}]'
+        'Answer only JSON, no other text: [{"id":"","input":0,"output":0,"cache_read":0,"cache_write":0,'
+        '"context_window":0}]'
     )
+
+
+def number(value):
+    """A finite number 0 or more, else None (true and false are not numbers)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
 
 
 def json_array(text):
@@ -187,21 +202,25 @@ def merge(a, b):
 
 
 def read_prices(text):
-    """A price reply → {id: (input, output)} USD per 1M tokens; models without a price left out."""
+    """A price reply → {id: (input, output, cache read, cache write, context window)}: USD per 1M tokens, and
+    tokens for the window; a model without an input and an output price is left out, and any other value the
+    reply lacks is None."""
     out = {}
     for r in json_array(text) or []:
-        if not isinstance(r, dict) or r.get("input") is None or r.get("output") is None:
+        if not isinstance(r, dict):
             continue
-        if any(isinstance(r[k], bool) or not isinstance(r[k], (int, float)) for k in ("input", "output")):
-            continue
-        try:
-            i, o = float(r["input"]), float(r["output"])
-        except OverflowError:
-            continue
+        i, o = number(r.get("input")), number(r.get("output"))
         model_id = r.get("id").strip() if isinstance(r.get("id"), str) else ""
-        if MODEL_ID.fullmatch(model_id) and math.isfinite(i) and math.isfinite(o) and i >= 0 and o >= 0:
-            out[model_id] = (i, o)
+        if i is None or o is None or not MODEL_ID.fullmatch(model_id):
+            continue
+        window = number(r.get("context_window"))
+        out[model_id] = (i, o, number(r.get("cache_read")), number(r.get("cache_write")),
+                         int(window) if window else None)
     return out
+
+
+def shown(value):
+    return "not found" if value is None else f"{value:g}"
 
 
 def classify(merged, kept=GENERATIONS_KEPT):
@@ -285,15 +304,19 @@ def table(answer_a, answer_b, prices=None, kept=GENERATIONS_KEPT, read_on=""):
     rows, open_ones = classify(merged, kept)
     price = read_prices(prices["answer"]) if isinstance(prices, dict) and isinstance(prices.get("answer"), str) else {}
     read_on = re.sub(r"[^0-9A-Za-z: .-]", "", str(read_on))
-    lines = ["| Level | Model | Price in / out (USD per 1M tokens) | Quote | Read |", "|---|---|---|---|---|"]
+    header = ("| Level | Model | Price in / out (USD per 1M tokens) | Cache read / write (USD per 1M tokens) | "
+              "Context window (tokens) | Quote | Read |")
+    lines = [header, "|---|---|---|---|---|---|---|"]
     for level, model_id in rows:
         p = price.get(model_id)
         cost = f"{p[0]:g} / {p[1]:g}" if p else "not found"
+        cache = f"{shown(p[2])} / {shown(p[3])}" if p else "not found"
+        window = f"{p[4]}" if p and p[4] else "not found"
         quote = " ".join((merged[model_id]["quotes"] or [""])[0].split())
         quote = link_urls(quote.replace("\\", "\\\\").replace("|", "\\|"))
-        lines.append(f"| {level} | {model_id} | {cost} | {quote} | {read_on} |")
+        lines.append(f"| {level} | {model_id} | {cost} | {cache} | {window} | {quote} | {read_on} |")
     for model_id in open_ones:
-        lines.append(f"| {merged[model_id]['level']}? | {model_id} | — | the work owner decides | {read_on} |")
+        lines.append(f"| {merged[model_id]['level']}? | {model_id} | — | — | — | the work owner decides | {read_on} |")
     return "\n".join(lines)
 
 

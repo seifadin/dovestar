@@ -96,7 +96,7 @@ test('snapshot: the profile\'s machine-read sections are stored, kept over a rew
   assert.deepEqual(p.extraAudit, ['my rule | forbidden | *.js']);
   assert.deepEqual(p.practices, { '0008': true, '0011': false });
   assert.deepEqual(p.guardModes, { ready_gate: { mode: 'warn', sprintsLeft: 2 }, done_gate: { mode: 'block' } });
-  assert.deepEqual(p.models, { entry: { model: 'claude-x', start: 'sonnet' } });
+  assert.deepEqual(p.models, { entry: { model: 'claude-x', start: 'sonnet', input: null, output: null, cacheRead: null, cacheWrite: null, window: null } });
   assert.match(p.acceptedWarnings[0], /^`lint`: "a warning \(N\)"/);
   cli('plan_file.py', 'write', '--file', file, '--from', input('in9.json', plan({ size: 'S' })));
   assert.equal(read(file).profile.uiPaths[0], 'src/ui/**', 'a rewrite keeps the snapshot');
@@ -122,7 +122,14 @@ test('snapshot: a profile changed after the owner confirmed puts the plan back t
 
 test('score: the estimate against the allowance row for the size', () => {
   const file = fresh('p6.json');
-  const score = (extra) => { cli('plan_file.py', 'write', '--file', file, '--from', input('in10.json', plan(extra))); return cli('plan_file.py', 'score', '--file', file).out.trim(); };
+  // Scores that fit each size, so the plan is written (no size is assumed: a plan whose scores don't give its size is refused).
+  const fitting = { XS: { files: 1, lines: 5, surfaces: 1, visible: false, unknowns: 0 }, S: { files: 3, lines: 100, surfaces: 1, visible: false, unknowns: 0 }, M: { files: 8, lines: 300, surfaces: 1, visible: false, unknowns: 0 }, L: { files: 20, lines: 900, surfaces: 3, visible: true, unknowns: 1 } };
+  const low = plan().parts.map((p) => ({ ...p, risk: 'low' }));
+  const score = (extra) => {
+    const written = cli('plan_file.py', 'write', '--file', file, '--from', input('in10.json', plan({ parts: low, scores: fitting[extra.size], ...extra, estimate: { turns: 5, ...extra.estimate } })));
+    assert.equal(written.status, 0, written.err);
+    return cli('plan_file.py', 'score', '--file', file).out.trim();
+  };
   assert.equal(score({ size: 'M', estimate: { agentRuns: 4, checkRuns: 8, rounds: 2 } }), 'within');
   assert.match(score({ size: 'M', estimate: { agentRuns: 13, checkRuns: 8, rounds: 5 } }), /^over: agent runs \(13 against 4\), rounds \(5 against 2\)$/);
   assert.equal(score({ size: 'L', estimate: { agentRuns: 13, checkRuns: 6, rounds: 2 } }), 'within');
@@ -155,4 +162,65 @@ test('a file that is not a plan or a state is refused, not overwritten', () => {
   assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', input('in11.json', plan())).status, 2);
   assert.equal(readFileSync(file, 'utf8'), '{"hello": 1}');
   assert.equal(cli('guard_state.py', 'round', '--file', input('junk2.json', '[]')).status, 2);
+});
+
+test('write: every plan carries the ladder\'s scores and a turns estimate, and its size is the smallest row that holds them', () => {
+  const file = fresh('p9.json');
+  const w = (extra) => cli('plan_file.py', 'write', '--file', file, '--from', input('in20.json', plan(extra)));
+  const missing = w({ scores: undefined, estimate: {} });
+  assert.equal(missing.status, 2);
+  assert.match(missing.err, /scores must be an object/);
+  assert.match(missing.err, /estimate\.turns must be a whole number, 1 or more/);
+  for (const [scores, re] of [[{ files: -1, lines: 1, surfaces: 1, visible: false, unknowns: 0 }, /scores\.files/], [{ files: 1, lines: 1.5, surfaces: 1, visible: false, unknowns: 0 }, /scores\.lines/], [{ files: 1, lines: 1, surfaces: 1, visible: 'no', unknowns: 0 }, /scores\.visible/], [{ files: true, lines: 1, surfaces: 1, visible: false, unknowns: 0 }, /scores\.files/]]) {
+    assert.match(w({ scores }).err, re, JSON.stringify(scores));
+  }
+  assert.match(w({ estimate: { turns: 0 } }).err, /estimate\.turns/);
+  const small = { files: 2, lines: 40, surfaces: 1, visible: false, unknowns: 0 };
+  const wrong = w({ size: 'L', scores: small });
+  assert.equal(wrong.status, 2, 'a size larger than the scores give is refused too: no size is assumed');
+  assert.match(wrong.err, /size L isn't the ladder's size for these scores \(highest risk normal\): they fit S/);
+  assert.match(w({ size: 'S', scores: { ...small, unknowns: 1 } }).err, /they fit L/, 'an unknown makes it L');
+  assert.match(w({ size: 'S', scores: { ...small, visible: true } }).err, /they fit M/, 'a visible change makes it M');
+  assert.match(w({ size: 'S', scores: { ...small, lines: 401 } }).err, /they fit L/, 'past 400 lines is L');
+  assert.match(w({ size: 'S', parts: [{ ...plan().parts[0], risk: 'high' }] , scores: small }).err, /highest risk high\): they fit M/);
+  assert.equal(w({ size: 'S', scores: small }).status, 0);
+  assert.equal(cli('plan_file.py', 'fit', '--file', file).out.trim(), 'S');
+  const xs = w({ size: 'XS', scores: { files: 1, lines: 10, surfaces: 1, visible: false, unknowns: 0 }, parts: plan().parts.map((p) => ({ ...p, risk: 'low' })) });
+  assert.equal(xs.status, 0, xs.err);
+});
+
+test('state: a plan ends at delivery; a delivered plan confirms nothing and moves nowhere', () => {
+  const file = fresh('p10.json');
+  cli('plan_file.py', 'write', '--file', file, '--from', input('in21.json', plan()));
+  writeFileSync(file, JSON.stringify({ ...read(file), state: 'building', confirmedBy: { promptId: 'p', at: 'now' } }));
+  assert.match(cli('plan_file.py', 'state', '--file', file, '--to', 'delivered').err, /only a plan being delivered can be marked delivered/);
+  assert.equal(cli('plan_file.py', 'state', '--file', file, '--to', 'delivering').status, 0);
+  assert.equal(cli('plan_file.py', 'state', '--file', file, '--to', 'delivered').status, 0);
+  assert.equal(read(file).state, 'delivered');
+  for (const target of ['building', 'checking', 'delivering', 'delivered']) {
+    const r = cli('plan_file.py', 'state', '--file', file, '--to', target);
+    assert.equal(r.status, 2, target);
+    assert.match(r.err, /the plan has been delivered; new work needs a new plan/);
+  }
+  const back = spawnSync('python3', ['-B', '-c', `import json, plan_file; print(plan_file.is_confirmed(json.load(open(${JSON.stringify(file)}))))`], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS } });
+  assert.equal(back.stdout.trim(), 'False');
+});
+
+test('write: scores never claim fewer files than the parts name; a plan after a delivered one is marked to start its own counts', () => {
+  const file = fresh('p11.json');
+  const parts = [{ name: 'a', owner: 'main', role: 'developer', risk: 'low', files: ['a.py', 'b.py', 'c.py', 'src/**'] }];
+  const lie = cli('plan_file.py', 'write', '--file', file, '--from', input('in30.json', plan({ size: 'XS', parts, scores: { files: 1, lines: 3, surfaces: 1, visible: false, unknowns: 0 } })));
+  assert.equal(lie.status, 2);
+  assert.match(lie.err, /scores\.files \(1\) is fewer than the 3 files the parts name/);
+  assert.match(cli('plan_file.py', 'write', '--file', file, '--from', input('in31.json', plan({ scores: { files: 8, lines: 300, surfaces: 0, visible: false, unknowns: 0 } }))).err, /scores\.surfaces must be 1 or more/);
+  assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', input('in32.json', plan({ size: 'S', parts, scores: { files: 3, lines: 30, surfaces: 1, visible: false, unknowns: 0 } }))).status, 0);
+  assert.equal(read(file).follows, undefined, 'the first plan follows nothing');
+  writeFileSync(file, JSON.stringify({ ...read(file), state: 'delivered' }));
+  cli('plan_file.py', 'write', '--file', file, '--from', input('in33.json', plan()));
+  assert.equal(read(file).follows, 'delivered');
+  cli('plan_file.py', 'write', '--file', file, '--from', input('in34.json', plan()));
+  assert.equal(read(file).follows, 'delivered', 'rewritten before its yes, it still follows the delivered plan');
+  writeFileSync(file, JSON.stringify({ ...read(file), state: 'building' }));
+  cli('plan_file.py', 'write', '--file', file, '--from', input('in35.json', plan()));
+  assert.equal(read(file).follows, undefined, 'a rewrite of work in hand follows nothing');
 });

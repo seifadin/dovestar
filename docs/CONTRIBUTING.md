@@ -21,7 +21,7 @@ If you work on other projects, list their names in `.git/info/dovestar-blocked-n
 | Command | What it does |
 |---|---|
 | `npm test` | The indexes' check and every test |
-| `npm run indexes` | Writes the generated indexes, the plugin's bundled Core cards, the guards file and the ladder's two tables (the commit hook does this too) |
+| `npm run indexes` | Writes the generated indexes, the plugin's bundled Core cards, the guards file and the ladder's three tables (the commit hook does this too) |
 | `npm run lint:docs` | markdownlint over the hand-written Markdown |
 | `npm run lint:style` | ruff over the plugin's Python (`ruff.toml`) and shellcheck at its strictest over every shell script |
 | `npm run check` | Everything the push hook runs: the tests, markdownlint, the style check, the names check over every file and the plugin's validation |

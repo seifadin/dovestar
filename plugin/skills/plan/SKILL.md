@@ -28,7 +28,7 @@ Do the Researcher duty, or start one `researcher` agent per outside fact, for an
 
 ## 3. Size the team
 
-Score the work by the ladder (files, independent groups, surfaces, risk, unknowns) and pick the smallest size that fits. Apply the four rules; by rule 4, prefer building in this session when it already holds the context. Respect the profile's caps.
+Score the work by the ladder (files, lines, independent groups, surfaces, risk, whether users see it, unknowns) and choose the smallest fitting size (ladder, Fit). Apply the four rules; by rule 4, prefer building in this session when it already holds the context. Respect the profile's caps.
 
 At L, start the `orchestrator` agent with the explorer's map, the profile's caps and the ladder: it returns the milestones and the dispatch list, which you check and present.
 
@@ -53,7 +53,7 @@ Present the plan, answering 6W1H (card 0016), in this order:
 Record it, then present it:
 
 1. The plan file's path is on the Dovestar reminder (`Dovestar plan file: <path>`).
-2. Write the plan as JSON (the files and owners, risk levels, reuse map, team, estimate) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
+2. Write the plan as JSON (the files and owners, risk levels, reuse map, team, estimate with `turns` as the ladder's Fit defines them, and the ladder's `scores`: files, lines, surfaces, visible, unknowns) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
 3. Then take the snapshot of the profile: when the profile isn't on disk (a project document), save its text to a scratch file in the scratchpad or `/tmp`, again never in the plugin's data folder; run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --from <the profile file>`.
 4. Run `plan_file.py score --file <plan file>` and show its result in the Estimate (ladder, Allowance).
 

@@ -29,10 +29,13 @@ const DEFAULT_DATA = {
     { key: 'sprintLog', label: 'Sprint log', default: 'at the end | of the profile', value: null, profileSection: 'Sprint log' },
   ],
   allowance: [{ size: 'XS', agents: 0, checkRuns: 2, rounds: 0 }, { size: 'L', agents: 13, checkRuns: 16, rounds: 3 }],
+  ladderFit: [{ size: 'XS', files: 1, lines: 10, surfaces: 1, risk: 'low', visible: false, unknowns: 0 }, { size: 'L', files: null, lines: null, surfaces: null, risk: 'high', visible: true, unknowns: null }],
 };
 const LADDER_TEXT = [
   '# Ladder', '', '## Defaults', '',
   '<!-- BEGIN generated: defaults (from plugin/scripts/defaults.json) -->', '<!-- END generated: defaults -->', '',
+  '## Fit', '',
+  '<!-- BEGIN generated: fit (from plugin/scripts/defaults.json) -->', '<!-- END generated: fit -->', '',
   '## Allowance', '',
   '<!-- BEGIN generated: allowance (from plugin/scripts/defaults.json) -->', '<!-- END generated: allowance -->', '',
   'Hand-written text stays.', '',
@@ -370,6 +373,7 @@ test('the ladder blocks are filled from the defaults, again and again the same',
   assert.match(once, /\| Agents running at once \| 3 \| Caps \|/);
   assert.match(once, /\| Sprint log \| at the end \\\| of the profile \| Sprint log \|/);   // a pipe in a cell is escaped
   assert.match(once, /\| Size \| Agents \| Check runs \| Rounds \|\n\|---\|---\|---\|---\|\n\| XS \| 0 \| 2 \| 0 \|\n\| L \| 13 \| 16 \| 3 \|/);
+  assert.match(once, /\| Size \| Files \| Lines \| Surfaces \| Highest risk \| Visible change \| Unknowns \|\n\|---\|---\|---\|---\|---\|---\|---\|\n\| XS \| up to 1 \| up to 10 \| up to 1 \| low \| no \| none \|\n\| L \| any \| any \| any \| high \| yes \| any \|/, 'the fit table: no limit is "any", a zero limit "none"');
   assert.match(once, /never edit by hand\./);
   assert.ok(once.includes('Hand-written text stays.'));
   assert.equal(ladderText(once, DEFAULT_DATA, 'ladder.md'), once, 'nothing changes the second time');
@@ -384,6 +388,7 @@ test('missing ladder markers are named in the error', () => {
   bad('# Ladder\n', /BEGIN generated: defaults/);
   bad(LADDER_TEXT.replace('<!-- END generated: defaults -->', ''), /END generated: defaults/);
   bad(LADDER_TEXT.replace(/<!-- BEGIN generated: allowance[^\n]*\n/, ''), /BEGIN generated: allowance/);
+  bad(LADDER_TEXT.replace(/<!-- BEGIN generated: fit[^\n]*\n/, ''), /BEGIN generated: fit/);
   bad(`${LADDER_TEXT}<!-- BEGIN generated: defaults (from plugin/scripts/defaults.json) -->\n<!-- END generated: defaults -->\n`, /found 2 and 2/);
   bad(LADDER_TEXT.replace(/(<!-- BEGIN generated: defaults[^\n]*)\n(<!-- END generated: defaults -->)/, '$2\n$1'), /comes before/);
 });
@@ -399,6 +404,10 @@ test('a missing or broken defaults.json or stages.json is a clear error', () => 
     assert.throws(() => loadDefaults(join(dir, 'defaults.json')), /missing or not allowed: settings/);
     writeFileSync(join(dir, 'defaults.json'), JSON.stringify({ settings: DEFAULT_DATA.settings, allowance: [{ size: 'XS' }] }));
     assert.throws(() => loadDefaults(join(dir, 'defaults.json')), /allowance/);
+    for (const ladderFit of [undefined, [], [{ size: 'XS', files: -1, lines: 1, surfaces: 1, risk: 'low', visible: false, unknowns: 0 }], [{ size: 'XS', files: 1, lines: 1, surfaces: 1, risk: 'huge', visible: false, unknowns: 0 }], [{ size: 'XS', files: 1, lines: 1, surfaces: 1, risk: 'low', visible: 'no', unknowns: 0 }]]) {
+      writeFileSync(join(dir, 'defaults.json'), JSON.stringify({ ...DEFAULT_DATA, ladderFit }));
+      assert.throws(() => loadDefaults(join(dir, 'defaults.json')), /ladderFit/, JSON.stringify(ladderFit));
+    }
     writeFileSync(join(dir, 'defaults.json'), JSON.stringify(DEFAULT_DATA));
     assert.equal(loadDefaults(join(dir, 'defaults.json')).allowance.length, 2);
     writeFileSync(join(dir, 'stages.json'), JSON.stringify({ stages: [] }));

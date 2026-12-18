@@ -213,6 +213,16 @@
       "matcher": "Bash"
     },
     {
+      "check": "handoff_before_new_work",
+      "card": "0019",
+      "file": "0019-start-new-work-on-a-lean-context.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
       "check": "accepted_warnings_listed",
       "card": "0012",
       "file": "0012-read-the-whole-output.md",

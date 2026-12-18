@@ -1,7 +1,10 @@
 """Checks of the shell stage: before a Bash command."""
+import json
 import os
 import re
 
+import context_cost
+import plan_file
 import release_guard as judge_module
 from data_guard import REDIRECT, DataGuard
 from hook_support import base_role, data_folder
@@ -353,6 +356,87 @@ def read_only_roles(ctx):
         return None
     return {"finding": f"the {name} may only read, and this command {why}.",
             "fix": "report what is needed to the main session instead"}
+
+
+# A command that may write a plan: it names the plan tool and the word write anywhere (quoted, split over lines or
+# behind a variable alike). Wide on purpose: the guard only asks when a handoff is cheaper.
+PLAN_TOOL = re.compile(r"plan_fil")
+WRITE_WORD = re.compile(r"\bwrite\b")
+FROM_FILE = re.compile(r"--from(?:=|\s+)(?:'([^']+)'|\"([^\"]+)\"|(\S+))")
+PLAN_FILE_LIMIT = 1_000_000   # bytes: a plan is small; anything larger is not read
+TURNS = re.compile(r"\"turns\"\s*:\s*(\d+)")
+
+
+def new_plan(ctx):
+    """The plan being written, from its --from file (a regular file of a plan's size), else None."""
+    found = list(FROM_FILE.finditer(ctx.command))   # the last one: an earlier --from (an echo, say) decides nothing
+    source = next((g for g in found[-1].groups() if g), None) if found else None
+    if not source or source in ("-", "/dev/stdin"):
+        return None
+    path = source if os.path.isabs(source) else os.path.join(ctx.cwd or ".", source)
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > PLAN_FILE_LIMIT:   # no devices, pipes or huge files
+            return None
+        with open(path, encoding="utf-8-sig") as f:
+            plan = json.load(f)
+        return plan if isinstance(plan, dict) else None
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def new_plan_turns(ctx, plan):
+    """The turns estimate of the plan being written: from its file, else from the command's own text (a plan given
+    inline), else None."""
+    turns = (plan.get("estimate") or {}).get("turns") if plan and isinstance(plan.get("estimate"), dict) else None
+    if isinstance(turns, int) and not isinstance(turns, bool) and turns > 0:
+        return turns
+    inline = TURNS.search(ctx.command)
+    return int(inline.group(1)) if inline else None
+
+
+def rewrites_work_in_hand(ctx, plan):
+    """A rewrite of the confirmed plan's own work: the new plan keeps every file the confirmed one holds (a plan in
+    hand that holds no file can't show that, so what follows it counts as new work)."""
+    held = plan_file.listed_files(ctx.plan)
+    return plan_file.is_confirmed(ctx.plan) and plan is not None and bool(held) and held <= plan_file.listed_files(plan)
+
+
+def new_work_turns(ctx):
+    """For a main-session command that writes a plan for new work: its turns estimate, or 0 when it can't be read.
+    None for anything else: another command, an agent, a search that names the tool, or a rewrite that widens the
+    work in hand."""
+    if not ctx.is_bash or ctx.agent_id or not (PLAN_TOOL.search(ctx.command) and WRITE_WORD.search(ctx.command)):
+        return None
+    if not (FROM_FILE.search(ctx.command) or TURNS.search(ctx.command)):
+        return None   # it names the tool and "write" but gives no plan (a search, say)
+    plan = new_plan(ctx)
+    if rewrites_work_in_hand(ctx, plan):
+        return None
+    return new_plan_turns(ctx, plan) or 0
+
+
+@check()
+def handoff_before_new_work(ctx):
+    """Before the main session writes a new plan, whether a handoff to a fresh session would cost less than going
+    on with this context (context_cost.py). y lets this plan be written here once; anything else
+    leaves it stopped. Without a transcript, prices or a turns estimate, it says what it can't measure and lets
+    the work go on."""
+    turns = new_work_turns(ctx)
+    if turns is None:
+        return None
+    if turns == 0:
+        return ctx.warn_only("the new plan's turns estimate can't be read, so the cost of a handoff can't be "
+                             "weighed against staying.", "give the plan an estimate.turns")
+    measured = context_cost.measure(ctx.event.get("transcript_path"))
+    row = context_cost.model_row(ctx.profile.get("models"), measured["model"]) if measured else None
+    verdict = context_cost.judge(measured, row, turns, ctx.defaults.get("handoffCost", {}))
+    if verdict["handoff"] is None:
+        return ctx.warn_only(f"whether to hand off before this new work can't be judged: {verdict['reason']}.")
+    if not verdict["handoff"]:
+        return None
+    return {"finding": f"new work is about to start on a large context: {verdict['reason']}.",
+            "fix": "write a handoff (the handoff skill) and continue in a fresh session; or the work owner can "
+                   "answer y to write this plan here"}
 
 
 def prefetch(ctx):

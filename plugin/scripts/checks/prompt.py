@@ -1,5 +1,6 @@
 """Checks of the prompt stage: run when the user sends a message (UserPromptSubmit)."""
 import os
+import re
 import time
 
 import guard_state
@@ -34,6 +35,22 @@ def prompt_text(ctx):
     return ctx.event.get("prompt") if isinstance(ctx.event.get("prompt"), str) else ""
 
 
+# A note the app attaches to the work owner's message (its time zone, say), one whole block from its opening tag
+# (attributes allowed) to its closing tag. It is the app's, not his words, so a bare yes is judged without it; an
+# unclosed tag is left in.
+APP_NOTE = re.compile(r"<system-reminder(?:\s[^>]*)?>.*?</system-reminder\s*>", re.DOTALL)
+# What one plan counts (agent runs, check runs, rounds, passes, misses, the review's times): a plan that follows a
+# delivered one starts them again.
+PLAN_COUNTS = ("agentStarts", "agentRuns", "checkRuns", "rounds", "passed", "misses", "lastEditAt", "reviewedAt",
+               "comparedAt")
+
+
+def own_words(ctx):
+    """The work owner's own words: the message without the notes the app attaches. Only answers (yes, no) are
+    judged on them; whether the message is a notification is judged on the whole text."""
+    return APP_NOTE.sub("", prompt_text(ctx))
+
+
 def is_notification(ctx):
     """Whether the message is a background notification, not the work owner's own (a marker from defaults'
     notificationMarkers at the start of any of its lines: a hand-back can put the agent's whole report before its
@@ -44,7 +61,7 @@ def is_notification(ctx):
 
 
 def is_yes(ctx):
-    return normal(prompt_text(ctx)) in ctx.defaults.get("yes", [])
+    return normal(own_words(ctx)) in ctx.defaults.get("yes", [])
 
 
 @check()
@@ -56,7 +73,7 @@ def record_confirmation(ctx):
     plan = ctx.plan
     if not plan or plan.get("state") != "planned" or is_notification(ctx):
         return None
-    text = normal(prompt_text(ctx))
+    text = normal(own_words(ctx))
     settings = ctx.defaults.get("confirmation", {})
     pending = ctx.state.get("pending")
     asked_ready = not pending or pending.get("check") in ctx.defaults.get("readyChecks", [])
@@ -64,6 +81,11 @@ def record_confirmation(ctx):
     if not ((is_yes(ctx) and asked_ready) or worded):
         return None
     plan_file.record_confirmation(plan, ctx.event.get("prompt_id"))
+    if plan.pop("follows", None) == "delivered":   # new work after a delivered plan: its own counts, once
+        start = guard_state.fresh()
+        ctx.state["previousPlan"] = {key: ctx.state.get(key, start[key]) for key in PLAN_COUNTS}
+        for key in PLAN_COUNTS:
+            ctx.state[key] = start[key]
     ctx.state["confirmedAt"] = time.time()
     if asked_ready:
         ctx.state["pending"] = None
@@ -88,6 +110,6 @@ def record_yes_no(ctx):
         ctx.state["passes"].append({"check": pending["check"], "key": pending["key"]})
         return {"note": f"Dovestar: the user answered yes to the question about {pending['check']}: the next matching "
                         "call goes through once."}
-    said = "no" if normal(prompt_text(ctx)) in ctx.defaults.get("no", []) else "something other than yes"
+    said = "no" if normal(own_words(ctx)) in ctx.defaults.get("no", []) else "something other than yes"
     return {"note": f"Dovestar: the user answered {said} to the question about {pending['check']}, which counts as no: "
                     "it is cleared and the action stays blocked."}

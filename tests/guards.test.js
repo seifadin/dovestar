@@ -20,6 +20,8 @@ const statePath = (w) => join(w.data, 'state', `${w.session}.json`);
 const readPlan = (w) => JSON.parse(readFileSync(planPath(w), 'utf8'));
 const readState = (w) => JSON.parse(readFileSync(statePath(w), 'utf8'));
 const putPlan = (w, extra = {}, profile) => seed(w, 'plans', `${w.session}.json`, { ...plan(extra), ...(profile ? { profile } : {}) });
+// A plan whose main session also holds the project's top-level files (tests of other checks write there).
+const ownTop = (extra = {}) => ({ parts: [...plan().parts, { name: 'top', owner: 'main', role: 'developer', risk: 'low', files: ['a.txt', 'a.js'] }], ...extra });
 const putState = (w, state) => seed(w, 'state', `${w.session}.json`, state);
 const mergeState = (w, extra) => putState(w, { ...(existsSync(statePath(w)) ? readState(w) : {}), ...extra });
 const git = (dir, ...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
@@ -249,7 +251,7 @@ function broken(replacements) {
 
 test('a failing check lets the call through with a warning, unless the check is fail-closed', () => {
   const w = world();
-  putPlan(w, { state: 'building' });
+  putPlan(w, ownTop({ state: 'building' }));
   const event = { tool_name: 'Write', tool_input: { file_path: join(w.project, 'a.txt'), content: 'x' } };
   const copy = broken([['write.py', 'def secrets_in_write(ctx):\n', "def secrets_in_write(ctx):\n    raise RuntimeError('planted')\n"]]);
   const open = run(w, 'write', event, { scripts: copy });
@@ -264,7 +266,7 @@ test('a failing check lets the call through with a warning, unless the check is 
 
 test('a missing field makes a fail-closed check deny', () => {
   const w = world();
-  putPlan(w, { state: 'building' });
+  putPlan(w, ownTop({ state: 'building' }));
   assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { content: 'x' } }).status, 2, 'no file named');
   assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.project, 'a.txt') } }).status, 0);
 });
@@ -513,7 +515,7 @@ test('ready_gate: a confirmed plan lets writes through and moves to building; re
 
 test('secrets_in_write: a key-like value is caught in Write, Edit and NotebookEdit; ordinary text is not', () => {
   const w = world();
-  putPlan(w, { state: 'building' });
+  putPlan(w, ownTop({ state: 'building' }));
   const key = j('const api_key = "', 'abcdefghijklmnop1234', '";');
   for (const [tool, input] of [['Write', { content: key }], ['Edit', { new_string: key }], ['NotebookEdit', { new_source: key }], ['MultiEdit', { edits: [{ new_string: key }] }]]) {
     const r = run(w, 'write', { tool_name: tool, tool_input: { file_path: join(w.project, 'a.js'), notebook_path: join(w.project, 'a.js'), ...input } });
@@ -1734,4 +1736,281 @@ test('the tests\' guard table matches the shipped guards.json, so fixtures never
   const shipped = JSON.parse(readFileSync(join(SCRIPTS, 'guards.json'), 'utf8')).guards.map((g) => [g.stage, g.check, g.card, g.mode, g.priority]);
   const key = (r) => r.join('|');
   assert.deepEqual(TABLE.map(key).sort(), shipped.map(key).sort());
+});
+
+// ---------------------------------------------------------------- 0.4.0: sizing, the plan's end, the handoff question
+
+const confirmed = (extra = {}) => ({ state: 'building', confirmedBy: { promptId: 'p', at: 'now' }, ...extra });
+
+test('ready_gate: a delivered plan confirms no new work, a small follow-up included; agents wait too', () => {
+  const w = world();
+  putPlan(w, confirmed({ state: 'delivered' }));
+  const r = write(w, 'src/a/x.js');
+  assert.equal(r.status, 2);
+  assert.match(r.err, /the plan was delivered, so it confirms no new work/);
+  assert.equal(agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'build' }).status, 2, 'an agent start waits too');
+  putPlan(w, confirmed({ state: 'delivering' }));
+  assert.equal(write(w, 'src/a/x.js').status, 0, 'still being delivered: the plan holds');
+});
+
+test('ready_gate: a write outside the plan joins the writer\'s part while the size holds, and asks when it would not', () => {
+  const w = world();
+  putPlan(w, ownTop(confirmed()));
+  const inSize = write(w, 'docs/extra.md');
+  assert.equal(inSize.status, 0, inSize.all);
+  assert.match(inSize.all, /docs\/extra\.md was not in the plan; it joins main's part, and the plan stays size M/);
+  const grown = readPlan(w);
+  assert.ok(grown.parts.find((p) => p.owner === 'main').files.includes('docs/extra.md'));
+  assert.equal(grown.scores.files, 9);
+  assert.equal(write(w, 'docs/extra.md').status, 0, 'now in the plan: no note');
+  // at the top of M's row (15 files), one more file moves the plan to L: asked, and y moves it
+  const v = world();
+  putPlan(v, ownTop(confirmed({ scores: { files: 15, lines: 300, surfaces: 1, visible: false, unknowns: 0 } })));
+  const asked = write(v, 'docs/big.md');
+  assert.equal(asked.status, 2);
+  assert.match(asked.err, /docs\/big\.md is in no part of the plan, and adding it moves the plan from size M to L/);
+  assert.equal(readPlan(v).size, 'M', 'nothing grows before the answer');
+  prompt(v, 'y');
+  assert.equal(write(v, 'docs/big.md').status, 0);
+  assert.equal(readPlan(v).size, 'L');
+  assert.equal(readPlan(v).scores.files, 16);
+  // a writer that holds no part can't grow the plan
+  const u = world();
+  putPlan(u, confirmed());
+  const none = write(u, 'docs/x.md');
+  assert.equal(none.status, 2);
+  assert.match(none.err, /its writer \(main\) holds no part it could join/);
+});
+
+test('ready_gate: a plan written before plans carried scores grows with a note that its size was not checked', () => {
+  const w = world();
+  const old = ownTop(confirmed());
+  const p = plan(old);
+  delete p.scores;
+  seed(w, 'plans', `${w.session}.json`, p);
+  const r = write(w, 'docs/old.md');
+  assert.equal(r.status, 0, r.all);
+  assert.match(r.all, /carries no ladder scores \(written by an older Dovestar\), so its size was not checked again/);
+});
+
+test('record_confirmation: a bare yes counts with the notes the app attaches; a notification or an unclosed note does not', () => {
+  const note = '<system-reminder>The user\'s timezone is Africa/Cairo (UTC+02:00).</system-reminder>';
+  for (const text of [`${note}y`, `${note}\nyes`, `y\n${note}`, `${note}${note}نعم`]) {
+    const w = world();
+    putPlan(w);
+    prompt(w, text);
+    assert.equal(readPlan(w).state, 'confirmed', JSON.stringify(text));
+  }
+  for (const text of [`${note}yes please`, '<system-reminder>y', `<task-notification>\n${note}y`, `${note}<system-reminder>x y`]) {
+    const w = world();
+    putPlan(w);
+    prompt(w, text);
+    assert.equal(readPlan(w).state, 'planned', JSON.stringify(text));
+  }
+});
+
+test('handoff_before_new_work: weighs a handoff when a new plan is written; asks when it costs less, warns when it cannot judge', () => {
+  const models = { middle: { model: 'claude-opus-5-5', start: 'opus', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, window: 1000000 } };
+  const blocks = { ...BLOCKS, handoff_before_new_work: { mode: 'block' } };
+  const transcript = (w, sizes, model = 'claude-opus-5-5') => {
+    const file = join(w.project, 'session.jsonl');
+    writeFileSync(file, `${sizes.map((n, i) => JSON.stringify({ type: 'assistant', isSidechain: false, message: { model, usage: { input_tokens: 10, cache_read_input_tokens: n - 10, cache_creation_input_tokens: 0, output_tokens: 5 } }, uuid: `u${i}` })).join('\n')}\nnot json\n${JSON.stringify({ type: 'assistant', isSidechain: true, message: { model, usage: { input_tokens: 999999 } } })}\n`);
+    return file;
+  };
+  const newPlan = (w, turns) => { const f = join(w.project, 'new-plan.json'); writeFileSync(f, JSON.stringify(plan({ estimate: { turns } }))); return f; };
+  const cmd = (file) => `python3 /x/scripts/plan_file.py write --file /tmp/p.json --from ${file}`;
+  const big = world();
+  putPlan(big, confirmed({ state: 'delivered' }), profile({ guardModes: blocks, models }));
+  const asked = bash(big, cmd(newPlan(big, 30)), { transcript_path: transcript(big, [40000, 598000, 599000, 600000]) });
+  assert.equal(asked.status, 2, asked.all);
+  assert.match(asked.err, /new work is about to start on a large context: 30 turns on this context \(600000 tokens\) would cost about \$3\.60, against about \$0\.50 with a handoff/);
+  const lean = world();
+  putPlan(lean, confirmed({ state: 'delivered' }), profile({ guardModes: blocks, models }));
+  assert.equal(bash(lean, cmd(newPlan(lean, 30)), { transcript_path: transcript(lean, [40000, 41000, 42000]) }).status, 0, 'a lean context goes on');
+  const full = world();
+  putPlan(full, confirmed({ state: 'delivered' }), profile({ guardModes: blocks, models }));
+  const window = bash(full, cmd(newPlan(full, 3)), { transcript_path: transcript(full, [100000, 500000, 900000]) });
+  assert.equal(window.status, 2);
+  assert.match(window.err, /past the model's window of 1000000/);
+  for (const [why, setup, re] of [
+    ['no transcript', (w) => ({ transcript_path: join(w.project, 'missing.jsonl') }), /transcript can't be read here/],
+    ['a model the profile lacks', (w) => ({ transcript_path: transcript(w, [500000, 600000], 'other-model') }), /no row for other-model/],
+  ]) {
+    const w = world();
+    putPlan(w, confirmed({ state: 'delivered' }), profile({ guardModes: blocks, models }));
+    const r = bash(w, cmd(newPlan(w, 30)), setup(w));
+    assert.equal(r.status, 0, why);
+    assert.match(r.all, re, why);
+  }
+  const noTurns = world();
+  putPlan(noTurns, confirmed({ state: 'delivered' }), profile({ guardModes: blocks, models }));
+  const r = bash(noTurns, 'python3 /x/scripts/plan_file.py write --file /tmp/p.json --from /dev/stdin', { transcript_path: transcript(noTurns, [500000, 600000]) });
+  assert.equal(r.status, 0);
+  assert.match(r.all, /turns estimate can't be read/);
+  assert.equal(bash(noTurns, 'python3 /x/scripts/plan_file.py score --file /tmp/p.json', { transcript_path: transcript(noTurns, [500000, 600000]) }).status, 0, 'other plan commands are not judged');
+  const sub = world();
+  putPlan(sub, confirmed({ state: 'delivered' }), profile({ guardModes: blocks, models }));
+  assert.equal(bash(sub, cmd(newPlan(sub, 30)), { agent_id: 'a1', transcript_path: transcript(sub, [40000, 600000]) }).status, 0, 'an agent writes no plan for the main session');
+});
+
+test('a hand-over ends a plan being delivered; the hand-over checks still apply to the delivered work', () => {
+  const w = world();
+  putPlan(w, { state: 'delivering' });
+  mergeState(w, { misses: ['none'] });
+  assert.equal(handover(w).status, 0);
+  assert.equal(readPlan(w).state, 'delivered', 'the hand-over ended the plan');
+  mergeState(w, { misses: [] });
+  const again = handover(w);
+  assert.equal(again.status, 2, 'a later hand-over of delivered work still needs its Misses entry');
+  assert.match(again.err, /misses_logged/);
+  const v = world();
+  putPlan(v, { state: 'building' });
+  mergeState(v, { misses: ['none'] });
+  assert.equal(handover(v).status, 0);
+  assert.equal(readPlan(v).state, 'building', 'only a plan being delivered ends at a hand-over');
+  const u = world();
+  putPlan(u, { state: 'delivering' });
+  mergeState(u, { misses: ['none'] });
+  seed(u, 'open-points', 's1.md', '- [ ] still open\n');
+  assert.equal(handover(u).status, 2);
+  assert.equal(readPlan(u).state, 'delivering', 'a stopped hand-over ends nothing');
+});
+
+test('record_confirmation: a plan that follows a delivered one starts its own counts; a plan in hand keeps them', () => {
+  const counts = { agentRuns: 5, agentStarts: { tester: 2 }, checkRuns: { 'npm test': 9 }, rounds: 2, passed: { 'npm test': 'x' }, misses: ['old miss'] };
+  const w = world();
+  putPlan(w, { follows: 'delivered' });
+  mergeState(w, counts);
+  prompt(w, 'y');
+  const s = readState(w);
+  assert.equal(readPlan(w).state, 'confirmed');
+  assert.deepEqual([s.agentRuns, s.agentStarts, s.checkRuns, s.rounds, s.passed, s.misses], [0, {}, {}, 0, {}, []]);
+  const v = world();
+  putPlan(v);
+  mergeState(v, counts);
+  prompt(v, 'y');
+  assert.equal(readState(v).agentRuns, 5, 'a rewrite of the work in hand keeps its counts');
+});
+
+test('record_confirmation: an app note with attributes is left out too', () => {
+  const w = world();
+  putPlan(w);
+  prompt(w, '<system-reminder id="a1b2">The user\'s timezone is UTC.</system-reminder >\ny');
+  assert.equal(readPlan(w).state, 'confirmed');
+});
+
+test('handoff_before_new_work: any command naming the plan tool and write is weighed; work in hand and odd plan files are not', () => {
+  const models = { middle: { model: 'claude-opus-5-5', start: 'opus', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, window: 1000000 } };
+  const blocks = { ...BLOCKS, handoff_before_new_work: { mode: 'block' } };
+  const lines = (w) => {
+    const file = join(w.project, 'session.jsonl');
+    const req = (id, n) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: n - 10 } } });
+    writeFileSync(file, `${[req('m1', 40000), req('m2', 598000), req('m2', 598000), req('m3', 599000), req('m4', 600000), req('m4', 600000)].join('\n')}\n`);
+    return file;
+  };
+  const turns = (w) => { const f = join(w.project, 'np.json'); writeFileSync(f, JSON.stringify({ estimate: { turns: 30 } })); return f; };
+  for (const shape of [(f) => `python3 x/plan_file.py \\\n  write --file /tmp/p.json --from ${f}`, (f) => `python3 x/plan_file.py 'write' --from=${f}`, (f) => `P=x/plan_file.py; python3 $P write --from "${f}"`]) {
+    const w = world();
+    putPlan(w, confirmed({ state: 'delivered' }), profile({ guardModes: blocks, models }));
+    const r = bash(w, shape(turns(w)), { transcript_path: lines(w) });
+    assert.equal(r.status, 2, shape('F'));
+    assert.match(r.err, /600000 tokens/);
+  }
+  const inHand = world();
+  putPlan(inHand, confirmed(), profile({ guardModes: blocks, models }));
+  const same = join(inHand.project, 'same.json');
+  writeFileSync(same, JSON.stringify(plan({ estimate: { turns: 30 } })));
+  assert.equal(bash(inHand, `python3 x/plan_file.py write --from ${same}`, { transcript_path: lines(inHand) }).status, 0, 'rewriting the work in hand');
+  const odd = world();
+  putPlan(odd, confirmed({ state: 'delivered' }), profile({ guardModes: blocks, models }));
+  const r = bash(odd, 'python3 x/plan_file.py write --from /dev/zero', { transcript_path: lines(odd) });
+  assert.equal(r.status, 0, 'a device is never read');
+  assert.match(r.all, /turns estimate can't be read/);
+});
+
+test('round 2: a second yes on a follow-up keeps its counts; the delivered plan\'s counts are kept for the log', () => {
+  const w = world();
+  putPlan(w, { follows: 'delivered' });
+  mergeState(w, { agentRuns: 5, checkRuns: { 'npm test': 3 }, rounds: 1, misses: ['old'], lastEditAt: 1, reviewedAt: 2, comparedAt: 3 });
+  prompt(w, 'y');
+  let s = readState(w);
+  assert.deepEqual([s.agentRuns, s.lastEditAt, s.reviewedAt, s.comparedAt], [0, null, null, null]);
+  assert.deepEqual(s.previousPlan.checkRuns, { 'npm test': 3 });
+  assert.equal(readPlan(w).follows, undefined, 'the reset happens once');
+  mergeState(w, { agentRuns: 4, lastEditAt: 9 });
+  writeFileSync(planPath(w), JSON.stringify({ ...readPlan(w), state: 'planned', confirmedBy: null }));   // as a snapshot does
+  prompt(w, 'y');
+  s = readState(w);
+  assert.deepEqual([s.agentRuns, s.lastEditAt], [4, 9], 'a second yes keeps the work in hand');
+  const summary = spawnSync('python3', [join(SCRIPTS, 'guard_state.py'), 'summary', '--file', statePath(w)], { encoding: 'utf8' });
+  assert.equal(JSON.parse(summary.stdout).previousPlan.agentRuns, 5);
+});
+
+test('round 2: a hand-over let through by a y, or in warn mode, ends the plan too; a stopped one does not', () => {
+  const w = world();
+  putPlan(w, { state: 'delivering' });
+  mergeState(w, { misses: ['none'] });
+  seed(w, 'open-points', 's1.md', '- [ ] one open point\n');
+  assert.equal(handover(w).status, 2);
+  assert.equal(readPlan(w).state, 'delivering');
+  prompt(w, 'y');
+  assert.equal(handover(w).status, 0);
+  assert.equal(readPlan(w).state, 'delivered', 'let through by the y');
+  const v = world();
+  putPlan(v, { state: 'delivering' }, profile({ guardModes: { ...BLOCKS, done_gate: { mode: 'warn' } } }));
+  mergeState(v, { misses: ['none'] });
+  seed(v, 'open-points', 's1.md', '- [ ] one open point\n');
+  assert.equal(handover(v).status, 0);
+  assert.equal(readPlan(v).state, 'delivered', 'let through with a warning');
+});
+
+test('round 2: a search naming the plan tool is not weighed; a plan for other work is, while one widening the work in hand is not', () => {
+  const models = { middle: { model: 'claude-opus-5-5', start: 'opus', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, window: 1000000 } };
+  const blocks = { ...BLOCKS, handoff_before_new_work: { mode: 'block' } };
+  const big = (w) => { const f = join(w.project, 's.jsonl'); writeFileSync(f, `${[40000, 598000, 599000, 600000].map((n, i) => JSON.stringify({ type: 'assistant', message: { id: `m${i}`, model: 'claude-opus-5-5', usage: { input_tokens: n } } })).join('\n')}\n`); return f; };
+  const w = world();
+  putPlan(w, confirmed(), profile({ guardModes: blocks, models }));
+  const grep = bash(w, 'grep -n write plugin/scripts/plan_file.py', { transcript_path: big(w) });
+  assert.equal(grep.status, 0);
+  assert.doesNotMatch(grep.all, /handoff_before_new_work/);
+  const other = join(w.project, 'other.json');
+  writeFileSync(other, JSON.stringify(plan({ parts: [{ name: 'x', owner: 'main', role: 'developer', risk: 'low', files: ['elsewhere/**'] }], estimate: { turns: 30 } })));
+  assert.equal(bash(w, `python3 x/plan_file.py write --from ${other}`, { transcript_path: big(w) }).status, 2, 'other work, while a plan is in hand');
+  const wider = join(w.project, 'wider.json');
+  writeFileSync(wider, JSON.stringify(plan({ parts: [...plan().parts, { name: 'x', owner: 'main', role: 'developer', risk: 'low', files: ['more/**'] }], estimate: { turns: 30 } })));
+  assert.equal(bash(w, `python3 x/plan_file.py write --from ${wider}`, { transcript_path: big(w) }).status, 0, 'widening the work in hand');
+});
+
+test('round 2: the note pattern needs the tag name to end there', () => {
+  const w = world();
+  putPlan(w);
+  prompt(w, '<system-reminder-x>keep my words</system-reminder> y');
+  assert.equal(readPlan(w).state, 'planned');
+});
+
+test('round 3: a plan in hand that lists no file can\'t shield new work; an earlier --from decides nothing', () => {
+  const models = { middle: { model: 'claude-opus-5-5', start: 'opus', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, window: 1000000 } };
+  const blocks = { ...BLOCKS, handoff_before_new_work: { mode: 'block' } };
+  const big = (w) => { const f = join(w.project, 's.jsonl'); writeFileSync(f, `${[40000, 598000, 599000, 600000].map((n, i) => JSON.stringify({ type: 'assistant', message: { id: `m${i}`, model: 'claude-opus-5-5', usage: { input_tokens: n } } })).join('\n')}\n`); return f; };
+  const w = world();
+  putPlan(w, confirmed({ parts: [{ name: 'a', owner: 'main', role: 'developer', risk: 'low', files: [] }] }), profile({ guardModes: blocks, models }));
+  const other = join(w.project, 'other.json');
+  writeFileSync(other, JSON.stringify(plan({ parts: [{ name: 'x', owner: 'main', role: 'developer', risk: 'low', files: ['elsewhere/**'] }], estimate: { turns: 30 } })));
+  assert.equal(bash(w, `python3 x/plan_file.py write --from ${other}`, { transcript_path: big(w) }).status, 2, 'no file held: new work');
+  const v = world();
+  putPlan(v, confirmed(), profile({ guardModes: blocks, models }));
+  const wide = join(v.project, 'wide.json');
+  writeFileSync(wide, JSON.stringify(plan({ estimate: { turns: 30 } })));
+  const elsewhere = join(v.project, 'other.json');
+  writeFileSync(elsewhere, JSON.stringify(plan({ parts: [{ name: 'x', owner: 'main', role: 'developer', risk: 'low', files: ['elsewhere/**'] }], estimate: { turns: 30 } })));
+  assert.equal(bash(v, `echo --from "${wide}"; python3 x/plan_file.py write --file F --from ${elsewhere}`, { transcript_path: big(v) }).status, 2, 'the plan written is the one weighed');
+});
+
+test('round 3: a first write outside the plan both starts building and grows the plan; the state is not lost', () => {
+  const w = world();
+  putPlan(w, ownTop({ state: 'confirmed', confirmedBy: { promptId: 'p', at: 'now' } }));
+  assert.equal(write(w, 'docs/first.md').status, 0);
+  const p = readPlan(w);
+  assert.equal(p.state, 'building');
+  assert.ok(p.parts.find((x) => x.owner === 'main').files.includes('docs/first.md'));
 });

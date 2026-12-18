@@ -12,7 +12,8 @@ read); load_disk(cwd) reads .dovestar/profile.md from CLAUDE_PROJECT_DIR or cwd.
   ## Extra audit checks   extraAudit: the lines of its fenced block ("label | regex | glob")
   ## Practices         practices: bullets "- NNNN: followed" or "- NNNN: not followed"
   ## Guard modes       guardModes: bullets "- check: block" or "- check: warn, N sprints left"
-  ## Models            models: the table's Level, Model and Start value columns
+  ## Models            models: the table's Level, Model and Start value columns, its prices (in / out, cache
+                       read / write) and context window
 
 Usage: python3 profile_snapshot.py PROFILE.md   (prints the parsed JSON)
 """
@@ -24,6 +25,7 @@ import sys
 BACKTICKED = re.compile(r"`([^`]+)`")
 RULE_WORDS = 2   # a path rule has a glob and at least one command
 TABLE_ROWS = 3   # a table has its header, its rule and at least one row
+PAIR = 2         # a price cell holds two prices: "in / out" or "read / write"
 USAGE_ARGS = 2
 BULLET = re.compile(r"^[ \t]*[-*][ \t]+(.+)$", re.MULTILINE)
 
@@ -93,15 +95,51 @@ def models(body):
     if len(rows) < TABLE_ROWS:
         return {}
     header = [c.lower() for c in rows[0]]
-    col = {name: header.index(name) for name in ("level", "model", "start value") if name in header}
+    col = {name: i for i, name in enumerate(header)}
     if "level" not in col:
         return {}
     found = {}
     for row in rows[2:]:
-        if len(row) > max(col.values()):
-            found[row[col["level"]].lower()] = {"model": row[col["model"]] if "model" in col else "",
-                                                "start": row[col["start value"]] if "start value" in col else ""}
+        if len(row) < len(header):
+            continue
+        cell = {name: row[i] for name, i in col.items()}
+        entry = {"model": cell.get("model", ""), "start": cell.get("start value", "")}
+        entry.update(prices(cell))
+        found[cell["level"].lower()] = entry
     return found
+
+
+def amount(text):
+    """A number 0 or more written in a table cell, else None."""
+    try:
+        value = float(text.replace(",", "").strip())
+    except ValueError:
+        return None
+    return value if 0 <= value < float("inf") else None
+
+
+def pair(text):
+    """"4 / 20" → (4.0, 20.0); a side that isn't a number is None."""
+    sides = (text or "").split("/")
+    return (amount(sides[0]), amount(sides[1])) if len(sides) == PAIR else (None, None)
+
+
+def prices(cell):
+    """The row's prices (USD per 1M tokens) and context window (tokens), each None when the table lacks it."""
+    price = next((v for k, v in cell.items() if k.startswith("price in / out")), "")
+    cache = next((v for k, v in cell.items() if k.startswith("cache read / write")), "")
+    window = next((v for k, v in cell.items() if k.startswith("context window")), "")
+    (i, o), (r, w) = pair(price), pair(cache)
+    size = tokens(window)
+    return {"input": i, "output": o, "cacheRead": r, "cacheWrite": w, "window": int(size) if size else None}
+
+
+def tokens(text):
+    """A token count, written out or with K or M after it ("1000000", "1M", "200K"), else None."""
+    text = (text or "").strip().upper()
+    scale = {"K": 1_000, "M": 1_000_000}.get(text[-1:], 1)
+    value = amount(text[:-1] if scale > 1 else text)
+    return value * scale if value is not None else None
 
 
 def parse(text, source="snapshot"):

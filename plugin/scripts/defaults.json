@@ -98,6 +98,44 @@
    "rounds": 3
   }
  ],
+ "ladderFit": [
+  {
+   "size": "XS",
+   "files": 1,
+   "lines": 10,
+   "surfaces": 1,
+   "risk": "low",
+   "visible": false,
+   "unknowns": 0
+  },
+  {
+   "size": "S",
+   "files": 5,
+   "lines": 200,
+   "surfaces": 1,
+   "risk": "normal",
+   "visible": false,
+   "unknowns": 0
+  },
+  {
+   "size": "M",
+   "files": 15,
+   "lines": 400,
+   "surfaces": 2,
+   "risk": "high",
+   "visible": true,
+   "unknowns": 0
+  },
+  {
+   "size": "L",
+   "files": null,
+   "lines": null,
+   "surfaces": null,
+   "risk": "high",
+   "visible": true,
+   "unknowns": null
+  }
+ ],
  "hookShare": 0.05,
  "confirmation": {
   "words": [],
@@ -314,5 +352,9 @@
  "dataKeptByShell": [
   "open-points",
   "errors.log"
- ]
+ ],
+ "handoffCost": {
+  "handoffOutputTokens": 3000,
+  "freshContextTokens": 40000
+ }
 }

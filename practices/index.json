@@ -434,5 +434,24 @@
         "mode": "warn"
       }
     ]
+  },
+  {
+    "number": "0019",
+    "title": "Start new work on a lean context",
+    "file": "0019-start-new-work-on-a-lean-context.md",
+    "priority": "Core",
+    "category": "process",
+    "source": "Learned in project work",
+    "appliesTo": "the session that plans and leads the work, and the work owner who decides",
+    "appliesWhen": "a new piece of work is about to start in a session that already holds a long conversation",
+    "appliesWhere": "the point where the new work's plan is written",
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "handoff_before_new_work",
+        "stage": "shell",
+        "mode": "block"
+      }
+    ]
   }
 ]

@@ -31,7 +31,13 @@ def delivering(ctx):
     """The hand-over's reason when the plan is confirmed (at any hand-over after that, not only at the delivery
     state), else None: the Misses, the review and the comparison apply then."""
     what = ctx.handover()
-    return what if what and plan_file.is_confirmed(ctx.plan) else None
+    return what if what and plan_file.was_confirmed(ctx.plan) else None
+
+
+def end_plan(ctx):
+    """A hand-over the guards let through ends a plan being delivered: the next work needs its own plan."""
+    if plan_file.end_at_handover(ctx.plan):
+        ctx.plan_dirty = True
 
 
 @check(fail_closed=True)
@@ -39,6 +45,7 @@ def done_gate(ctx):
     what = ctx.handover()
     if not what:
         return None
+    ctx.after_allow.append(lambda: end_plan(ctx))   # runs only if nothing denies the hand-over
     try:
         still_open = open_points(ctx.session)
     except OSError as error:

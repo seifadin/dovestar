@@ -6,9 +6,12 @@ Skills call only this script:
                                                                profile snapshot is kept unless PLAN has one)
   python3 plan_file.py snapshot --file F --from PROFILE.md     store the profile's machine-read sections (a
                                                                confirmed plan goes back to "planned", as a rewrite does)
-  python3 plan_file.py state    --file F --to building|checking|delivering     forward only
+  python3 plan_file.py state    --file F --to building|checking|delivering|delivered     forward only
+                                                               ("delivered" only from "delivering": the plan has
+                                                               ended, and new work needs a new plan)
   python3 plan_file.py show     --file F
   python3 plan_file.py score    --file F     the estimate against the allowance row for its size
+  python3 plan_file.py fit      --file F     the size the ladder gives the plan's scores
 
 Exit 0, or 2 with the reason on stderr. "confirmed" is never set here: only the prompt hook sets it,
 from the work owner's own message (record_confirmation).
@@ -21,10 +24,12 @@ import time
 import profile_snapshot
 from hook_support import chat_file, data_folder, glob_match, locked, read_json, write_json
 
-STATES = ["planned", "confirmed", "building", "checking", "delivering"]
+STATES = ["planned", "confirmed", "building", "checking", "delivering", "delivered"]
 SIZES = ["XS", "S", "M", "L"]
 RISKS = ["low", "normal", "high"]
-SETTABLE = ["building", "checking", "delivering"]
+SETTABLE = ["building", "checking", "delivering", "delivered"]
+# What the ladder scores (ladder, The ladder): numbers, and whether users can see the change. Risk comes from the parts.
+SCORE_NUMBERS = ("files", "lines", "surfaces", "unknowns")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -60,6 +65,73 @@ def part_problems(i, part):
     if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
         found.append(f"{label}.files must be a list of globs")
     return found
+
+
+def score_problems(plan):
+    """The ladder's scores and the turns estimate every new plan carries (no size is assumed)."""
+    scores = plan.get("scores")
+    if not isinstance(scores, dict):
+        found = [("scores must be an object: files, lines, surfaces, unknowns (whole numbers) and visible (true or "
+                  "false), the ladder's scores for the work")]
+    else:
+        found = [f"scores.{key} must be a whole number, 0 or more" for key in SCORE_NUMBERS
+                 if not whole(scores.get(key))]
+        if not isinstance(scores.get("visible"), bool):
+            found.append("scores.visible must be true or false")
+    if isinstance(scores, dict) and whole(scores.get("files")) and scores["files"] < len(named_files(plan)):
+        found.append(f"scores.files ({scores['files']}) is fewer than the {len(named_files(plan))} files the parts "
+                     "name")
+    if isinstance(scores, dict) and whole(scores.get("surfaces")) and scores["surfaces"] < 1:
+        found.append("scores.surfaces must be 1 or more")
+    turns = (plan.get("estimate") or {}).get("turns") if isinstance(plan.get("estimate"), dict) else None
+    if not whole(turns) or turns < 1:
+        found.append("estimate.turns must be a whole number, 1 or more: the main session's model responses the work "
+                     "should take (ladder, Fit)")
+    return found
+
+
+GLOB_MARKS = set("*?[")
+
+
+def listed_files(plan):
+    """Every file or glob the parts list, each written one way (./a.py is a.py)."""
+    return {os.path.normpath(f) for p in (plan or {}).get("parts") or [] if isinstance(p, dict)
+            and isinstance(p.get("files"), list) for f in p["files"] if isinstance(f, str) and f}
+
+
+def named_files(plan):
+    """The distinct files the parts name outright (a glob counts as none: it may match one file or many)."""
+    return {f for f in listed_files(plan) if not GLOB_MARKS & set(f)}
+
+
+def whole(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def highest_risk(plan):
+    risks = [p.get("risk") for p in plan.get("parts") or [] if isinstance(p, dict) and p.get("risk") in RISKS]
+    return max(risks, key=RISKS.index) if risks else "low"
+
+
+def fits(row, scores, risk):
+    """Whether work with these scores fits a row of the ladder's fit table (a limit of null is no limit)."""
+    for key in SCORE_NUMBERS:
+        limit = row.get(key)
+        if limit is not None and scores[key] > limit:
+            return False
+    if row.get("risk") in RISKS and RISKS.index(risk) > RISKS.index(row["risk"]):
+        return False
+    return not (scores["visible"] and row.get("visible") is False)
+
+
+def fit(plan):
+    """The smallest size whose row of the ladder's fit table (defaults' ladderFit) holds the plan's scores and its
+    highest risk, or None when no row does or the scores are missing."""
+    if score_problems(plan):
+        return None
+    rows = {r.get("size"): r for r in defaults().get("ladderFit", []) if isinstance(r, dict)}
+    risk = highest_risk(plan)
+    return next((size for size in SIZES if size in rows and fits(rows[size], plan["scores"], risk)), None)
 
 
 def problems(plan):
@@ -112,7 +184,37 @@ def owner_for_path(plan, rel):
 
 
 def is_confirmed(plan):
-    return bool(plan) and STATES.index(plan.get("state", "planned")) >= STATES.index("confirmed")
+    """Confirmed and not yet delivered: a delivered plan has ended, so it confirms no new work."""
+    if not plan or plan.get("state") not in STATES:
+        return False
+    return STATES.index("confirmed") <= STATES.index(plan["state"]) < STATES.index("delivered")
+
+
+def was_confirmed(plan):
+    """Confirmed at some point, delivered included: the hand-over checks still apply to a delivered plan's work."""
+    return bool(plan) and plan.get("state") in STATES and STATES.index(plan["state"]) >= STATES.index("confirmed")
+
+
+def end_at_handover(plan):
+    """After a hand-over that the guards let through, a plan being delivered has ended (True when it moved)."""
+    if plan and plan.get("state") == "delivering":
+        plan["state"] = "delivered"
+        return True
+    return False
+
+
+def widened(plan, owner, rel):
+    """The plan with rel added to the first part the owner holds, its files score one higher, and the size the
+    ladder then gives it; (None, None) when the owner holds no part."""
+    part = next((i for i, p in enumerate(plan.get("parts") or []) if isinstance(p, dict) and p.get("owner") == owner),
+                None)
+    if part is None:
+        return None, None
+    grown = json.loads(json.dumps(plan))
+    grown["parts"][part]["files"] = [*grown["parts"][part].get("files", []), rel]
+    if isinstance(grown.get("scores"), dict) and whole(grown["scores"].get("files")):
+        grown["scores"]["files"] += 1
+    return grown, fit(grown)
 
 
 def record_confirmation(plan, prompt_id):
@@ -159,11 +261,23 @@ def write_command(path, args):
         plan = json.loads(read_source(args))
     except ValueError as error:
         fail(f"the plan is not valid JSON: {error}")
-    found = problems(plan)
+    found = problems(plan) + (score_problems(plan) if isinstance(plan, dict) else [])
     if found:
         fail("; ".join(found))
+    sized = fit(plan)
+    if sized != plan["size"]:
+        fail(f"size {plan['size']} isn't the ladder's size for these scores (highest risk {highest_risk(plan)}): "
+             + (f"they fit {sized}, the smallest row that holds them (the fit table in the ladder)" if sized else
+                "no row of the ladder's fit table holds them"))
     old = load(path)
     plan = {**plan, "version": 1, "state": "planned", "confirmedBy": None}
+    # A plan written after a delivered one starts its own counts once confirmed (record_confirmation); a rewrite
+    # before that yes still follows the delivered plan.
+    pending_follow = old and old.get("follows") == "delivered" and old.get("state") == "planned"
+    if old and (old.get("state") == "delivered" or pending_follow):
+        plan["follows"] = "delivered"
+    else:
+        plan.pop("follows", None)
     if "profile" not in plan and old and "profile" in old:
         plan["profile"] = old["profile"]
     save(path, plan)
@@ -176,9 +290,23 @@ def snapshot_command(path, plan, args):
     save(path, plan)
 
 
+def state_command(path, plan, target):
+    if target not in SETTABLE:
+        fail(f"--to must be one of {', '.join(SETTABLE)} (only the owner's own message confirms a plan)")
+    if not is_confirmed(plan):
+        fail("the plan has been delivered; new work needs a new plan" if plan["state"] == "delivered"
+             else "the plan is not confirmed yet")
+    if target == "delivered" and plan["state"] != "delivering":
+        fail("only a plan being delivered can be marked delivered")
+    if STATES.index(target) < STATES.index(plan["state"]):
+        fail(f"the plan is already {plan['state']}; states only move forward")
+    plan["state"] = target
+    save(path, plan)
+
+
 def main(argv):
-    if len(argv) < MIN_ARGS or argv[1] not in ("write", "snapshot", "state", "show", "score"):
-        fail("usage: plan_file.py write|snapshot|state|show|score --file F [--from X] [--to STATE]")
+    if len(argv) < MIN_ARGS or argv[1] not in ("write", "snapshot", "state", "show", "score", "fit"):
+        fail("usage: plan_file.py write|snapshot|state|show|score|fit --file F [--from X] [--to STATE]")
     command, args = argv[1], argv[2:]
     path = option(args, "--file")
     if not path:
@@ -195,18 +323,12 @@ def main(argv):
                 print(json.dumps(plan, ensure_ascii=False, indent=1))
             elif command == "score":
                 print(score(plan))
+            elif command == "fit":
+                print(fit(plan) or "no row fits")
             elif command == "snapshot":
                 snapshot_command(path, plan, args)
             else:
-                target = option(args, "--to")
-                if target not in SETTABLE:
-                    fail(f"--to must be one of {', '.join(SETTABLE)} (only the owner's own message confirms a plan)")
-                if not is_confirmed(plan):
-                    fail("the plan is not confirmed yet")
-                if STATES.index(target) < STATES.index(plan["state"]):
-                    fail(f"the plan is already {plan['state']}; states only move forward")
-                plan["state"] = target
-                save(path, plan)
+                state_command(path, plan, option(args, "--to"))
     except (OSError, ValueError) as error:
         fail(f"{error.__class__.__name__}: {error}")
 

@@ -97,6 +97,8 @@ def summary(state):
         "rounds": state["rounds"],
         "misses": state["misses"],
         "hookMs": {stage: t["totalMs"] for stage, t in state["timings"].items()},
+        # the delivered plan's counts, kept when the next plan was confirmed (its own counts start at zero)
+        **({"previousPlan": state["previousPlan"]} if state.get("previousPlan") else {}),
     }
 
 

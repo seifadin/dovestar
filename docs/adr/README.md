@@ -26,3 +26,5 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0018 | [Fixes are re-checked until clean, each by its own role](0018-re-check-until-clean.md) | plugin | 2026-12-13 | Accepted |
 | 0019 | [Cards carry their enforcement](0019-cards-carry-their-enforcement.md) | plugin | 2026-12-18 | Accepted |
 | 0020 | [Guards check themselves and warn first](0020-guards-check-themselves-and-warn-first.md) | plugin | 2026-12-18 | Accepted |
+| 0021 | [Every piece of work is sized](0021-every-piece-of-work-is-sized.md) | plugin | 2026-12-18 | Accepted |
+| 0022 | [Hand off when it costs less](0022-hand-off-when-it-costs-less.md) | plugin | 2026-12-18 | Accepted |

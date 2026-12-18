@@ -16,7 +16,7 @@ Propose a handoff only when the next piece of work doesn't need what this sessio
 - **Propose it:** the next work stands on its own (a new feature, a new version with its own plan); or work stops before delivery (end of day, waiting on the user, a usage limit).
 - **Stay:** the next work fixes or continues what happened here, and its evidence is in this conversation; a fresh session would lose it.
 
-Every new session is one more chat for the user to keep track of, so don't propose one by habit.
+Every new session is one more chat for the user to keep track of, so don't propose one by habit. When a new plan is written, `handoff_before_new_work` (card 0019) weighs the two costs from this session's own usage; when it asks, show the user its figures and let them decide.
 
 ## Write
 

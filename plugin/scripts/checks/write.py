@@ -18,6 +18,10 @@ def not_ready(ctx):
     if not ctx.plan:
         return {"finding": "there is no plan file for this chat, so nothing is confirmed.",
                 "fix": "write the plan with the plan skill and ask the work owner to confirm it"}
+    if ctx.plan.get("state") == "delivered":
+        return {"finding": "the plan was delivered, so it confirms no new work (a small follow-up included).",
+                "fix": "size the new work by the ladder, write its plan with the plan skill and ask the work owner "
+                       "to confirm it"}
     return {"finding": "the plan is not confirmed yet.",
             "fix": "ask the work owner to confirm the plan, then try again"}
 
@@ -52,7 +56,53 @@ def ready_gate(ctx):
         return {"finding": f"writing {ctx.relpath(path)} before the work is ready: {found['finding']}",
                 "fix": found["fix"]}
     ctx.after_allow.append(lambda: start_building(ctx))
-    return None
+    return outside_plan(ctx, ctx.relpath(path))
+
+
+def writer(ctx):
+    """Who is writing: the linked agent's owner, "main" for the main session, None for an agent not linked."""
+    if not ctx.agent_id:
+        return "main"
+    me = agent_owner(ctx)
+    return me.get("owner") if me else None
+
+
+def grow(ctx, grown):
+    """Put the grown plan in place, keeping the state the plan has by now (start_building may have moved it)."""
+    state = ctx.plan.get("state")
+    ctx.plan.clear()
+    ctx.plan.update({**grown, "state": state})
+    ctx.plan_dirty = True
+
+
+def outside_plan(ctx, rel):
+    """A write to a file no part of the confirmed plan holds. While the plan keeps its size, the file joins the
+    writer's part and the write goes on, with a note; when it would move the plan up the ladder, the work owner is
+    asked (y lets this write through once and moves the plan to the new size)."""
+    if plan_file.owner_for_path(ctx.plan, rel):
+        return None
+    owner = writer(ctx)
+    grown, size = plan_file.widened(ctx.plan, owner, rel) if owner else (None, None)
+    if grown is None:
+        who = owner or "an agent not linked to a part"
+        return {"finding": f"{rel} is in no part of the plan, and its writer ({who}) holds no part it could join.",
+                "fix": "add the file to a part by writing the plan again, and ask the work owner to confirm it"}
+    old = ctx.plan.get("size")
+    if plan_file.fit(ctx.plan) is None:   # a plan written before plans carried scores: its size can't be rechecked
+        ctx.after_allow.append(lambda: grow(ctx, grown))
+        return {"note": f"Dovestar: {rel} was not in the plan; it joins {owner}'s part. The plan carries no ladder "
+                        "scores (written by an older Dovestar), so its size was not checked again."}
+    if size and old in plan_file.SIZES and plan_file.SIZES.index(size) <= plan_file.SIZES.index(old):
+        grown["size"] = old
+        ctx.after_allow.append(lambda: grow(ctx, grown))
+        return {"note": f"Dovestar: {rel} was not in the plan; it joins {owner}'s part, and the plan stays size {old}."}
+    grown["size"] = size or "L"
+    if ctx.mode == "block":   # moved up only on the work owner's y; a warning alone grows nothing
+        ctx.after_allow.append(lambda: grow(ctx, grown))
+    return {"finding": f"{rel} is in no part of the plan, and adding it moves the plan from size {old} to "
+                       f"{grown['size']} on the ladder.",
+            "fix": f"the work owner can answer y to add it and move the plan to size {grown['size']} (a larger "
+                   "row of the Allowance table), or keep to the plan's files"}
 
 
 CASE_MARK = " | case"   # a line ending in it is matched with case (a format with a fixed spelling)
