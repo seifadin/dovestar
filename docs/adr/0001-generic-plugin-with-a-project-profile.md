@@ -1,7 +1,7 @@
 # 0001. A generic plugin with a project profile
 
 - **Date:** 2026-12-12
-- **Status:** Accepted
+- **Status:** Superseded by [0023](0023-settings-in-layers.md)
 - **Topic:** plugin
 
 ## Context

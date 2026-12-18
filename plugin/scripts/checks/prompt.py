@@ -60,16 +60,26 @@ def is_notification(ctx):
     return any(line.startswith(marker) for line in lines for marker in ctx.defaults.get("notificationMarkers", []))
 
 
+POLITE_MARKS = ".,!…،؛ \t\n"   # what may sit around a yes; a question mark may not (a question is no yes)
+
+
 def is_yes(ctx):
-    return normal(own_words(ctx)) in ctx.defaults.get("yes", [])
+    """A bare yes (an entry of defaults "yes"), alone or with only courtesy words (defaults "courtesyWords", any
+    case) and plain punctuation around it: "yes please", "y, thanks!". Anything else, a second yes included, is
+    not a yes."""
+    text = normal(own_words(ctx))
+    for word in sorted(ctx.defaults.get("courtesyWords", []), key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)", " ", text, flags=re.IGNORECASE)
+    return text.strip(POLITE_MARKS) in ctx.defaults.get("yes", [])
 
 
 @check()
 def record_confirmation(ctx):
-    """The work owner's own message confirms a planned plan: a bare yes (an entry of defaults "yes") when no question
-    is pending, or when the pending question is the ready gate's (that yes answers it by confirming the plan, and
-    drops it); or, where the data lists any, a message with a confirmation word and none of the negations (none
-    by default). A background notification never confirms. Nothing else sets "confirmed"."""
+    """The work owner's own message confirms a planned plan: a bare yes (an entry of defaults "yes", with at most
+    courtesy words; see is_yes) when no question is pending, or when the pending question is the ready gate's (that
+    yes answers it by confirming the plan, and drops it); or, where the data lists any, a message with a
+    confirmation word and none of the negations (none by default). A background notification never confirms.
+    Nothing else sets "confirmed"."""
     plan = ctx.plan
     if not plan or plan.get("state") != "planned" or is_notification(ctx):
         return None
@@ -81,7 +91,7 @@ def record_confirmation(ctx):
     if not ((is_yes(ctx) and asked_ready) or worded):
         return None
     plan_file.record_confirmation(plan, ctx.event.get("prompt_id"))
-    if plan.pop("follows", None) == "delivered":   # new work after a delivered plan: its own counts, once
+    if plan.pop("follows", None):   # new work, not a rewrite of work in hand: its own counts, once
         start = guard_state.fresh()
         ctx.state["previousPlan"] = {key: ctx.state.get(key, start[key]) for key in PLAN_COUNTS}
         for key in PLAN_COUNTS:

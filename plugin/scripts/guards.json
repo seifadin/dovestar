@@ -203,6 +203,16 @@
       "matcher": "Bash"
     },
     {
+      "check": "model_fits_work",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "warn",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
       "check": "guard_data_protected_shell",
       "card": "0018",
       "file": "0018-guards-check-themselves.md",

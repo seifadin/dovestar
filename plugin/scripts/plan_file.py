@@ -4,11 +4,12 @@ next to the open-points list; the prompt hook prints its path on every message.
 Skills call only this script:
   python3 plan_file.py write    --file F --from PLAN.json      validate, save as "planned" (an existing
                                                                profile snapshot is kept unless PLAN has one)
-  python3 plan_file.py snapshot --file F --from PROFILE.md     store the profile's machine-read sections (a
+  python3 plan_file.py snapshot --file F --project DIR         store the settings the guards read, in layers: built-in,
+                                                               the project's detected facts, its overrides file (a
                                                                confirmed plan goes back to "planned", as a rewrite does)
-  python3 plan_file.py state    --file F --to building|checking|delivering|delivered     forward only
-                                                               ("delivered" only from "delivering": the plan has
-                                                               ended, and new work needs a new plan)
+                       (or --from OVERRIDES.md [--project DIR] for an overrides text held elsewhere)
+  python3 plan_file.py state    --file F --to building|checking|delivering     forward only ("delivered" is set
+                                                               only by the delivery hook, at a hand-over)
   python3 plan_file.py show     --file F
   python3 plan_file.py score    --file F     the estimate against the allowance row for its size
   python3 plan_file.py fit      --file F     the size the ladder gives the plan's scores
@@ -27,7 +28,7 @@ from hook_support import chat_file, data_folder, glob_match, locked, read_json, 
 STATES = ["planned", "confirmed", "building", "checking", "delivering", "delivered"]
 SIZES = ["XS", "S", "M", "L"]
 RISKS = ["low", "normal", "high"]
-SETTABLE = ["building", "checking", "delivering", "delivered"]
+SETTABLE = ["building", "checking", "delivering"]   # "delivered" only by the delivery hook, at a hand-over
 # What the ladder scores (ladder, The ladder): numbers, and whether users can see the change. Risk comes from the parts.
 SCORE_NUMBERS = ("files", "lines", "surfaces", "unknowns")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -156,6 +157,8 @@ def problems(plan):
     for i, item in enumerate(plan.get("team") or []):
         if not isinstance(item, dict) or not isinstance(item.get("role"), str):
             found.append(f"team[{i}] needs a role")
+    if "mainModel" in plan and not isinstance(plan["mainModel"], str):
+        found.append("mainModel must be the main session's model ID, as text")
     if "profile" in plan and not isinstance(plan["profile"], dict):
         found.append("profile must be an object")
     return found
@@ -218,8 +221,10 @@ def widened(plan, owner, rel):
 
 
 def record_confirmation(plan, prompt_id):
-    """Mark a planned plan confirmed by the work owner's own message (only the prompt hook calls this)."""
+    """Mark a planned plan confirmed by the work owner's own message (only the prompt hook calls this); from now
+    on it is work in hand, through rewrites and snapshots, until it is delivered."""
     plan["state"] = "confirmed"
+    plan["inHand"] = True
     plan["confirmedBy"] = {"promptId": prompt_id, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
 
 
@@ -256,6 +261,21 @@ def read_source(args):
         return fail(f"cannot read {source}: {error}")
 
 
+def hooks_silent(path):
+    """Warn when no Dovestar hook has run in this chat: its state file (beside the plans folder, with the plan
+    file's name) records no message seen by the prompt hook. The guards then aren't running here: a host that
+    doesn't run plugin hooks (such as a cloud thread of a Project), or hooks turned off."""
+    state = os.path.join(os.path.dirname(os.path.dirname(path)), "state", os.path.basename(path))
+    found = read_json(state)
+    timings = found.get("timings") if isinstance(found, dict) else None
+    prompt = timings.get("prompt") if isinstance(timings, dict) else None
+    runs = prompt.get("runs") if isinstance(prompt, dict) else None
+    if not (isinstance(runs, int) and runs > 0):
+        sys.stderr.write("plan_file.py: warning: no Dovestar hook has run in this chat, so the guards aren't "
+                         "checking this work here (a host that doesn't run plugin hooks, or hooks turned off). The "
+                         "plan is written; follow the rules by hand, or run the work where the hooks run.\n")
+
+
 def write_command(path, args):
     try:
         plan = json.loads(read_source(args))
@@ -264,6 +284,7 @@ def write_command(path, args):
     found = problems(plan) + (score_problems(plan) if isinstance(plan, dict) else [])
     if found:
         fail("; ".join(found))
+    hooks_silent(path)
     sized = fit(plan)
     if sized != plan["size"]:
         fail(f"size {plan['size']} isn't the ladder's size for these scores (highest risk {highest_risk(plan)}): "
@@ -271,11 +292,16 @@ def write_command(path, args):
                 "no row of the ladder's fit table holds them"))
     old = load(path)
     plan = {**plan, "version": 1, "state": "planned", "confirmedBy": None}
-    # A plan written after a delivered one starts its own counts once confirmed (record_confirmation); a rewrite
-    # before that yes still follows the delivered plan.
-    pending_follow = old and old.get("follows") == "delivered" and old.get("state") == "planned"
-    if old and (old.get("state") == "delivered" or pending_follow):
-        plan["follows"] = "delivered"
+    # A plan written over one that isn't work in hand (a delivered plan, or one never confirmed, as a plan handed
+    # over by an older Dovestar is) starts its own counts once confirmed (record_confirmation). A rewrite before
+    # that yes keeps what it follows; a rewrite of confirmed work in hand keeps the counts.
+    # "inHand" marks work confirmed once and not yet delivered; it survives rewrites and snapshots until delivery.
+    plan.pop("inHand", None)
+    if old and old.get("inHand") and old.get("state") != "delivered":
+        plan["inHand"] = True
+        plan.pop("follows", None)
+    elif old and old.get("state") in ("planned", "delivered"):
+        plan["follows"] = old.get("follows") or old["state"]
     else:
         plan.pop("follows", None)
     if "profile" not in plan and old and "profile" in old:
@@ -284,7 +310,17 @@ def write_command(path, args):
 
 
 def snapshot_command(path, plan, args):
-    plan["profile"] = profile_snapshot.parse(read_source(args), "snapshot")
+    """The settings the guards will read for this plan, in layers (decision 0023): from --project, the project's
+    folder (its detected facts and its overrides file, when it has one); or from --from, an overrides file's text,
+    with the detected facts of --project when it is given too."""
+    project = option(args, "--project")
+    if option(args, "--from"):
+        plan["profile"] = profile_snapshot.layered(read_source(args), project, "snapshot")
+    elif project:
+        plan["profile"] = profile_snapshot.load_disk(project, explicit=True)
+        plan["profile"]["source"] = "snapshot"
+    else:
+        fail("--project (the project's folder) or --from (its overrides file) is needed")
     if is_confirmed(plan):   # what the owner confirmed no longer holds: as with a rewritten plan
         plan["state"], plan["confirmedBy"] = "planned", None
     save(path, plan)
@@ -296,8 +332,6 @@ def state_command(path, plan, target):
     if not is_confirmed(plan):
         fail("the plan has been delivered; new work needs a new plan" if plan["state"] == "delivered"
              else "the plan is not confirmed yet")
-    if target == "delivered" and plan["state"] != "delivering":
-        fail("only a plan being delivered can be marked delivered")
     if STATES.index(target) < STATES.index(plan["state"]):
         fail(f"the plan is already {plan['state']}; states only move forward")
     plan["state"] = target

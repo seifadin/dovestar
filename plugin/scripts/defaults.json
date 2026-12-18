@@ -11,8 +11,13 @@
   {
    "key": "stallMinutes",
    "label": "Stall time",
-   "default": "10 minutes",
-   "value": 10,
+   "default": "by size: 10 minutes at XS and S, 20 at M, 45 at L; or twice the agent's estimate when that is longer",
+   "value": {
+    "XS": 10,
+    "S": 10,
+    "M": 20,
+    "L": 45
+   },
    "profileSection": "Caps"
   },
   {
@@ -32,9 +37,9 @@
   {
    "key": "models",
    "label": "Models for each level",
-   "default": "none: read by the `setup` skill's Models step",
+   "default": "built in (models.json, read from the vendor's pages and refreshed with each release)",
    "value": null,
-   "profileSection": "Models"
+   "profileSection": "Models, only where they differ"
   },
   {
    "key": "practicesLibrary",
@@ -53,7 +58,7 @@
   {
    "key": "sprintLog",
    "label": "Sprint log",
-   "default": "at the end of the profile",
+   "default": ".dovestar/sprint-log.md, beside the overrides file",
    "value": null,
    "profileSection": "Sprint log"
   },
@@ -158,6 +163,21 @@
   "Yes",
   "نعم"
  ],
+ "courtesyWords": [
+  "please",
+  "pls",
+  "plz",
+  "thanks",
+  "thank you",
+  "thx",
+  "شكرا",
+  "شكراً",
+  "شكرًا",
+  "لو سمحت",
+  "من فضلك",
+  "رجاء",
+  "رجاءً"
+ ],
  "readOnlyRoles": [
   "explorer",
   "researcher",
@@ -212,7 +232,9 @@
   "install",
   "patch",
   "unlink",
-  "shred"
+  "shred",
+  "rsync",
+  "scp"
  ],
  "gitWriteVerbs": [
   "add",

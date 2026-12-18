@@ -1,0 +1,48 @@
+{
+ "generatedBy": "the setup skill's Models step (model_levels.py), read by two readers and confirmed by the maintainer",
+ "vendor": "anthropic",
+ "read": "2026-12-18",
+ "pages": [
+  "https://platform.claude.com/docs/en/models/overview",
+  "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+  "https://platform.claude.com/docs/en/about-claude/pricing"
+ ],
+ "levels": {
+  "top": {
+   "model": "claude-fable-5-2",
+   "start": "fable",
+   "input": 8.0,
+   "output": 40.0,
+   "cacheRead": 0.2,
+   "cacheWrite": 10.0,
+   "window": 1000000
+  },
+  "middle": {
+   "model": "claude-opus-5-5",
+   "start": "opus",
+   "input": 4.0,
+   "output": 20.0,
+   "cacheRead": 0.2,
+   "cacheWrite": 5.0,
+   "window": 1000000
+  },
+  "entry": {
+   "model": "claude-sonnet-5-5",
+   "start": "sonnet",
+   "input": 2.0,
+   "output": 10.0,
+   "cacheRead": 0.1,
+   "cacheWrite": 2.5,
+   "window": 1000000
+  },
+  "lite": {
+   "model": "claude-haiku-5-5",
+   "start": "haiku",
+   "input": 0.1,
+   "output": 0.5,
+   "cacheRead": 0.01,
+   "cacheWrite": 0.125,
+   "window": 1000000
+  }
+ }
+}

@@ -4,7 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SCRIPTS, plan } from './guard-helpers.js';
@@ -96,12 +96,19 @@ test('snapshot: the profile\'s machine-read sections are stored, kept over a rew
   assert.deepEqual(p.extraAudit, ['my rule | forbidden | *.js']);
   assert.deepEqual(p.practices, { '0008': true, '0011': false });
   assert.deepEqual(p.guardModes, { ready_gate: { mode: 'warn', sprintsLeft: 2 }, done_gate: { mode: 'block' } });
-  assert.deepEqual(p.models, { entry: { model: 'claude-x', start: 'sonnet', input: null, output: null, cacheRead: null, cacheWrite: null, window: null } });
+  assert.deepEqual(p.models.entry, { model: 'claude-x', start: 'sonnet', input: null, output: null, cacheRead: null, cacheWrite: null, window: null }, 'the file\'s row replaces the built-in entry level; the other levels stay built in');
+  assert.ok(p.models.middle);
   assert.match(p.acceptedWarnings[0], /^`lint`: "a warning \(N\)"/);
   cli('plan_file.py', 'write', '--file', file, '--from', input('in9.json', plan({ size: 'S' })));
   assert.equal(read(file).profile.uiPaths[0], 'src/ui/**', 'a rewrite keeps the snapshot');
   const direct = JSON.parse(cli('profile_snapshot.py', fresh('prof1.md')).out);
-  assert.deepEqual({ ...direct, source: 'snapshot' }, p);
+  for (const key of direct.present.filter((k) => k !== 'models')) {
+    assert.deepEqual(p[key], direct[key], `${key}: the snapshot reads the file as the parser does`);
+    assert.equal(p.from[key], 'file', key);
+  }
+  for (const key of Object.keys(p.from).filter((k) => !direct.present.includes(k))) {
+    assert.notEqual(p.from[key], 'file', `${key}: a section the file lacks comes from the layers below`);
+  }
   assert.deepEqual(JSON.parse(cli('profile_snapshot.py', input('prof2.md', '## User interface\n\nNone.\n')).out).uiPaths, []);
 });
 
@@ -193,11 +200,12 @@ test('state: a plan ends at delivery; a delivered plan confirms nothing and move
   const file = fresh('p10.json');
   cli('plan_file.py', 'write', '--file', file, '--from', input('in21.json', plan()));
   writeFileSync(file, JSON.stringify({ ...read(file), state: 'building', confirmedBy: { promptId: 'p', at: 'now' } }));
-  assert.match(cli('plan_file.py', 'state', '--file', file, '--to', 'delivered').err, /only a plan being delivered can be marked delivered/);
   assert.equal(cli('plan_file.py', 'state', '--file', file, '--to', 'delivering').status, 0);
-  assert.equal(cli('plan_file.py', 'state', '--file', file, '--to', 'delivered').status, 0);
-  assert.equal(read(file).state, 'delivered');
-  for (const target of ['building', 'checking', 'delivering', 'delivered']) {
+  const byHand = cli('plan_file.py', 'state', '--file', file, '--to', 'delivered');
+  assert.equal(byHand.status, 2, 'only the delivery hook ends a plan, at a hand-over: never by hand (a count reset could be forged)');
+  assert.match(byHand.err, /--to must be one of building, checking, delivering/);
+  writeFileSync(file, JSON.stringify({ ...read(file), state: 'delivered' }));   // what the delivery hook does
+  for (const target of ['building', 'checking', 'delivering']) {
     const r = cli('plan_file.py', 'state', '--file', file, '--to', target);
     assert.equal(r.status, 2, target);
     assert.match(r.err, /the plan has been delivered; new work needs a new plan/);
@@ -223,4 +231,63 @@ test('write: scores never claim fewer files than the parts name; a plan after a 
   writeFileSync(file, JSON.stringify({ ...read(file), state: 'building' }));
   cli('plan_file.py', 'write', '--file', file, '--from', input('in35.json', plan()));
   assert.equal(read(file).follows, undefined, 'a rewrite of work in hand follows nothing');
+  const fresh2 = fresh('p12.json');
+  cli('plan_file.py', 'write', '--file', fresh2, '--from', input('in36.json', plan()));
+  cli('plan_file.py', 'write', '--file', fresh2, '--from', input('in37.json', plan()));
+  assert.equal(read(fresh2).follows, 'planned', 'a plan over one never confirmed (handed over by an older Dovestar, say) starts its own counts too');
+});
+
+test('write: warns when no Dovestar hook has run in the chat; snapshot takes the settings in layers from the project', () => {
+  const file = fresh('p20.json');
+  const silent = cli('plan_file.py', 'write', '--file', file, '--from', input('in40.json', plan()));
+  assert.equal(silent.status, 0);
+  assert.match(silent.err, /no Dovestar hook has run in this chat/);
+  mkdirSync(join(dir, 'state'), { recursive: true });
+  writeFileSync(join(dir, 'state', 'p20.json'), JSON.stringify({ timings: { prompt: { runs: 3 } } }));
+  mkdirSync(join(dir, 'plans2'), { recursive: true });
+  const heard = join(dir, 'plans2', 'p20.json');
+  mkdirSync(join(dir, 'plans2', '..', 'state'), { recursive: true });
+  const r = cli('plan_file.py', 'write', '--file', heard, '--from', input('in41.json', plan()));
+  assert.doesNotMatch(r.err, /no Dovestar hook/, 'the chat\'s state records the prompt hook');
+  assert.match(cli('plan_file.py', 'write', '--file', file, '--from', input('in42.json', plan({ mainModel: 5 }))).err, /mainModel must be the main session's model ID/);
+  const project = mkdtempSync(join(tmpdir(), 'dovestar-layers-'));
+  made.push(project);
+  writeFileSync(join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .' } }));
+  assert.equal(cli('plan_file.py', 'snapshot', '--file', file, '--project', project).status, 0);
+  const p = read(file).profile;
+  assert.deepEqual(p.fullCommands, ['npm test', 'npm run lint']);
+  assert.equal(p.from.fullCommands, 'detected');
+  assert.equal(p.from.models, 'built-in');
+  assert.ok(p.models.middle.model);
+  mkdirSync(join(project, '.dovestar'));
+  writeFileSync(join(project, '.dovestar', 'profile.md'), '# P\n\n## Checks\n\n- `make all`: everything\n');
+  cli('plan_file.py', 'snapshot', '--file', file, '--project', project);
+  assert.deepEqual(read(file).profile.fullCommands, ['make all'], 'a section the overrides file has wins');
+  assert.equal(read(file).profile.from.guardModes, 'built-in', 'a section it lacks comes from below');
+  assert.equal(cli('plan_file.py', 'snapshot', '--file', file).status, 2, 'neither --project nor --from');
+});
+
+test('write: a plan confirmed once stays work in hand through rewrites and snapshots, so its counts never reset', () => {
+  const file = fresh('p30.json');
+  cli('plan_file.py', 'write', '--file', file, '--from', input('in50.json', plan()));
+  writeFileSync(file, JSON.stringify({ ...read(file), state: 'building', inHand: true, follows: undefined }));   // as the prompt hook leaves it
+  cli('plan_file.py', 'write', '--file', file, '--from', input('in51.json', plan()));
+  cli('plan_file.py', 'write', '--file', file, '--from', input('in52.json', plan()));
+  assert.equal(read(file).follows, undefined, 'two rewrites in a row');
+  assert.equal(read(file).inHand, true);
+  writeFileSync(file, JSON.stringify({ ...read(file), state: 'delivered' }));
+  cli('plan_file.py', 'write', '--file', file, '--from', input('in53.json', plan()));
+  assert.equal(read(file).follows, 'delivered', 'after delivery, new work');
+  assert.equal(read(file).inHand, undefined);
+});
+
+test('hooks_silent: a state file of the wrong shape is read as no hook run, never a crash', () => {
+  mkdirSync(join(dir, 'odd', 'plans'), { recursive: true });
+  mkdirSync(join(dir, 'odd', 'state'), { recursive: true });
+  for (const shape of [{ timings: { prompt: [1] } }, { timings: [] }, [], { timings: { prompt: { runs: 'x' } } }]) {
+    writeFileSync(join(dir, 'odd', 'state', 'p40.json'), JSON.stringify(shape));
+    const r = cli('plan_file.py', 'write', '--file', join(dir, 'odd', 'plans', 'p40.json'), '--from', input('in60.json', plan()));
+    assert.equal(r.status, 0, JSON.stringify(shape));
+    assert.match(r.err, /no Dovestar hook has run/);
+  }
 });

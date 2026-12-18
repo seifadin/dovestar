@@ -32,15 +32,27 @@ def ready_gate_agents(ctx):
 
 @check()
 def agent_budget(ctx):
+    """Agent runs against the plan's size: past the plan's estimate, a note (the estimate was a forecast); past the
+    size's Allowance row, the work owner is asked, since the work has outgrown its size (as a file outside the plan
+    does). A plan with no size row is held to its estimate."""
     if not ctx.plan:
         return None
     estimate = (ctx.plan.get("estimate") or {}).get("agentRuns")
+    estimate = estimate if isinstance(estimate, int) and not isinstance(estimate, bool) else None
     row = ctx.allowance()
-    limit = estimate if isinstance(estimate, int) else (row["agents"] if row else None)
-    if limit is None or ctx.state["agentRuns"] + 1 <= limit:
-        return None
-    return {"finding": f"this would be agent run {ctx.state['agentRuns'] + 1}; the confirmed plan allows {limit}.",
-            "fix": "ask the work owner to widen the plan's estimate, then go on"}
+    run = ctx.state["agentRuns"] + 1
+    cap = max(row["agents"], estimate or 0) if row else None   # an estimate past the row was confirmed as such
+    if cap is not None and run > cap:
+        who = f"size {ctx.plan.get('size')}" if cap == row["agents"] else "the confirmed plan"
+        return {"finding": f"this would be agent run {run}; {who} allows {cap}.",
+                "fix": "the work owner can answer y to let this run through, or move the plan to a larger size"}
+    if estimate is not None and run > estimate:
+        if row is None:
+            return {"finding": f"this would be agent run {run}; the confirmed plan allows {estimate}.",
+                    "fix": "ask the work owner to widen the plan's estimate, then go on"}
+        return {"note": f"Dovestar: agent run {run} goes past the plan's estimate of {estimate}, within size "
+                        f"{ctx.plan.get('size')}'s {row['agents']}."}
+    return None
 
 
 @check()

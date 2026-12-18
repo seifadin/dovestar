@@ -1,7 +1,8 @@
 """Dovestar profile reader: the one parser of a project profile's machine-read sections.
 
 parse(text) turns a profile's text into the dict the plan file keeps as its "profile" (and the guards
-read); load_disk(cwd) reads .dovestar/profile.md from CLAUDE_PROJECT_DIR or cwd. The sections it reads:
+read); load_disk(cwd) gives the settings in layers (layered: built-in, detected, then the project's
+.dovestar/profile.md, found from CLAUDE_PROJECT_DIR or cwd). The sections it reads:
 
   ## Checks            fullCommands: bullets "- `cmd`: …" (or, in plain text, every backticked command)
   ## Checks by path    commandsByPath: bullets "- `glob`: `cmd`, `cmd`" ("*" means every file)
@@ -15,12 +16,16 @@ read); load_disk(cwd) reads .dovestar/profile.md from CLAUDE_PROJECT_DIR or cwd.
   ## Models            models: the table's Level, Model and Start value columns, its prices (in / out, cache
                        read / write) and context window
 
-Usage: python3 profile_snapshot.py PROFILE.md   (prints the parsed JSON)
+Usage: python3 profile_snapshot.py PROFILE.md          (prints one file, parsed)
+       python3 profile_snapshot.py --layers PROJECT_DIR (prints the settings the guards read: built-in values,
+                                                        the project's detected facts, its overrides file)
 """
 import json
 import os
 import re
 import sys
+
+import project_facts
 
 BACKTICKED = re.compile(r"`([^`]+)`")
 RULE_WORDS = 2   # a path rule has a glob and at least one command
@@ -144,10 +149,11 @@ def tokens(text):
 
 def parse(text, source="snapshot"):
     """The profile's machine-read sections as one dict (empty lists and maps for what's missing)."""
+    text = text.replace("\r\n", "\n")
     def pick(heading):
         return section(text, heading)
 
-    return {
+    found = {
         "source": source,
         "commandsByPath": commands_by_path(pick("Checks by path")),
         "fullCommands": full_commands(pick("Checks")),
@@ -162,6 +168,58 @@ def parse(text, source="snapshot"):
         "guardModes": guard_modes(pick("Guard modes")),
         "models": models(pick("Models")),
     }
+    found["present"] = [key for key, heading in SECTIONS.items() if pick(heading) is not None]
+    return found
+
+
+# Each machine-read key and the profile heading it comes from: a key whose heading the file has is the file's,
+# however short; one it lacks comes from the layers below (decision 0023).
+SECTIONS = {"commandsByPath": "Checks by path", "fullCommands": "Checks", "uiPaths": "User interface",
+            "sharedPaths": "Shared paths", "otherProjects": "Other projects", "acceptedWarnings": "Accepted warnings",
+            "extraAudit": "Extra audit checks", "deliveryTools": "Delivery tools",
+            "deliveryCommands": "Delivery commands", "practices": "Practices", "guardModes": "Guard modes",
+            "models": "Models"}
+
+
+def built_in():
+    """The plugin's own layer: every key empty but the model levels, read from the vendor's pages and shipped
+    with the plugin (models.json)."""
+    shipped = read_shipped("models.json")
+    layer = {key: ({} if key in ("practices", "guardModes", "models") else []) for key in SECTIONS}
+    layer["models"] = shipped.get("levels") if isinstance(shipped.get("levels"), dict) else {}
+    return layer
+
+
+def read_shipped(name):
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
+            found = json.load(f)
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def layered(file_text=None, root=None, source="layers", hooks=False):
+    """The settings every guard reads, in layers (decision 0023): the plugin's built-in values, then what the
+    project's own files declare (project_facts), then the project's committed overrides file, each key from the
+    highest layer that sets it. "from" names each key's layer, for the settings skill."""
+    result, origin = built_in(), dict.fromkeys(SECTIONS, "built-in")
+    facts = project_facts.detect(root, hooks) if root else {}
+    if facts.get("fullCommands"):
+        result["fullCommands"], origin["fullCommands"] = facts["fullCommands"], "detected"
+    if file_text is not None:
+        given = parse(file_text, source)
+        for key in given.get("present", []):
+            if key == "models":   # rows replace the built-in levels they name; a level they don't name stays
+                if (section(file_text.replace("\r\n", "\n"), "Models") or "").strip().lower().rstrip(".") == "none":
+                    result["models"], origin["models"] = {}, "file"   # "none", as in every section: no levels
+                elif given["models"]:
+                    result["models"], origin["models"] = {**result["models"], **given["models"]}, "file"
+                continue
+            result[key], origin[key] = given[key], "file"
+    result.update({"source": source, "from": origin, "factSources": facts.get("factSources", {}),
+                   "hooksInstalled": facts.get("hooksInstalled")})
+    return result
 
 
 def project_root(cwd=None):
@@ -187,21 +245,32 @@ def disk_path(cwd=None):
     return path if os.path.isfile(path) else None
 
 
-def load_disk(cwd=None):
-    """The parsed profile on disk, or None when there is none or it can't be read."""
-    path = disk_path(cwd)
-    if not path:
-        return None
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return parse(f.read(), "disk")
-    except OSError:
-        return None
+def load_disk(cwd=None, explicit=False, hooks=False):
+    """The settings as the layers give them for the project at cwd: built-in, detected, and its overrides file
+    when it has one (a file that can't be read counts as none). With explicit, cwd is the project's folder itself,
+    whatever CLAUDE_PROJECT_DIR says. With hooks, the layers also say whether the project's git hooks run (None
+    without it)."""
+    if explicit:
+        root = os.path.abspath(cwd)
+        found = os.path.join(root, ".dovestar", "profile.md")
+        path, text = (found if os.path.isfile(found) else None), None
+    else:
+        root, path, text = project_root(cwd), disk_path(cwd), None
+    if path:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            text = None
+    return layered(text, root, "disk", hooks)
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == USAGE_ARGS + 1 and sys.argv[1] == "--layers":
+        print(json.dumps(load_disk(sys.argv[2], explicit=True, hooks=True), ensure_ascii=False, indent=1))
+        sys.exit(0)
     if len(sys.argv) != USAGE_ARGS:
-        sys.stderr.write("usage: profile_snapshot.py PROFILE.md\n")
+        sys.stderr.write("usage: profile_snapshot.py PROFILE.md | --layers PROJECT_DIR\n")
         sys.exit(2)
     with open(sys.argv[1], encoding="utf-8", errors="replace") as source:
         print(json.dumps(parse(source.read()), ensure_ascii=False, indent=1))

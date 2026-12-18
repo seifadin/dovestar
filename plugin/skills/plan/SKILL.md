@@ -11,7 +11,7 @@ Act as **Sentinel** and **Orchestrator**: turn the request into a plan with a ri
 
 ## 1. Load the ground rules
 
-1. Read the project profile, where the `setup` skill looks for it. If there is none, run the `setup` skill first.
+1. Read the project's settings in layers, the way the `setup` skill's "Show what is there first" reads them (decision 0023). The first time in a chat, show the detected facts (their `from` is `detected`) in a line or two and ask, with the plan's questions, whether they are right. Run the `setup` skill only when the work needs a fact none of the layers gives.
 2. Read the project's own working rules where the profile points.
 3. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/ladder.md`: the roles, the ladder, the checks by risk, the four rules, the limits and what every agent does. Note the plugin folder's absolute path: every agent brief needs it (ladder, Paths). If `${CLAUDE_PLUGIN_ROOT}` isn't expanded in this session, find the folder by searching for `dovestar/skills/plan/references/ladder.md`.
 4. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/practices.md` and the Core cards it points to.
@@ -53,8 +53,8 @@ Present the plan, answering 6W1H (card 0016), in this order:
 Record it, then present it:
 
 1. The plan file's path is on the Dovestar reminder (`Dovestar plan file: <path>`).
-2. Write the plan as JSON (the files and owners, risk levels, reuse map, team, estimate with `turns` as the ladder's Fit defines them, and the ladder's `scores`: files, lines, surfaces, visible, unknowns) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
-3. Then take the snapshot of the profile: when the profile isn't on disk (a project document), save its text to a scratch file in the scratchpad or `/tmp`, again never in the plugin's data folder; run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --from <the profile file>`.
+2. Write the plan as JSON (the files and owners, risk levels, reuse map, team, estimate with `turns` as the ladder's Fit defines them, and the ladder's `scores`: files, lines, surfaces, visible, unknowns) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), with `mainModel`, the model ID this session runs on (`model_fits_work` compares it with the level the plan calls for, ladder, Model levels), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
+3. Then take the snapshot of the settings: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --project <the project's folder>`.
 4. Run `plan_file.py score --file <plan file>` and show its result in the Estimate (ladder, Allowance).
 
 Then stop. Start nothing until the user confirms the plan, including the team. Confirmation is the user's own bare yes (ladder, Limits that always hold), recorded by the hook; never record it yourself, and a background agent's notification never confirms. If the answers change the scope or size, write and present the revised plan and stop again.

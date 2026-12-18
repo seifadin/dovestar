@@ -18,7 +18,7 @@ Small work runs in one session wearing every role; large work spreads the roles 
 
 ## Install
 
-See [the plugin's readme](plugin/README.md#setup): from this repository as a marketplace, or as the packaged `dovestar.plugin` built with `npm run package` ([CONTRIBUTING.md](docs/CONTRIBUTING.md#setting-up)). Then, in a project, say "set up Dovestar".
+See [the plugin's readme](plugin/README.md#setup): from this repository as a marketplace, or as the packaged `dovestar.plugin` built with `npm run package` ([CONTRIBUTING.md](docs/CONTRIBUTING.md#setting-up)). Nothing to set up first; to change a setting, say "set up Dovestar" in a project.
 
 ## License
 

@@ -6,7 +6,7 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 
 | № | Decision | Topic | Date | Status |
 |---|---|---|---|---|
-| 0001 | [A generic plugin with a project profile](0001-generic-plugin-with-a-project-profile.md) | plugin | 2026-12-12 | Accepted |
+| 0001 | [A generic plugin with a project profile](0001-generic-plugin-with-a-project-profile.md) | plugin | 2026-12-12 | Superseded by [0023](0023-settings-in-layers.md) |
 | 0002 | [Nine fixed roles that scale](0002-nine-roles-that-scale.md) | plugin | 2026-12-12 | Accepted |
 | 0003 | [The main session is the Sentinel](0003-the-main-session-is-the-sentinel.md) | plugin | 2026-12-12 | Accepted |
 | 0004 | [Cost before speed](0004-cost-before-speed.md) | plugin | 2026-12-12 | Accepted |
@@ -28,3 +28,5 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0020 | [Guards check themselves and warn first](0020-guards-check-themselves-and-warn-first.md) | plugin | 2026-12-18 | Accepted |
 | 0021 | [Every piece of work is sized](0021-every-piece-of-work-is-sized.md) | plugin | 2026-12-18 | Accepted |
 | 0022 | [Hand off when it costs less](0022-hand-off-when-it-costs-less.md) | plugin | 2026-12-18 | Accepted |
+| 0023 | [Settings in layers](0023-settings-in-layers.md) | plugin | 2026-12-18 | Accepted |
+| 0024 | [Fewer, better prompts](0024-fewer-better-prompts.md) | plugin | 2026-12-18 | Accepted |

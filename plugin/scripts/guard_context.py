@@ -106,13 +106,16 @@ class Ctx:
     def is_free_path(self, path):
         """Scratch places that need no confirmed plan: the temporary folder, the plugin's data folder and
         the session's scratchpad. A file inside the project is free only inside the last two."""
-        absolute = os.path.normpath(path if os.path.isabs(path) else os.path.join(self.cwd or self.project_dir, path))
+        # Links resolved on both sides: a link in /tmp to a project file is the project file.
+        absolute = os.path.realpath(path if os.path.isabs(path) else os.path.join(self.cwd or self.project_dir, path))
 
         def inside(folder):
-            return isinstance(folder, str) and bool(folder) and (
-                absolute == os.path.normpath(folder) or absolute.startswith(os.path.normpath(folder) + os.sep))
+            if not (isinstance(folder, str) and folder):
+                return False
+            folder = os.path.realpath(folder)
+            return absolute == folder or absolute.startswith(folder + os.sep)
 
-        root = os.path.normpath(self.project_dir)
+        root = os.path.realpath(self.project_dir)
         if absolute == root or absolute.startswith(root + os.sep):   # the project itself, even when it lies in /tmp
             return inside(self.data_dir) or inside(self.event.get("scratchpad_dir"))
         return any(inside(f) for f in (tempfile.gettempdir(), "/tmp", self.data_dir, self.event.get("scratchpad_dir")))

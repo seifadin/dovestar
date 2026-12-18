@@ -15,10 +15,11 @@
 - **Enforced by:** full_set_once (shell, block)
 - **Enforced by:** record_passing_code (after-check, warn)
 - **Enforced by:** hook_time_share (after-check, warn)
+- **Enforced by:** model_fits_work (shell, warn)
 
 ## Practice
 
-Each part of a change is checked as deeply as its risk calls for; a change that mixes risks gets each part checked at its own level. Independent review, the mechanical checks and a final check for shortcuts hold at every level, and a change users can see is still compared before and after.
+Each part of a change is checked as deeply as its risk calls for, and led by a model whose level fits it, chosen before the work starts; a change that mixes risks gets each part checked at its own level. Independent review, the mechanical checks and a final check for shortcuts hold at every level, and a change users can see is still compared before and after.
 
 | Risk | What it covers | Checks |
 |---|---|---|

@@ -109,6 +109,13 @@ def sentence(text):
 
 
 def ask(ctx, guard, finding, fix):
+    waiting = ctx.state.get("pending")
+    if waiting and (waiting.get("check"), waiting.get("key")) != (guard["check"], ctx.key()):
+        # One question at a time: a second stopped call never replaces the one the work owner is reading.
+        suffix = f" Suggested fix: {fix.rstrip('.')}." if fix else ""
+        return (f"Dovestar {guard['check']}: {sentence(finding)}{suffix} A question about "
+                f"{waiting.get('check')} is already waiting for the work owner; this call stays stopped. Show that "
+                "question, and try this call again after the answer.")
     ctx.state["pending"] = {"check": guard["check"], "key": ctx.key(), "message": finding}
     return QUESTION.format(check=guard["check"], finding=sentence(finding),
                            fix=f"Suggested fix: {fix.rstrip('.')}. " if fix else "")

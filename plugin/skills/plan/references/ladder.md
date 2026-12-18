@@ -62,7 +62,7 @@ Roles may repeat: one `developer` for each independent group of files, one `rese
 
 ## Model levels
 
-Every agent runs on a level, never on a named model. The project profile's Models section maps each level to the vendor's current model, read from the vendor's own pages (the `setup` skill's Models step); every agent is started on it as the `run` skill's Before starting says.
+Every agent runs on a level, never on a named model. Each level's model is built in (`scripts/models.json`, read from the vendor's own pages by the `setup` skill's Models step and refreshed with each release), unless the project's overrides file names others; every agent is started on it as the `run` skill's Before starting says.
 
 | Level | Suits | Used for |
 |---|---|---|
@@ -73,7 +73,7 @@ Every agent runs on a level, never on a named model. The project profile's Model
 
 Readers place models by `LEVEL_DEFINITIONS` in `scripts/model_levels.py`, written once there. The Suits column is for people: Anthropic's own description of its model at each level, from its models overview (<https://platform.claude.com/docs/en/models/overview>).
 
-The main session runs on whatever the human chose. A profile may move a role to another level (Caps).
+The main session runs on whatever the human chose, and the plan says which (`mainModel`). Its level fits the work when it is middle for size M or L or any high-risk part, and entry otherwise; top only on the human's yes. When a new plan is written, `model_fits_work` (shell stage, card 0015) notes a session above or below that level, so the human can start the work on the right model: a switch mid-chat re-reads the whole conversation without the cache. A profile may move a role to another level (Caps).
 
 ## Checks by risk
 
@@ -108,8 +108,8 @@ These hold on every request, not only inside a plan: the plugin's reminder hook 
 - **Agents never commit, push or release** (card 0006). `release_guard` (shell stage) blocks it, with no y/N override; delivery follows the profile.
 - **One owner per file.** Two parts needing one file are one part. A developer that finds it needs another's file stops and reports. Enforced by `one_owner_per_file` (write stage), which finds a developer's part from the `Owner: <name>` line every developer brief carries.
 - **Caps** (from the profile, else the defaults below): agents running at once, the main session not counted; a fresh agent per task; a role moved to another level; agent runs. `agent_level` (agent-start stage) holds each agent to its level.
-- **Budget rule:** the Agent runs cap (Caps) counts the agent runs the work should take. Before starting a run beyond that count, re-checks included, the Sentinel stops and asks the human, saying what the runs so far found and what the next would cost. Enforced against the Allowance table by `agent_budget` (agent-start stage) and `check_run_budget` (shell stage).
-- **Stall rule:** start agents in the background where the product allows, and watch their elapsed time. An agent still running past the stall time (Caps) or twice its estimate is stopped; the Sentinel reports what it finished and what's left, and decides with the human whether to restart it fresh or narrow its task.
+- **Budget rule:** the plan's estimate forecasts the agent runs the work should take; the size's Allowance row caps them. A run past the estimate gets a note; before starting a run past the row, re-checks included, the Sentinel stops and asks the human, saying what the runs so far found and what the next would cost, since the work has outgrown its size. Asking only at that line keeps each question worth reading. Enforced by `agent_budget` (agent-start stage) and `check_run_budget` (shell stage).
+- **Stall rule:** start agents in the background where the product allows, and watch their elapsed time. An agent still running past the stall time for the plan's size (Caps), or twice its estimate when that is longer, is stopped; the Sentinel reports what it finished and what's left, and decides with the human whether to restart it fresh or narrow its task.
 - **Paths:** agents may not see the plugin's folder variable or the project's documents. Every brief answers 6W1H (card 0016) and carries what the agent needs: the relevant parts of the profile and rules (pasted, or as files on disk), each part's risk level, and absolute paths to this ladder, to `scripts/audit.sh` and to the practices (`practices.md`). Enforced by `brief_6w1h` (agent-start stage).
 - **Self-contained projects** (card 0007). Dovestar works inside one project at a time; what it learns is shared only as a generic practice card, after the human confirms. Enforced by `projects_self_contained` (delivery stage).
 - **One source for everything** (card 0009). The plan names what already covers the work before proposing anything new; `reuse_map_followed` (delivery stage) checks the diff against the plan's reuse map.
@@ -120,8 +120,9 @@ Mechanical safeguards replace recall wherever a check can do the job (card 0017)
 
 - **Plan file and state:** one plan file and one state file per chat hold the plan, the profile's machine-read sections and the counts the guards read. Skills use them only through `plan_file.py` and `guard_state.py`.
 - **Modes:** a guard blocks or warns. A new blocking guard warns for 2 sprints first: with no line for it in the profile's Guard modes section, it warns (the 0.3.4 hand-over gate, `done_gate`, is the exception: `blockFromStart` in `defaults.json` lists it, and with no line it uses its card's mode; a check that can't be overridden always blocks at a stage that can deny). A line sets its mode and the sprints it has left (the section is optional), and after those sprints the `log` skill asks the human, gate by gate, whether to switch it to block (decision 10).
-- **The y/N question:** a blocking guard asks the human through the hook (card 0017); only his next message answers it. A bare yes (the `yes` list in `defaults.json`) lets the call through once; any other message, a bare no (the `no` list) included, clears the question and means no. A message that carries one of the `notificationMarkers` in `defaults.json` at the start of any of its lines is a background agent's notification, not his: it answers, clears, confirms and expires nothing (so a line of his own that starts with a marker leaves an earlier pass in force for that message). The same bare yes confirms a planned plan, when no question is pending or the pending one is a ready gate's (`readyChecks`). A pass expires at his next message. `release_guard` never asks.
+- **The y/N question:** a blocking guard asks the human through the hook (card 0017); only his next message answers it. A bare yes lets the call through once: a word of the `yes` list in `defaults.json`, alone or with only `courtesyWords` and plain punctuation around it (no question mark); any other message, a bare no (the `no` list) included, clears the question and means no. A message that carries one of the `notificationMarkers` in `defaults.json` at the start of any of its lines is a background agent's notification, not his: it answers, clears, confirms and expires nothing (so a line of his own that starts with a marker leaves an earlier pass in force for that message). The same bare yes confirms a planned plan, when no question is pending or the pending one is a ready gate's (`readyChecks`). A pass expires at his next message. `release_guard` never asks.
 - **Self-integrity:** the guards check themselves at session start, and again only when the plugin, its guards or Claude Code change (card 0018). The checks that stop work when a field they need is missing are those registered as fail-closed in `plugin/scripts/checks/__init__.py`; the others warn and go on.
+- **Hooks that don't run:** a host may load the plugin without running its hooks (a cloud thread of a Project, say). `plan_file.py write` then warns that no Dovestar hook has run in the chat, so the human knows the guards aren't checking that work.
 - **Hook time:** logged per stage; `hook_time_share` (after-check stage) flags it against the share in `defaults.json` (decision 12). No fixed number is in the code.
 
 ## Defaults
@@ -133,13 +134,13 @@ Each adjustable setting's default, written here once; a project changes it in it
 | Setting | Default | Changed in the profile's |
 |---|---|---|
 | Agents running at once | 3 | Caps |
-| Stall time | 10 minutes | Caps |
+| Stall time | by size: 10 minutes at XS and S, 20 at M, 45 at L; or twice the agent's estimate when that is longer | Caps |
 | Agent runs | the number in the confirmed plan's Estimate, re-check runs included; with no number there, the agent runs the plan's team lists plus one re-check run for each checking role in it | Caps |
 | Level of each role | as Model levels says | Caps |
-| Models for each level | none: read by the `setup` skill's Models step | Models |
+| Models for each level | built in (models.json, read from the vendor's pages and refreshed with each release) | Models, only where they differ |
 | Practices library | Dovestar's own, as `practices.md` says | Practices |
 | Models read again after | about a month, unless the vendor's notice period is shorter | Models |
-| Sprint log | at the end of the profile | Sprint log |
+| Sprint log | .dovestar/sprint-log.md, beside the overrides file | Sprint log |
 | Delivery tools and commands | the plugin's own list (the plugin README's Hooks row); none added | Delivery tools, Delivery commands |
 | Accepted warnings, extra audit checks | none | their own sections |
 
@@ -169,6 +170,6 @@ Generated by scripts/records.js from plugin/scripts/defaults.json: never edit by
 Every agent file points here, and every agent:
 
 - reads its brief first, then this ladder's "Limits that always hold" and the Core cards in `practices/` beside it; if something it needs is missing from the brief, it reports that instead of guessing;
-- uses Bash for read-only commands only (searching, reading git history and diffs, running checks and the audit script) when its role writes or changes no code;
+- uses Bash for read-only commands only (searching, reading git history and diffs, running checks and the audit script) when its role writes or changes no code, writing any scratch file under `/tmp` by its full path, written out;
 - flags every uncertainty and never guesses; it reports back instead of improvising outside its task;
 - keeps its report short: what it did, what it found, what's open.

@@ -21,7 +21,7 @@ export const TABLE = [
   ['shell', 'read_only_roles', '0004', 'block', 'Core'], ['shell', 'release_guard', '0006', 'block', 'Core'],
   ['shell', 'pipes_hide_output', '0012', 'block', 'Core'], ['shell', 'check_run_budget', '0015', 'block', 'Core'],
   ['shell', 'guard_data_protected_shell', '0018', 'block', 'Core'], ['shell', 'full_set_once', '0015', 'block', 'Core'],
-  ['shell', 'handoff_before_new_work', '0019', 'block', 'Core'],
+  ['shell', 'handoff_before_new_work', '0019', 'block', 'Core'], ['shell', 'model_fits_work', '0015', 'warn', 'Core'],
   ['after-check', 'accepted_warnings_listed', '0012', 'warn', 'Core'], ['after-check', 'hook_time_share', '0015', 'warn', 'Core'],
   ['after-check', 'record_passing_code', '0015', 'warn', 'Core'], ['after-check', 'record_agent_owner', '0016', 'warn', 'Core'],
   ['agent-stop', 'record_review_done', '0004', 'warn', 'Core'],
@@ -44,7 +44,10 @@ export const GUARD_MODES_MD = (table = TABLE) => `## Guard modes\n\n${table.filt
 // A profile file on disk (.dovestar/profile.md in the project), with the Guard modes added.
 export function diskProfile(project, text = '', table = TABLE) {
   mkdirSync(join(project, '.dovestar'), { recursive: true });
-  writeFileSync(join(project, '.dovestar', 'profile.md'), Buffer.concat([Buffer.from(text), Buffer.from(`\n${GUARD_MODES_MD(table)}`)]));
+  // The test world opts out of the built-in model levels (a Models section of "none" means no levels; an empty one
+  // changes nothing), so a test that starts an agent judges its level only when it sets models itself.
+  const models = /^## Models/m.test(text) ? '' : '\n## Models\n\nnone\n';
+  writeFileSync(join(project, '.dovestar', 'profile.md'), Buffer.concat([Buffer.from(text), Buffer.from(`\n${GUARD_MODES_MD(table)}${models}`)]));
 }
 
 export function makeWorld(made, { table = TABLE, session = 's1' } = {}) {

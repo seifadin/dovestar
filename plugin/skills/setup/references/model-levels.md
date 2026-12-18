@@ -1,6 +1,6 @@
 # Models step: which model is each level
 
-The ladder gives every role a level (ladder, Model levels). This step finds which of the vendor's current models is each level, from the vendor's own pages, and records it in the profile's Models section. Nothing here names a model: the pages do.
+The ladder gives every role a level (ladder, Model levels). This step finds which of the vendor's current models is each level, from the vendor's own pages. The plugin ships the levels it found for Anthropic (`scripts/models.json`, refreshed with each release), so a project runs this step only for another vendor, or when the built-in levels are a month old; it records rows in the overrides file's Models section only where they differ from the built-in ones. Nothing here names a model: the pages do.
 
 The script is `<plugin folder>/scripts/model_levels.py`; the vendors it knows, their pages and the notes readers are given about them, are in `vendors.json` beside it. A profile may name other pages for a vendor in its Models section; then pass them with `--vendors <file>`, a copy of `vendors.json` with those pages.
 

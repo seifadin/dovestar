@@ -19,7 +19,7 @@ Source, the practices library and how Dovestar is built: <https://github.com/sei
 
 | Component | What it does |
 |---|---|
-| Skill `setup` | Writes the project profile (where the project's rules live, its checks, how work is delivered, extra audit checks, caps, Ready and Done, and the models for each level, read from the vendor's own pages), then checks the project against the practices |
+| Skill `setup` | Shows the settings the layers give (built-in, detected from the project's files), asks only what they can't tell, and writes `.dovestar/profile.md` with what differs; then checks the project against the practices |
 | Skill `plan` | Explores, sizes the team, lists every question; waits for your confirmation |
 | Skill `run` | Runs the confirmed team, applies the stall rule, forces the final audit, delivers as the profile says |
 | Skill `handoff` | Writes or resumes from a short handoff so a fresh session continues where the last one stopped |
@@ -39,13 +39,14 @@ Source, the practices library and how Dovestar is built: <https://github.com/sei
    ```
 
    Or install the packaged `dovestar.plugin` file, built as the repository's contributing guide says.
-2. In a project, say "set up Dovestar". It asks a few questions and writes the project profile (`dovestar-profile.md` in the project's documents, or `.dovestar/profile.md` in the repository).
+2. Nothing to set up first: Dovestar reads the project's own check scripts and ships the model levels. To change a setting, say "set up Dovestar": it shows what it found and writes `.dovestar/profile.md` in the repository, holding only what differs (never a project document).
 3. Bring work with "plan this with Dovestar"; confirm the plan with a bare yes (the ladder's Limits name the words that count), and the team runs.
 
 To let agents push in a project that wants it, set `DOVESTAR_ALLOW_PUSH=1` in the environment.
 
 ## Version
 
+- 0.5.0: no file needed to start: the settings come in layers, built-in values (the model levels included), the project's own check scripts and hooks, then one committed overrides file holding only what differs, never a project document (decision 0023); the sprint log in its own file. The main session's model is matched to the work (a note when it runs above or below what the plan calls for); stall time per size; agent runs past the estimate only noted, asked past the size's row; a warning when the chat runs no Dovestar hook; a polite yes counts; read-only roles may write scratch files only under /tmp by their full path (links resolved), and tar, curl, wget, perl -i, awk inplace, rsync, scp and find -exec are judged by what they write; one question waits at a time; the handoff guard judges only commands that write a plan (decision 0024).
 - 0.4.0: sizing before any work: the ladder's rows carry numbers (files, lines, surfaces, risk, visible change, unknowns); each plan records its scores and a turns estimate, and its size must be the smallest row that holds them; delivery ends a plan, so any follow-up gets its own; a file added mid-work extends the plan if the size holds, else the work owner is asked. A guard on writing a new plan compares a handoff with going on (card 0019), using the session's own token usage, the vendor's cache prices and context window, and the work's turns; the Models step now reads those prices and the window. A bare yes counts even with a note the app attaches to the message.
 - 0.3.6: fixes found in use: a background agent's report no longer counts as the user's answer to a y/N question, wherever its marker sits; a line that only sets a variable to a data-folder path for the plugin's own tool (`F=…; python3 …/plan_file.py … --file "$F"`) is no longer refused; a plan_file.py or guard_state.py run from another folder (an old path after a reinstall) is named as such, with the folder expected.
 - 0.3.5: the practice cards carry their own enforcement: one hook per stage of the work runs only that stage's guards, read from the cards; a plan file and the allowance table keep agents, check runs and rounds in proportion to the work; only the checks a change calls for run while building, and the whole set once at delivery; a blocking guard asks first (y/N) and new ones warn for two sprints; guards check themselves at session start; the scope line is three lines; two new Core cards (0017, 0018).

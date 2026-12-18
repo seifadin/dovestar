@@ -10,7 +10,7 @@ Make the ladder fit this project over time.
 
 ## Record
 
-Add one row to the profile's Sprint log table, or to the log its Sprint log section names (its columns: the `setup` skill's profile shape).
+Add one row to the sprint log: `.dovestar/sprint-log.md`, or the log the overrides file's Sprint log section names (its columns: the `setup` skill's sprint log table). An older profile that still holds its table keeps it there until the user moves it.
 
 If the profile's table has no Misses column yet (a profile written before 0.3.0), or no Checks column (before 0.3.5), add it, with an empty cell in the older rows, and show the new header with the row.
 

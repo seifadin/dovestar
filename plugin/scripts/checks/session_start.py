@@ -8,7 +8,8 @@ import subprocess
 import time
 
 from guard_context import guards_path
-from hook_support import GIT, data_folder, read_json, write_json
+from hook_support import data_folder, read_json, write_json
+from project_facts import git_hooks_installed
 
 from checks import check, everything
 from checks.compaction import snapshot_path
@@ -135,23 +136,6 @@ def self_integrity(ctx):
                          "fix what it names, then start a new session so it runs again")
 
 
-def git_hooks_installed(project):
-    def git(*args):
-        return subprocess.run([*GIT, "-C", project, *args], capture_output=True, text=True, timeout=5, check=False)
-    if git("rev-parse", "--git-dir").returncode != 0:
-        return "the project folder is not a git repository"
-    configured = git("config", "core.hooksPath").stdout.strip()
-    if configured:
-        folder = configured if os.path.isabs(configured) else os.path.join(project, configured)
-        return None if os.path.isdir(folder) else f"core.hooksPath points to {configured}, which does not exist"
-    folder = git("rev-parse", "--git-path", "hooks").stdout.strip()
-    folder = folder if os.path.isabs(folder) else os.path.join(project, folder)
-    names = os.listdir(folder) if os.path.isdir(folder) else []
-    if any(os.access(os.path.join(folder, n), os.X_OK) and not n.endswith(".sample") for n in names):
-        return None
-    return "no git hook is installed (core.hooksPath is unset and .git/hooks holds only samples)"
-
-
 @check()
 def hooks_wired(ctx):
     why = known(ctx, "gitHooks", lambda: git_hooks_installed(ctx.project_dir))
@@ -211,8 +195,9 @@ def unset_list_is_new(ctx, unset):
 @check()
 def profile_health(ctx):
     profile = ctx.profile
-    if not profile:
-        return None
+    origin = profile.get("from") if profile else None
+    if not profile or (origin and "file" not in origin.values()):
+        return None   # no overrides file: the built-in and detected values are no profile to correct
     found = []
     if not profile.get("commandsByPath") and not profile.get("fullCommands"):
         found.append("it lists no checks")

@@ -355,6 +355,11 @@
         "check": "hook_time_share",
         "stage": "after-check",
         "mode": "warn"
+      },
+      {
+        "check": "model_fits_work",
+        "stage": "shell",
+        "mode": "warn"
       }
     ]
   },

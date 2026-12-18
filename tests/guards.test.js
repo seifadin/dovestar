@@ -133,7 +133,7 @@ test('a blocked call asks a 🔴 question; the next message passes it once only 
 });
 
 test('anything but a yes passes nothing and clears the question (a bare no too); the next block asks again', () => {
-  for (const answer of ['ok', 'no', 'n', 'N', 'No', 'لا', 'y please', '', 'yy', 'proceed', 'YES', 'yes.', 'x'.repeat(4000)]) {
+  for (const answer of ['ok', 'no', 'n', 'N', 'No', 'لا', 'yes?', '', 'yy', 'proceed', 'YES', 'yes, but not that', 'x'.repeat(4000)]) {
     const w = world();
     write(w, 'src/a/x.js');
     prompt(w, answer);
@@ -150,7 +150,7 @@ test('anything but a yes passes nothing and clears the question (a bare no too);
   assert.equal(readState(w).pending.check, 'ready_gate');
   write(w, 'src/a/first.js');
   write(w, 'src/a/second.js');
-  assert.match(readState(w).pending.key, /second\.js$/, 'the next block replaces the question');
+  assert.match(readState(w).pending.key, /x\.js$/, 'one question at a time: later blocks do not replace it');
 });
 
 test('a background notification answers, clears and expires nothing; the work owner\'s next message still does', () => {
@@ -369,6 +369,9 @@ test('profile_health: a profile with no checks, a bad pattern or an unknown guar
   assert.doesNotMatch(run(w, 'session-start', { source: 'startup' }).all, /profile_health/);
   putPlan(w, {}, profile());
   assert.match(run(w, 'session-start', { source: 'startup' }).all, /lists no checks/);
+  const bare = world();
+  rmSync(join(bare.project, '.dovestar', 'profile.md'));
+  assert.doesNotMatch(run(bare, 'session-start', { source: 'startup' }).all, /profile_health/, 'no overrides file: nothing to correct');
 });
 
 test('profile_health: blocking guards with no Guard modes line are listed; block at a stage that cannot deny is refused', () => {
@@ -410,8 +413,8 @@ test('compaction: a snapshot file is written, and the summary is told what to ke
 // ---------------------------------------------------------------- prompt: confirmation
 
 test("record_confirmation: only the owner's own message confirms: a lone yes, or the word with no negation", () => {
-  const confirms = ['y', 'Y', 'غ', 'yes', 'Yes', 'نعم', ' yes ', ' y '];
-  const refuses = ['proceed', 'Please PROCEED now', "don't proceed", 'ok, proceed.', 'YES', 'yes please', 'yes.', 'ok', 'y please', 'sure', 'no', 'لا', 'نعم نعم'];
+  const confirms = ['y', 'Y', 'غ', 'yes', 'Yes', 'نعم', ' yes ', ' y ', 'yes please', 'yes.', 'y please', 'yes please...', 'Yes, thanks!', 'Please yes', 'نعم شكرا', 'yes, Please.', 'y…']; // a polite yes counts (decision 0024)
+  const refuses = ['proceed', 'Please PROCEED now', "don't proceed", 'ok, proceed.', 'YES', 'ok', 'sure', 'no', 'لا', 'نعم نعم', 'yes?', 'yes please, but change the plan', 'yes yes', 'please', 'yes pleased'];
   for (const text of confirms) {
     const w = world();
     putPlan(w);
@@ -595,8 +598,12 @@ test("agent_budget: the plan's agent runs are counted, and one past them asks", 
   assert.equal(readState(w).agentRuns, 2);
   assert.equal(readState(w).agentStarts.developer, 2);
   const third = agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'n3' });
-  assert.equal(third.status, 2);
-  assert.match(third.err, /agent_budget: this would be agent run 3; the confirmed plan allows 2/);
+  assert.equal(third.status, 0, 'past the estimate but within size M: a note, no question (decision 0024)');
+  assert.match(third.all, /agent run 3 goes past the plan's estimate of 2, within size M's 4/);
+  agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'n4' });
+  const fifth = agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'n5' });
+  assert.equal(fifth.status, 2, 'past the size row: asked');
+  assert.match(fifth.err, /agent_budget: this would be agent run 5; size M allows 4/);
   const xs = world();
   planned(xs, { size: 'XS', estimate: {} });
   assert.equal(agent(xs, { subagent_type: 'developer', prompt: GOOD }).status, 2, 'XS allows no agents');
@@ -1801,7 +1808,7 @@ test('record_confirmation: a bare yes counts with the notes the app attaches; a 
     prompt(w, text);
     assert.equal(readPlan(w).state, 'confirmed', JSON.stringify(text));
   }
-  for (const text of [`${note}yes please`, '<system-reminder>y', `<task-notification>\n${note}y`, `${note}<system-reminder>x y`]) {
+  for (const text of [`${note}yes, but wait`, '<system-reminder>y', `<task-notification>\n${note}y`, `${note}<system-reminder>x y`]) {
     const w = world();
     putPlan(w);
     prompt(w, text);
@@ -2013,4 +2020,128 @@ test('round 3: a first write outside the plan both starts building and grows the
   const p = readPlan(w);
   assert.equal(p.state, 'building');
   assert.ok(p.parts.find((x) => x.owner === 'main').files.includes('docs/first.md'));
+});
+
+// ---------------------------------------------------------------- 0.5.0: fewer, better prompts (decision 0024)
+
+test('read_only_roles: a scratch file written out in full passes; through a variable, a folder change or a relative path it is stopped', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  const as = (command) => bash(w, command, { agent_id: 'a1', agent_type: 'dovestar:tester' });
+  for (const free of ['mkdir -p /tmp/probe/a', 'echo x > /tmp/probe/f', 'cp a /tmp/probe/b']) {
+    assert.doesNotMatch(as(free).all, /read_only_roles/, free);
+  }
+  const p = w.project;
+  for (const probe of [
+    'D=/tmp/probe; mkdir -p $D/b', 'cd /tmp/probe && echo x > rel.txt', `echo x > rel; cd /tmp`, '(cd /tmp); echo x > rel',
+    'builtin cd /tmp && echo x > rel', `cp a $D/x; D=/tmp/p`, `for D in ${p}; do touch $D/a; done`, 'printf -v D /tmp; touch $D/a',
+    `D=/tmp/p; D=${p}; mkdir $D/x`, 'export D=/tmp/p; mkdir $D/x', 'mkdir -p "$TMPDIR/x"', `pushd ${p}; echo x > y`,
+    `cp a $(echo ${p}/f)`, 'cd /tmp && cp a ~/.bashrc', 'echo x > rel.txt',
+    `ln -s ${p}/README.md /tmp/probe-link-${process.pid}; echo x > /tmp/probe-link-${process.pid}`,
+  ]) {
+    const link = `/tmp/probe-link-${process.pid}`;
+    if (probe.startsWith('ln -s')) {
+      rmSync(link, { force: true });   // a link left by an earlier run with the same process id
+      symlinkSync(join(p, 'README.md'), link);
+    }
+    const r = as(probe);
+    rmSync(link, { force: true });
+    assert.match(r.all, /read_only_roles.*for a scratch file, write it under \/tmp by its full path/s, probe);
+  }
+});
+
+test('handoff_before_new_work: a heredoc that only mentions a plan write is not judged; a --from path stops at a separator', () => {
+  const models = { middle: { model: 'claude-opus-5-5', start: 'opus', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, window: 1000000 } };
+  const blocks = { ...BLOCKS, handoff_before_new_work: { mode: 'block' } };
+  const w = world();
+  putPlan(w, confirmed({ state: 'delivered' }), profile({ guardModes: blocks, models }));
+  const t = join(w.project, 's.jsonl');
+  writeFileSync(t, `${[40000, 598000, 599000, 600000].map((n, i) => JSON.stringify({ type: 'assistant', message: { id: `m${i}`, model: 'claude-opus-5-5', usage: { input_tokens: n } } })).join('\n')}\n`);
+  const mention = bash(w, "cat > notes.md <<'E'\npython3 plan_file.py write --from /tmp/p.json\nE", { transcript_path: t });
+  assert.doesNotMatch(mention.all, /handoff_before_new_work/, 'a heredoc only mentions it');
+  const f = join(w.project, 'np.json');
+  writeFileSync(f, JSON.stringify(plan({ estimate: { turns: 30 } })));
+  const r = bash(w, `python3 x/plan_file.py write --file /tmp/p.json --from ${f}; echo "write $?"`, { transcript_path: t });
+  assert.equal(r.status, 2, r.all);
+  assert.match(r.err, /600000 tokens/, 'the turns were read through the ";"');
+});
+
+test('model_fits_work: notes a session above or below the plan\'s level, says nothing when it can\'t tell', () => {
+  const models = { top: { model: 'claude-fable-5-2' }, middle: { model: 'claude-opus-5-5' }, entry: { model: 'claude-sonnet-5-5' } };
+  const write = (extra, mainModel, transcript) => {
+    const w = world();
+    putPlan(w, confirmed({ state: 'delivered' }), profile({ models }));
+    const f = join(w.project, 'np.json');
+    writeFileSync(f, JSON.stringify(plan({ estimate: { turns: 5 }, ...(mainModel ? { mainModel } : {}), ...extra })));
+    return bash(w, `python3 x/plan_file.py write --from ${f}`, transcript ? { transcript_path: transcript(w) } : {});
+  };
+  const low = { parts: plan().parts.map((p) => ({ ...p, risk: 'low' })) };
+  assert.match(write({ size: 'S', ...low }, 'claude-opus-5-5').all, /model_fits_work.*runs claude-opus-5-5 \(middle\); this work \(size S\) calls for entry \(claude-sonnet-5-5\), which costs less per token/s);
+  assert.match(write({ size: 'L' }, 'claude-sonnet-5-5').all, /model_fits_work.*runs claude-sonnet-5-5 \(entry\); this work \(size L\) calls for middle/s);
+  assert.match(write({ size: 'S', parts: [{ ...plan().parts[0], risk: 'high' }] }, 'claude-sonnet-5-5').all, /size S, with a high-risk part\) calls for middle/);
+  assert.match(write({ size: 'S', ...low }, 'claude-fable-5-2').all, /the top level, which runs only on the work owner's yes/);
+  assert.doesNotMatch(write({ size: 'L' }, 'claude-opus-5-5').all, /model_fits_work/, 'the right level');
+  assert.doesNotMatch(write({ size: 'L' }).all, /model_fits_work/, 'no model named anywhere: nothing said');
+  assert.doesNotMatch(write({ size: 'L' }, 'some-other-model').all, /model_fits_work/, 'a model of no level: nothing said');
+  const fromTranscript = (w) => { const f = join(w.project, 's.jsonl'); writeFileSync(f, `${JSON.stringify({ type: 'assistant', message: { id: 'm', model: 'claude-sonnet-5-5-20261101', usage: { input_tokens: 10 } } })}\n`); return f; };
+  assert.match(write({ size: 'L' }, 'claude-opus-5-5', fromTranscript).all, /runs claude-sonnet-5-5-20261101 \(entry\)/, 'the transcript names the model the session really runs');
+});
+
+test('agent_level: a project with no Models section is held to the built-in model levels', () => {
+  const w = world();
+  const file = join(w.project, '.dovestar', 'profile.md');
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/\n## Models\n\nnone\n$/, '\n'));   // the test world's opt-out removed
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /## Models/);
+  putPlan(w, { state: 'building' });
+  const r = agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'b' });
+  assert.equal(r.status, 2);
+  assert.match(r.err, /agent_level: the developer is planned on level entry, but the call names no model/);
+});
+
+test('one question at a time: a second stopped call never replaces the question already waiting', () => {
+  const w = world();
+  putPlan(w, { state: 'building', estimate: { agentRuns: 0 }, size: 'XS' });
+  const first = agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'first' });
+  assert.equal(first.status, 2);
+  const second = agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'second' });
+  assert.equal(second.status, 2);
+  assert.match(second.err, /already waiting for the work owner/);
+  assert.match(readState(w).pending.key, /first/, 'the first question stays the one answered');
+  prompt(w, 'y');
+  assert.equal(agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'first' }).status, 0, 'its y lets the first through');
+});
+
+test('model_fits_work: the longest model ID decides its level; a level of the project\'s own naming is not judged; an echo is no plan write', () => {
+  const models = { middle: { model: 'claude-opus-5' }, top: { model: 'claude-opus-5-5' }, senior: { model: 'claude-x' } };
+  const w = world();
+  putPlan(w, confirmed({ state: 'delivered' }), profile({ models }));
+  const f = join(w.project, 'np.json');
+  writeFileSync(f, JSON.stringify(plan({ size: 'L', estimate: { turns: 5 }, mainModel: 'claude-opus-5-5' })));
+  assert.match(bash(w, `python3 x/plan_file.py write --from ${f}`).all, /runs claude-opus-5-5, the top level/);
+  assert.match(bash(w, `python3.12 x/plan_file.py write --from ${f}`).all, /runs claude-opus-5-5, the top level/, 'a versioned python runs it too');
+  writeFileSync(f, JSON.stringify(plan({ size: 'L', estimate: { turns: 5 }, mainModel: 'claude-x' })));
+  const custom = bash(w, `python3 x/plan_file.py write --from ${f}`);
+  assert.doesNotMatch(custom.all, /model_fits_work/);
+  assert.doesNotMatch(custom.all, /failed/);
+  writeFileSync(f, JSON.stringify(plan({ size: 'L', estimate: { turns: 5 }, mainModel: 'claude-opus-5-5' })));
+  assert.doesNotMatch(bash(w, `echo plan_file.py write --from ${f}`).all, /model_fits_work/, 'an echo writes no plan');
+});
+
+test('read_only_roles: perl -i, awk -i inplace, find -exec, tar, rsync, scp, curl and wget are judged by what they write', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  const as = (command) => bash(w, command, { agent_id: 'a1', agent_type: 'dovestar:tester' });
+  const p = w.project;
+  for (const stopped of [`perl -i -pe s/a/b/ ${p}/f`, `perl -pi -e s/a/b/ ${p}/f`, `awk -i inplace 1 ${p}/f`, `find /var/tmp -exec cp {} ${p} \\;`,
+    `find ${p} -exec grep -l x {} \\; -exec rm {} \\;`, 'tar -xf /tmp/a.tar', `tar czf ${p}/o.tgz src`, `rsync /tmp/y ${p}/x`, `scp host:f ${p}/f`,
+    `curl -o ${p}/f http://x`, 'curl -O http://x', 'wget http://x', `curl -sSLo ${p}/f http://x`, `curl -so ${p}/f http://x`, 'curl -sO http://x',
+    'curl -LO http://x', `perl -pi -e s/a/b/ ${p}/f /tmp/x`, `awk -i inplace 1 ${p}/f /tmp/x`, `gawk -iinplace 1 ${p}/f`, `awk --include=inplace 1 ${p}/f`,
+    'curl -o rel http://x']) {
+    assert.match(as(stopped).all, /read_only_roles/, stopped);
+  }
+  for (const free of ['perl -pi -e s/a/b/ /tmp/x', 'tar -xf /tmp/a.tar -C /tmp/out', 'tar -tf /tmp/a.tar', 'tar czf /tmp/o.tgz src',
+    `rsync ${p}/x /tmp/y`, 'curl -o /tmp/f http://x', 'wget -O /tmp/f http://x', `find ${p} -exec grep -l x {} \\;`, 'curl -s http://x',
+    'tar -czf /tmp/o.tgz src', 'tar czf - src', 'curl -sSLo /tmp/f http://x', 'wget -qO- http://x', 'awk -i inplace 1 /tmp/a /tmp/b', `awk 1 ${p}/f`]) {
+    assert.doesNotMatch(as(free).all, /read_only_roles/, free);
+  }
 });
