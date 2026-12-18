@@ -80,7 +80,7 @@ Every new blocking check starts at warn, with 2 sprints left; the `log` skill as
 - ready_gate_agents: warn, 2 sprints left
 - agent_budget: warn, 2 sprints left
 - agent_level: warn, 2 sprints left
-- brief_6w1h: warn, 2 sprints left
+- brief_6w1h: block (Seif, 2026-12-18: a brief without 6W1H and the ladder's absolute path reached a researcher while the check only warned)
 - read_only_roles: warn, 2 sprints left
 - pipes_hide_output: warn, 2 sprints left
 - check_run_budget: warn, 2 sprints left
