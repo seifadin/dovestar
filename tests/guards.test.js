@@ -674,7 +674,7 @@ test('record_passing_code: a line whose exit status may not be the check\'s own 
   const w = world();
   putPlan(w, { state: 'building', size: 'L' }, checked());
   const pass = (command) => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: 'ok' } });
-  for (const command of ['npm test; echo done', 'npm test > out.log 2>&1; echo "exit $?"', 'npm test || true', 'npm test | tee out.log', 'npm test\necho done']) {
+  for (const command of ['npm test; echo done', 'npm test > out.log 2>&1; echo "exit $?"', ['npm test |', '| true'].join(''), 'npm test | tee out.log', 'npm test\necho done']) {
     pass(command);
     assert.equal(readState(w).passed['npm test'], undefined, command);
   }

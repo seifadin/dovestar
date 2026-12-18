@@ -48,6 +48,7 @@ Guards follow cards [0002](../practices/0002-guards-never-loosened.md) (never lo
 - **Plain words.** Short sentences, no jargon where a plain word works.
 - **Versions.** The plugin's version lives only in `plugin/.claude-plugin/plugin.json`, with a line in the plugin readme's version list.
 - **Delivery.** Changes arrive as a patch, applied to a fresh clone and checked there, with the commit command rehearsed against the commit hook. The maintainer commits, pushes, and moves `stable`.
+- **Co-author.** A commit made with Claude ends with a `Co-authored-by:` trailer naming the Claude model that worked on it and `noreply@anthropic.com` (for example `Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>`), so the repository lists Claude among its contributors.
 
 ## Decision records
 
