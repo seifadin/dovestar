@@ -40,20 +40,21 @@ Present the plan, answering 6W1H (card 0016), in this order:
 1. **Scope:** what changes and what doesn't.
 2. **Files** by owner.
 3. **Approach:** the recommended approach and the alternatives set aside, in a line each.
-4. **Reuse:** each new piece and the existing source it comes from, or "new" with why nothing fits.
-5. **Size and team:** a table of agents, their roles, levels (ladder, Model levels) and files; what runs in parallel.
-6. **Checks:** each part's risk level, with what the Tester, Visual checker, Reviewer and Auditor will check at that level (ladder, Checks by risk), including the profile's extra audit checks.
-7. **Practices:** the cards that apply, and any the project doesn't follow yet (adopting one is the user's call).
-8. **Estimate:** rough time and usage: how many agent runs, as a whole number (ladder, Defaults) that the budget rule holds to (ladder, Budget rule), at which levels (and their models from the profile), and why each is worth its cost (rule 4).
-9. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).
+4. **Housekeeping:** the review's findings (card 0020; the map's step 8), each with its source, reason and route, the decisions it raises among the questions; "None" when it found nothing.
+5. **Reuse:** each new piece and the existing source it comes from, or "new" with why nothing fits.
+6. **Size and team:** a table of agents, their roles, levels (ladder, Model levels) and files; what runs in parallel.
+7. **Checks:** each part's risk level, with what the Tester, Visual checker, Reviewer and Auditor will check at that level (ladder, Checks by risk), including the profile's extra audit checks.
+8. **Practices:** the cards that apply, and any the project doesn't follow yet (adopting one is the user's call).
+9. **Estimate:** rough time and usage: agent runs, check runs, rounds and minutes, each a whole number or three points, best, likely and worst (ladder, Allowance), with one find, fix and re-check round for any high-risk part; at which levels (and their models from the profile), and why each is worth its cost (rule 4); and the range `plan_file.py score` prints, from the project's past sprints of the same size (ladder, Budget rule).
+10. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).
 
 ## 5. Record the plan
 
 Record it, then present it:
 
 1. The plan file's path is on the Dovestar reminder (`Dovestar plan file: <path>`).
-2. Write the plan as JSON (the files and owners, risk levels, reuse map, team, estimate with `turns` as the ladder's Fit defines them, and the ladder's `scores`: files, lines, surfaces, visible, unknowns) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), with `mainModel`, the model ID this session runs on (`model_fits_work` compares it with the level the plan calls for, ladder, Model levels), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
-3. Then take the snapshot of the settings: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --project <the project's folder>`.
+2. Write the plan as JSON (the files and owners, risk levels, reuse map, `housekeeping` (the review's findings, `[]` when it found none: card 0020), team, estimate with `turns` as the ladder's Fit defines them, and the ladder's `scores`: files, lines, surfaces, visible, unknowns) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), with `mainModel`, the model ID this session runs on (`model_fits_work` compares it with the level the plan calls for, ladder, Model levels), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
+3. Then take the snapshot of the settings and the plan's range: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --project <the project's folder>`.
 4. Run `plan_file.py score --file <plan file>` and show its result in the Estimate (ladder, Allowance).
 
 Then stop. Start nothing until the user confirms the plan, including the team. Confirmation is the user's own bare yes (ladder, Limits that always hold), recorded by the hook; never record it yourself, and a background agent's notification never confirms. If the answers change the scope or size, write and present the revised plan and stop again.

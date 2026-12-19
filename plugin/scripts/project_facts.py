@@ -247,12 +247,24 @@ def tool_rules(root, files, packages, full, sources):
             full.append("npx markdownlint-cli2")   # its config names the files to lint
             sources["npx markdownlint-cli2"] = "markdownlint config"
     if any(f.endswith(".sh") for f in files):
-        rules.append({"paths": ["**/*.sh"], "commands": ["bash -n {files}"]})
-        sources["bash -n {files}"] = "shell scripts"
+        rules.append({"paths": ["**/*.sh"], "commands": ["bash -n {file}"]})   # bash checks one script per run
+        sources["bash -n {file}"] = "shell scripts"
     return rules
 
 
+_detected = {}
+
+
 def detect(root, hooks=True):
+    """The facts a project declares, read once per process (a hook builds its settings for two readings of the
+    same call); each caller gets its own copy. See detect_now."""
+    key = (os.path.abspath(root) if root else root, hooks)
+    if key not in _detected:
+        _detected[key] = json.dumps(detect_now(root, hooks))
+    return json.loads(_detected[key])
+
+
+def detect_now(root, hooks=True):
     """The facts a project declares, as the profile's keys (fullCommands, commandsByPath, uiPaths, sharedPaths,
     practices), with where each came from (factSources), and (with hooks; three git calls, so the guards' own
     reads leave it out) whether the project's git hooks run."""

@@ -27,6 +27,10 @@ DEFAULT = {
     "agentStarts": {},
     "agentRuns": 0,
     "checkRuns": {},
+    "roleRuns": {},
+    "rehearsalRuns": 0,
+    "passedFiles": {},
+    "pastTop": {},
     "rounds": 0,
     "passed": {},
     "pending": None,
@@ -98,6 +102,8 @@ def summary(state):
         "agentRuns": state["agentRuns"],
         "checkRuns": sum(state["checkRuns"].values()),
         "checkRunsByCommand": state["checkRuns"],
+        "roleRuns": state.get("roleRuns") or {},   # the read-only roles' own check runs, counted apart
+        "rehearsalRuns": state.get("rehearsalRuns") or 0,   # the delivery rehearsal's lines, in its fresh clone
         "rounds": state["rounds"],
         "misses": state["misses"],
         "hookMs": {stage: t["totalMs"] for stage, t in state["timings"].items()},
@@ -107,6 +113,8 @@ def summary(state):
 
 
 TRAILER = "Dovestar-Sprint"   # a git trailer (git interpret-trailers), read back with git log (decision 0025)
+# Its counts, as estimates.py reads them back: the range's name for each, and the trailer's (decision 0026).
+TRAILER_COUNTS = {"agents": "runs", "checkRuns": "checks", "rounds": "rounds", "minutes": "minutes"}
 
 
 def count(value):

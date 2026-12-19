@@ -50,11 +50,16 @@ def without(quiet, line):
 
 @check()
 def accepted_warnings_listed(ctx):
+    """Every warning line a check printed is accepted in the profile, or reported. A line that reports one test's
+    result (defaults' testResultLinePatterns: a TAP test point or subtest, a spec reporter's mark, pytest's verbose
+    result) names the test, so a test called "warns on ..." is not a warning; a warning the test prints is."""
     if not ctx.is_bash or not ctx.check_runs():
         return None
     accepted = accepted_patterns(ctx.profile.get("acceptedWarnings") or [])
     quiet = [re.compile(p, re.IGNORECASE) for p in ctx.defaults.get("quietWarningPatterns", [])]
-    lines = [line.strip() for line in ctx.whole_output().splitlines() if WARNING_LINE.search(without(quiet, line))]
+    results = [re.compile(p) for p in ctx.defaults.get("testResultLinePatterns", [])]
+    lines = [line.strip() for line in ctx.whole_output().splitlines()
+             if WARNING_LINE.search(without(quiet, line)) and not any(r.search(line) for r in results)]
     unlisted = [line for line in lines if not any(p.search(line) for p in accepted)]
     if not unlisted:
         return None
@@ -65,21 +70,33 @@ def accepted_warnings_listed(ctx):
 
 @check()
 def record_passing_code(ctx):
-    """Records the code a check passed on. Only for a line whose exit status is the checks' own: one chain of
-    `&&` (a `;`, `||`, a pipe or a second line could hide a failing check behind a later command that succeeds)."""
-    if not ctx.is_bash or not succeeded(ctx) or HIDES_STATUS.search(ctx.tool_input.get("command") or ""):
+    """Records the working tree a check passed on, and each file it named (its sub-checks). Only for a line whose
+    exit status is the checks' own: one chain of `&&` (a `;`, `||`, a pipe or a second line could hide a failing
+    check behind a later command that succeeds), and only once it has run: a call that started it in the
+    background has no result yet."""
+    if not ctx.is_bash or not succeeded(ctx) or HIDES_STATUS.search(ctx.tool_input.get("command") or "") or \
+            started_in_background(ctx):
         return None
-    for run, matched in ctx.check_runs():
-        ctx.state["passed"][run] = ctx.fingerprint([g for g, _ in matched])
+    units = ctx.repeat_units()
+    tree = ctx.tree_fingerprint() if units else None
+    if tree is None:
+        return None
+    for unit in units:
+        if unit["files"]:
+            files = ctx.state.setdefault("passedFiles", {}).setdefault(unit["key"], {})
+            files.update(dict.fromkeys(unit["files"], tree))
+        else:
+            ctx.state["passed"][unit["key"]] = tree
     return None
 
 
 def started_in_background(ctx):
-    """Whether the Agent call only started its agent (the call returned at once): then the agent has not run yet."""
+    """Whether the call only started its work in the background (an agent, or a Bash command): it has not run yet."""
     response = ctx.event.get("tool_response")
     if ctx.tool_input.get("run_in_background"):
         return True
-    return isinstance(response, dict) and (bool(response.get("isAsync")) or response.get("status") in ASYNC_STATUS)
+    return isinstance(response, dict) and (bool(response.get("isAsync")) or response.get("status") in ASYNC_STATUS
+                                           or bool(response.get("backgroundTaskId")))
 
 
 @check()
@@ -105,7 +122,9 @@ def record_agent_owner(ctx):
 
 @check()
 def hook_time_share(ctx):
-    started = ctx.state.get("confirmedAt")
+    """The hooks' time against the time since the sprint's first yes: the timings are the sprint's, kept across a
+    rewrite of the plan in hand, so the latest yes alone would compare a whole sprint's hook time with minutes."""
+    started = ctx.state.get("startedAt") or ctx.state.get("confirmedAt")
     if not isinstance(started, (int, float)):
         return None
     elapsed = time.time() - started
@@ -114,7 +133,7 @@ def hook_time_share(ctx):
         return None
     worst = sorted(ctx.state["timings"].items(), key=lambda item: -item[1]["totalMs"])[:3]
     detail = ", ".join(f"{stage} {t['totalMs'] / 1000:.1f}s over {t['runs']} runs" for stage, t in worst)
-    return {"finding": f"the hooks took {spent:.0f}s of the {elapsed:.0f}s since the plan was confirmed "
+    return {"finding": f"the hooks took {spent:.0f}s of the {elapsed:.0f}s since the plan was first confirmed "
                        f"(more than {ctx.defaults['hookShare']:.0%}): {detail}.",
             "fix": "find the stage that costs most and make its common path cheaper"}
 

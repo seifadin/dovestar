@@ -1,6 +1,7 @@
 """Checks of the agent-start stage: before the Agent tool starts a subagent."""
 import re
 
+import estimates
 from hook_support import base_role
 
 from checks import check
@@ -32,26 +33,28 @@ def ready_gate_agents(ctx):
 
 @check()
 def agent_budget(ctx):
-    """Agent runs against the plan's size: past the plan's estimate, a note (the estimate was a forecast); past the
-    size's Allowance row, the work owner is asked, since the work has outgrown its size (as a file outside the plan
-    does). A plan with no size row is held to its estimate."""
+    """Agent runs against the top of the plan's range (P90 of the project's past sprints of its size, else the
+    built-in row; estimates.py): past the plan's own estimate, a note (the estimate was a forecast); past the top,
+    the work owner is asked once for the plan (decision 0026). A plan with no range is held to its estimate. The
+    estimate may be [best, likely, worst]: its worst case is what was confirmed."""
     if not ctx.plan:
         return None
-    estimate = (ctx.plan.get("estimate") or {}).get("agentRuns")
-    estimate = estimate if isinstance(estimate, int) and not isinstance(estimate, bool) else None
+    points = estimates.three_points((ctx.plan.get("estimate") or {}).get("agentRuns"))
+    estimate = points[2] if points else None
     row = ctx.allowance()
+    top = row.get("agents") if row else None
     run = ctx.state["agentRuns"] + 1
-    cap = max(row["agents"], estimate or 0) if row else None   # an estimate past the row was confirmed as such
+    cap = max(top, estimate or 0) if top is not None else None   # an estimate past the top was confirmed as such
     if cap is not None and run > cap:
-        who = f"size {ctx.plan.get('size')}" if cap == row["agents"] else "the confirmed plan"
-        return {"finding": f"this would be agent run {run}; {who} allows {cap}.",
-                "fix": "the work owner can answer y to let this run through, or move the plan to a larger size"}
+        who = ctx.range_name() if cap == top else "the confirmed plan's estimate"
+        return ctx.ask_once("agentRuns", f"this would be agent run {run}; {who} is {cap}.",
+                            "start no more agents than the plan needs")
     if estimate is not None and run > estimate:
-        if row is None:
+        if cap is None:
             return {"finding": f"this would be agent run {run}; the confirmed plan allows {estimate}.",
                     "fix": "ask the work owner to widen the plan's estimate, then go on"}
-        return {"note": f"Dovestar: agent run {run} goes past the plan's estimate of {estimate}, within size "
-                        f"{ctx.plan.get('size')}'s {row['agents']}."}
+        return {"note": f"Dovestar: agent run {run} goes past the plan's estimate of {estimate}, within "
+                        f"{ctx.range_name()} of {top}."}
     return None
 
 

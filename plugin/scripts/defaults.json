@@ -331,14 +331,28 @@
  "auditMinSeconds": 0.5,
  "fingerprintFileLimit": 20000,
  "blockFromStart": [
-  "done_gate"
+  "done_gate",
+  "agent_budget",
+  "check_run_budget"
  ],
  "denyFromStart": [
   "secrets_in_write",
   "ready_gate",
   "ready_gate_agents",
   "guards_not_loosened",
-  "brief_6w1h"
+  "brief_6w1h",
+  "housekeeping_in_plan",
+  "repeat_run_reused"
+ ],
+ "referenceClass": {
+  "minimum": 5,
+  "top": 0.9
+ },
+ "testResultLinePatterns": [
+  "^\\s*(?:not )?ok \\d+\\b",
+  "^\\s*# Subtest:",
+  "^\\s*[\u2714\u2716\u25b6\u2713\u2715]\\s",
+  "::\\S+ (?:PASSED|FAILED|SKIPPED|XFAIL|XPASS|ERROR)\\b"
  ],
  "no": [
   "n",

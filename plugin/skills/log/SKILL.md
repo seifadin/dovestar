@@ -28,10 +28,10 @@ For each guard the overrides file's Guard modes section puts in warn for some sp
 
 ## Tune
 
-After every few sprints (or when a sprint clearly missed), compare the trailers' counts with each size's Allowance row (ladder, Allowance):
+The trailers tune the allowance by themselves: once a size has enough past sprints (`referenceClass.minimum` in `defaults.json`), every new plan of that size is held to the range they give, P50 to P90 (`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/estimates.py" range --project <the project's folder> --size <size>`; ladder, Allowance). The trailer's check runs are the sprint's own: the read-only roles' exploration (the tester's, reviewer's and auditor's runs) is counted apart, in the summary's `roleRuns`. After every few sprints (or when a sprint clearly missed), compare each size's range (`estimates.py range`) with the next size's:
 
-- Work of one size that keeps using far fewer runs and minutes than its row: propose a higher threshold for that size.
-- Work of one size that keeps passing its row's runs, checks or rounds: propose sizing similar work one size up.
+- Work of one size whose range sits at or below the smaller size's: propose a higher threshold for that size.
+- Work of one size that keeps passing the top of its range: propose sizing similar work one size up.
 
 Within one chat, also compare what it shows (the misses, the questions, the team): questions found after the plan was confirmed suggest a sharper Explorer step for that kind of work; the same kind of miss twice suggests a rule, a check or a hook that would catch it, and a generic card if it holds for any project. Misses are not kept across chats.
 

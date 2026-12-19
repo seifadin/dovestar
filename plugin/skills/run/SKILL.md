@@ -24,12 +24,15 @@ Act as **Sentinel** and **Orchestrator** for the confirmed plan. Follow `${CLAUD
 - Do the Developer duty yourself whenever the plan says so (XS–M, rule 4), under the same rules.
 - At L, follow the `orchestrator`'s dispatch list: start what it lists, in its order, and send each finished report back to it to merge; you keep the stall rule and every decision for the user.
 - Run independent agents in parallel, never more than the profile's cap at once.
+- Tidying first (card 0020): the plan's tidy-first findings are built before the behaviour change, checked to change no behaviour, and delivered first, as their own patch for the user to commit; the behaviour change follows on top of it.
 
 Apply the stall rule (ladder, Stall rule) and the budget rule (ladder, Budget rule) throughout. The plan file's state moves forward only, through `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" state --file <plan file> --to building|checking|delivering`: `building` when the first agent or write starts after confirmation (the hook does it), `checking` when the developers report, `delivering` before section 4; `delivered` is set by the delivery hook at the hand-over (section 5), never by hand. `<state file>` below is the path the reminder prints as `Dovestar state file: <path>`.
 
 **A subagent's 🔴 question:** the agent stops and reports the question as the hook wrote it. Show it to the user exactly as written, and stop. Only the user's own bare yes answers it (ladder, Guards); a background agent's notification does not. After the yes, retry the blocked action yourself, or restart the agent.
 
 **Plan changes:** when an agent reports that the plan doesn't fit (a file it doesn't own, a source that doesn't work, a new question), stop that part and bring it to the user. Never improvise a new direction.
+
+**Deviations by rule:** a special case a written rule decides is decided and recorded as the ladder's Deviations by rule says, not asked. Ask the user only about what that table leaves to him; a case no rule covers goes to him as a question, with the rule proposed to answer it next time.
 
 ## 3. Check, in parallel
 

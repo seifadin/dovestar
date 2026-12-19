@@ -127,7 +127,7 @@ test('snapshot: a profile changed after the owner confirmed puts the plan back t
   }
 });
 
-test('score: the estimate against the allowance row for the size', () => {
+test('score: the estimate against the top of the range for the size, the built-in row with too few past sprints', () => {
   const file = fresh('p6.json');
   // Scores that fit each size, so the plan is written (no size is assumed: a plan whose scores don't give its size is refused).
   const fitting = { XS: { files: 1, lines: 5, surfaces: 1, visible: false, unknowns: 0 }, S: { files: 3, lines: 100, surfaces: 1, visible: false, unknowns: 0 }, M: { files: 8, lines: 300, surfaces: 1, visible: false, unknowns: 0 }, L: { files: 20, lines: 900, surfaces: 3, visible: true, unknowns: 1 } };
@@ -137,11 +137,52 @@ test('score: the estimate against the allowance row for the size', () => {
     assert.equal(written.status, 0, written.err);
     return cli('plan_file.py', 'score', '--file', file).out.trim();
   };
-  assert.equal(score({ size: 'M', estimate: { agentRuns: 4, checkRuns: 8, rounds: 2 } }), 'within');
-  assert.match(score({ size: 'M', estimate: { agentRuns: 13, checkRuns: 8, rounds: 5 } }), /^over: agent runs \(13 against 4\), rounds \(5 against 2\)$/);
-  assert.equal(score({ size: 'L', estimate: { agentRuns: 13, checkRuns: 6, rounds: 2 } }), 'within');
+  const builtIn = /; built-in row \(0 past size-\w+ sprints, fewer than the 5 a range needs\)$/;
+  assert.match(score({ size: 'M', estimate: { agentRuns: 4, checkRuns: 8, rounds: 2 } }), /^within; built-in row/);
+  assert.match(score({ size: 'M', estimate: { agentRuns: 13, checkRuns: 8, rounds: 5 } }), /^over: agent runs \(13 against 4\), rounds \(5 against 2\); /);
+  assert.match(score({ size: 'L', estimate: { agentRuns: 13, checkRuns: 6, rounds: 2 } }), builtIn);
   assert.match(score({ size: 'XS', estimate: { agentRuns: 1 } }), /^over: agent runs/);
-  assert.equal(score({ size: 'S', estimate: { agentRuns: null } }), 'within');
+  assert.match(score({ size: 'S', estimate: { agentRuns: null } }), /^within/);
+  const three = score({ size: 'M', estimate: { agentRuns: [2, 3, 4], checkRuns: [4, 6, 10] } });
+  assert.match(three, /^over: check runs \(10 against 8\); agent runs 2-4, expected 3\.0 \(PERT, spread 0\.3\); check runs 4-10, expected 6\.3 \(PERT, spread 1\.0\)/, 'the worst case is held to the top');
+  const high = plan().parts.map((p) => ({ ...p, risk: 'high' }));
+  assert.match(score({ size: 'M', parts: high, estimate: { rounds: 0 } }), /^over: rounds \(a high-risk part's find, fix and re-check loop needs at least 1\)/);
+});
+
+test('write: the housekeeping review is required, each finding complete, tidying only in the plan\'s files', () => {
+  const file = fresh('p6h.json');
+  const write = (extra) => cli('plan_file.py', 'write', '--file', file, '--from', input('in6h.json', { ...plan(), ...extra }));
+  const none = { ...plan() };
+  delete none.housekeeping;
+  assert.match(cli('plan_file.py', 'write', '--file', file, '--from', input('in6n.json', none)).err, /housekeeping must be a list of the review's findings/);
+  assert.equal(write({ housekeeping: [] }).status, 0, 'an empty list: the review found nothing');
+  const finding = { kind: 'repetition', where: 'src/a/x.js', finding: 'two copies of one helper', source: 'card 0009', reason: 'one source', route: 'tidy-first' };
+  assert.equal(write({ housekeeping: [finding] }).status, 0, write({ housekeeping: [finding] }).err);
+  const outside = write({ housekeeping: [{ ...finding, where: 'lib/other.js' }] });
+  assert.equal(outside.status, 2);
+  assert.match(outside.err, /housekeeping\[0\] is routed tidy-first, but lib\/other\.js is in no part of the plan/);
+  assert.equal(write({ housekeeping: [{ ...finding, where: 'lib/other.js', route: 'backlog' }] }).status, 0, 'outside the plan: the backlog');
+  const bad = write({ housekeeping: [{ kind: 'tidy', where: ' ', route: 'later' }, 'x'] });
+  for (const reason of [/housekeeping\[0\]\.where must be a non-empty text/, /housekeeping\[0\]\.source must be/, /housekeeping\[0\]\.kind must be one of repetition, unused/, /housekeeping\[0\]\.route must be one of tidy-first, in-plan, backlog, decision/, /housekeeping\[1\] is not an object/]) assert.match(bad.err, reason);
+  assert.match(write({ estimate: { turns: 5, agentRuns: [4, 2, 6] } }).err, /estimate\.agentRuns must be a whole number or \[best, likely, worst\]/);
+});
+
+test('snapshot: the plan\'s range is read from the project\'s own sprint trailers', () => {
+  const repo = fresh('repo-range');
+  spawnSync('git', ['init', '-q', repo]);
+  for (const [i, runs] of [1, 2, 2, 3, 6].entries()) {
+    writeFileSync(join(repo, 'f.txt'), String(i));
+    spawnSync('git', ['-C', repo, 'add', 'f.txt']);
+    const r = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', `feat: r${i}\n\nDovestar-Sprint: size=M runs=${runs} checks=${5 + i} rounds=1 minutes=${40 + i}`], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  const file = fresh('p6r.json');
+  assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', input('in6r.json', plan({ estimate: { turns: 5, agentRuns: 5, checkRuns: 9 } }))).status, 0);
+  assert.equal(cli('plan_file.py', 'snapshot', '--file', file, '--project', repo).status, 0);
+  assert.deepEqual(read(file).allowance, { source: 'history', size: 'M', sprints: 5, p50: { agents: 2, checkRuns: 7, rounds: 1, minutes: 42 }, p90: { agents: 6, checkRuns: 9, rounds: 1, minutes: 44 } });
+  assert.equal(cli('plan_file.py', 'score', '--file', file).out.trim(), 'within; range from 5 past size-M sprints: P50 agents 2, checkRuns 7, rounds 1, minutes 42; P90 agents 6, checkRuns 9, rounds 1, minutes 44');
+  assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', input('in6s.json', plan({ estimate: { turns: 6 } }))).status, 0);
+  assert.equal(read(file).allowance.source, 'history', 'a rewrite keeps the range until the next snapshot');
 });
 
 test('the state file: misses are recorded by the command line only, rounds count, the summary adds up', () => {
@@ -291,4 +332,49 @@ test('hooks_silent: a state file of the wrong shape is read as no hook run, neve
     assert.equal(r.status, 0, JSON.stringify(shape));
     assert.match(r.err, /no Dovestar hook has run/);
   }
+});
+
+test('write: a plan\'s own allowance is dropped (the snapshot reads the range); score survives a damaged one', () => {
+  const file = fresh('p6a.json');
+  const forged = plan({ allowance: { source: 'history', size: 'M', sprints: 40, p50: {}, p90: { agents: 99, checkRuns: 999, rounds: 9 } } });
+  assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', input('in6a.json', forged)).status, 0);
+  assert.equal(read(file).allowance, undefined, 'only the snapshot writes the range');
+  for (const damaged of [{ source: 'history', size: 'M' }, { source: 'history', size: 'M', p90: 'x' }, { size: 'M', p90: {} }]) {
+    const p = read(file);
+    writeFileSync(file, JSON.stringify({ ...p, allowance: damaged }));
+    const r = cli('plan_file.py', 'score', '--file', file);
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /built-in row/, JSON.stringify(damaged));
+  }
+});
+
+test('score: a high-risk part with no rounds in the estimate is flagged; a housekeeping finding may name a folder or a line', () => {
+  const file = fresh('p6b.json');
+  const high = plan().parts.map((p) => ({ ...p, risk: 'high' }));
+  assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', input('in6b.json', plan({ parts: high, estimate: { turns: 5, agentRuns: 2 } }))).status, 0);
+  assert.match(cli('plan_file.py', 'score', '--file', file).out, /^over: rounds \(a high-risk part's find, fix and re-check loop needs at least 1\)/);
+  const finding = { kind: 'unused', finding: 'dead', source: 's', reason: 'r', route: 'in-plan' };
+  for (const where of ['src/a', 'src/a/', './src/a/x.js', 'src/a/x.js:12', 'src/a/x.js:12:3']) {
+    const r = cli('plan_file.py', 'write', '--file', file, '--from', input('in6c.json', plan({ housekeeping: [{ ...finding, where }] })));
+    assert.equal(r.status, 0, `${where}: ${r.err}`);
+  }
+  assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', input('in6d.json', plan({ housekeeping: [{ ...finding, where: 'src/c' }] }))).status, 2);
+  const listed = plan({ parts: [{ name: 'a', owner: 'D1', role: 'developer', risk: 'normal', files: ['lib/one.py', 'lib/two.py'] }], housekeeping: [{ ...finding, where: 'lib' }] });
+  assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', input('in6e.json', listed)).status, 0, 'a folder of files the plan lists one by one');
+});
+
+test('snapshot: a repository that is the project folder\'s only child is read for the range', () => {
+  const outer = fresh('outer-range');
+  const repo = join(outer, 'repo');
+  spawnSync('git', ['init', '-q', repo]);
+  for (let i = 0; i < 5; i += 1) {
+    writeFileSync(join(repo, 'f.txt'), String(i));
+    spawnSync('git', ['-C', repo, 'add', 'f.txt']);
+    spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', `r${i}\n\nDovestar-Sprint: size=M runs=2 checks=7 rounds=1 minutes=40`]);
+  }
+  const file = fresh('p6o.json');
+  assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', input('in6o.json', plan())).status, 0);
+  assert.equal(cli('plan_file.py', 'snapshot', '--file', file, '--project', outer).status, 0);
+  assert.equal(read(file).allowance.source, 'history');
+  assert.equal(read(file).allowance.sprints, 5);
 });

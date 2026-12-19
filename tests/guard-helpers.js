@@ -22,6 +22,7 @@ export const TABLE = [
   ['shell', 'pipes_hide_output', '0012', 'block', 'Core'], ['shell', 'check_run_budget', '0015', 'block', 'Core'],
   ['shell', 'guard_data_protected_shell', '0018', 'block', 'Core'], ['shell', 'full_set_once', '0015', 'block', 'Core'],
   ['shell', 'handoff_before_new_work', '0019', 'block', 'Core'], ['shell', 'model_fits_work', '0015', 'warn', 'Core'],
+  ['shell', 'housekeeping_in_plan', '0020', 'block', 'Core'], ['shell', 'repeat_run_reused', '0015', 'block', 'Core'],
   ['after-check', 'accepted_warnings_listed', '0012', 'warn', 'Core'], ['after-check', 'hook_time_share', '0015', 'warn', 'Core'],
   ['after-check', 'record_passing_code', '0015', 'warn', 'Core'], ['after-check', 'record_agent_owner', '0016', 'warn', 'Core'],
   ['agent-stop', 'record_review_done', '0004', 'warn', 'Core'],
@@ -82,7 +83,7 @@ export function plan(extra = {}) {
   return {
     version: 1, state: 'planned', confirmedBy: null, size: 'M',
     parts: [{ name: 'a', owner: 'D1', role: 'developer', risk: 'normal', files: ['src/a/**'] }, { name: 'b', owner: 'D2', role: 'developer', risk: 'low', files: ['src/b/**'] }],
-    reuse: [], team: [{ role: 'developer', level: 'entry', count: 2, parts: ['a', 'b'] }], estimate: { agentRuns: 3, checkRuns: 4, rounds: 1, turns: 20 },
+    reuse: [], housekeeping: [], team: [{ role: 'developer', level: 'entry', count: 2, parts: ['a', 'b'] }], estimate: { agentRuns: 3, checkRuns: 4, rounds: 1, turns: 20 },
     scores: { files: 8, lines: 300, surfaces: 1, visible: false, unknowns: 0 },
     ...extra,
   };

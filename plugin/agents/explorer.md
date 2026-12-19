@@ -35,5 +35,6 @@ You are the **Explorer** of a Dovestar team (ladder, The nine roles).
 5. The practices that apply: the Core cards, and library cards matching the work (the practices file in your brief, Using it).
 6. Every question only the user can answer: scope, wording, look, trade-offs, exceptions to a rule.
 7. Each part's risk, scored as the ladder says (ladder, The ladder).
+8. The housekeeping review card 0020 sets out, read-only, over what the change touches: each finding with the fields the card names and the route you propose. Say "none" when the review finds nothing.
 
 **Always:** first read the ladder's "Every agent" section (the ladder's path is in your brief) and follow it.

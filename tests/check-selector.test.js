@@ -136,3 +136,12 @@ test('file names with Arabic letters, or spaces, come through git as they are', 
   assert.deepEqual(r.lines, ["ruff check src/a.py 'src/ملف جديد.py'"]);
   assert.equal(r.err, '');
 });
+
+test('{file} prints the command once per changed file: bash -n checks one script per run', () => {
+  const p = profileFile('## Checks by path\n\n- `**/*.sh`: `bash -n {file}`, `shellcheck {files}`\n');
+  const r = select(['--profile', p, '--files', 'scripts/a.sh', 'b c.sh', '-x.sh', 'scripts/a.sh', 'readme.md']);
+  assert.equal(r.status, 0, r.err);
+  assert.deepEqual(r.lines, ['bash -n scripts/a.sh', "bash -n 'b c.sh'", 'bash -n ./-x.sh', "shellcheck scripts/a.sh 'b c.sh' ./-x.sh"]);
+  const both = select(['--profile', profileFile('## Checks by path\n\n- `*.sh`: `tool {file} --with {files}`\n'), '--files', 'a.sh', 'b.sh']);
+  assert.deepEqual(both.lines, ['tool a.sh --with a.sh b.sh', 'tool b.sh --with a.sh b.sh'], 'both placeholders filled');
+});

@@ -16,6 +16,7 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 | Settings layers | `plugin/scripts/profile_snapshot.py`, `project_facts.py`, `models.json` | The settings every guard reads, in layers: built-in values, the project's detected facts, its committed overrides file ([0023](adr/0023-settings-in-layers.md)) |
 | Context cost | `plugin/scripts/context_cost.py` | Whether a handoff costs less than going on, before new work starts, from the session's usage, the model's prices and window and the plan's turns ([0022](adr/0022-hand-off-when-it-costs-less.md)) |
 | Defaults and allowance | `plugin/scripts/defaults.json` | The settings' defaults, the allowance table and the other values the guards read; the ladder's three tables are generated from it |
+| Estimates | `plugin/scripts/estimates.py` | The plan's range for its size: P50 to P90 of the project's past sprints of that size, read from the `Dovestar-Sprint` trailers, else the built-in row; and the PERT mean of a three-point estimate ([0026](adr/0026-estimates-from-the-projects-own-history.md)) |
 | Shell reading | `plugin/scripts/shell_commands.py` | What a shell command line will run, read once for every shell guard; each guard keeps its own rules and its own way of failing ([0014](adr/0014-one-shell-reader-for-both-hooks.md)) |
 | Data folder guard | `plugin/scripts/data_guard.py` | Whether a shell command touches the plugin's data folder, where the guards keep their own records: allowed only for the plugin's own plan and state tools, a read-only command, or a named open-points or `errors.log` path ([0020](adr/0020-guards-check-themselves-and-warn-first.md)) |
 | Releases | `plugin/scripts/releases.py` | What counts as publishing or deploying, in one place: the release guard stops agents from it, and the delivery stage holds it while points are open |
@@ -27,8 +28,8 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 
 ## A piece of work, start to finish
 
-1. **Plan** (`plan`): read the settings and the project's rules, the ladder and the practices; explore (what's touched, approaches, reuse, the cards that apply); size the team by the ladder; present the plan with every question; stop.
-2. **Run** (`run`), after the human confirms: build (the main session, or developer agents where rule 4 allows); test and review in parallel; fix confirmed findings; run the audit script and resolve every finding.
+1. **Plan** (`plan`): read the settings and the project's rules, the ladder and the practices; explore (what's touched, approaches, reuse, the cards that apply) and review what the change touches for housekeeping (card 0020); size the team by the ladder, with its range from the project's past sprints; present the plan with every question; stop.
+2. **Run** (`run`), after the human confirms: agreed tidying first, in its own commit; build (the main session, or developer agents where rule 4 allows); test and review in parallel; fix confirmed findings; run the audit script and resolve every finding. Special cases are decided by written rules and recorded; the human is asked only what is his ([0027](adr/0027-deviations-decided-by-rule.md)).
 3. **Deliver** as the settings say (by default a rehearsed patch); the human commits and pushes.
 4. **Log** (`log`): the sprint's counts as a `Dovestar-Sprint` trailer in the release commit; tuning and new cards proposed, never applied unconfirmed.
 

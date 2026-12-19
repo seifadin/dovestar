@@ -342,6 +342,11 @@
         "mode": "block"
       },
       {
+        "check": "repeat_run_reused",
+        "stage": "shell",
+        "mode": "block"
+      },
+      {
         "check": "full_set_once",
         "stage": "shell",
         "mode": "block"
@@ -458,5 +463,37 @@
         "mode": "block"
       }
     ]
+  },
+  {
+    "number": "0020",
+    "title": "Housekeeping review before a plan",
+    "file": "0020-housekeeping-review-before-a-plan.md",
+    "priority": "Core",
+    "category": "process",
+    "source": "Preparatory refactoring (Martin Fowler, \"An example of preparatory refactoring\", 2015, after Kent Beck: \"for each desired change, make the change easy (warning: this may be hard), then make the easy change\"); Kent Beck, Tidy First? (O'Reilly, 2023)",
+    "appliesTo": "whoever plans a change, and the work owner who agrees what changes",
+    "appliesWhen": "a change is about to be planned",
+    "appliesWhere": "the plan, before it is confirmed; the code, files, documents and records the change touches",
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "housekeeping_in_plan",
+        "stage": "shell",
+        "mode": "block"
+      }
+    ]
+  },
+  {
+    "number": "0021",
+    "title": "A guard ships without a known gap or false alarm",
+    "file": "0021-guards-ship-without-known-gaps.md",
+    "priority": "Core",
+    "category": "testing",
+    "source": "The Joint Commission, Sentinel Event Alert 50, \"Medical device alarm safety in hospitals\" (2013): alarm fatigue, staff desensitised by frequent alarms that need no action; Google, Site Reliability Engineering (O'Reilly, 2016), chapter 6, \"Monitoring Distributed Systems\": every page should be actionable; learned in project work",
+    "appliesTo": "whoever builds or changes a project's guards, checks and audit rules",
+    "appliesWhen": "a guard, check or audit rule is written, changed, or found to miss a case or flag a harmless one",
+    "appliesWhere": "the guards, checks and audit rules, and their tests",
+    "status": "Accepted",
+    "enforcedBy": []
   }
 ]

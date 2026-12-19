@@ -41,8 +41,9 @@ def prompt_text(ctx):
 APP_NOTE = re.compile(r"<system-reminder(?:\s[^>]*)?>.*?</system-reminder\s*>", re.DOTALL)
 # What one plan counts (agent runs, check runs, rounds, passes, misses, the review's times, the hooks' timings): a
 # plan that follows a delivered one starts them again.
-PLAN_COUNTS = ("agentStarts", "agentRuns", "checkRuns", "rounds", "passed", "misses", "lastEditAt", "reviewedAt",
-               "comparedAt", "timings")
+PLAN_COUNTS = ("agentStarts", "agentRuns", "checkRuns", "roleRuns", "rehearsalRuns", "pastTop", "rounds", "passed",
+               "passedFiles",
+               "misses", "lastEditAt", "reviewedAt", "comparedAt", "timings")
 
 
 def own_words(ctx):
@@ -97,6 +98,7 @@ def record_confirmation(ctx):
         for key in PLAN_COUNTS:
             ctx.state[key] = start[key]
         ctx.state["startedAt"] = None
+    ctx.state["pastTop"] = {}   # a yes to go past the top was for the plan as it was; a confirmed rewrite starts again
     ctx.state["confirmedAt"] = time.time()
     ctx.state["startedAt"] = ctx.state.get("startedAt") or ctx.state["confirmedAt"]   # the sprint's first yes
     if asked_ready:

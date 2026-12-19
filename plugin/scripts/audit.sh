@@ -167,6 +167,10 @@ if [[ ${#records[@]} -gt 0 ]]; then
     is_record=0
     for glob in "${records[@]}"; do matches "${f}" "${glob}" && { is_record=1; break; }; done
     [[ "${is_record}" = 1 ]] && [[ -f "${f}" ]] || continue
+    # The records folder's own index (README.md or index.md, as record tools name their table of contents) is no
+    # decision record. Nothing a file says about itself takes it out: a record can't opt out of this check.
+    name="${f##*/}"
+    [[ "${name,,}" = "readme.md" || "${name,,}" = "index.md" ]] && continue
     linked=0 others=0
     while IFS= read -r other; do
       [[ -z "${other}" ]] || [[ "${other}" = "${f}" ]] && continue

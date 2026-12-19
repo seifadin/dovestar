@@ -128,3 +128,18 @@ def glob_regex(glob):
 def glob_match(glob, path):
     """Whether a project-relative path matches a glob ("*" alone matches every file)."""
     return glob.strip() == "*" or re.fullmatch(glob_regex(glob.strip()), path) is not None
+
+
+def single_repository(folder):
+    """The repository a folder stands for: the folder itself when it is one (a .git entry in it), else its one
+    child that is, when exactly one child is; None otherwise (no repository, or several: which is meant is unknown)."""
+    if not folder or not os.path.isdir(folder):
+        return None
+    if os.path.exists(os.path.join(folder, ".git")):
+        return folder
+    try:
+        children = [os.path.join(folder, n) for n in sorted(os.listdir(folder))]
+    except OSError:
+        return None
+    found = [c for c in children if os.path.isdir(c) and os.path.exists(os.path.join(c, ".git"))]
+    return found[0] if len(found) == 1 else None

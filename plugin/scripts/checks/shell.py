@@ -2,13 +2,25 @@
 import json
 import os
 import re
+import shlex
 
 import context_cost
+import estimates
 import plan_file
 import release_guard as judge_module
 from data_guard import REDIRECT, DataGuard
 from hook_support import base_role, data_folder
-from shell_commands import PUNCTUATION, RESTORE, SHELLS, Scanner, Unreadable, command_word, simple_commands, words_of
+from shell_commands import (
+    NESTING_LIMIT,
+    PUNCTUATION,
+    RESTORE,
+    SHELLS,
+    Scanner,
+    Unreadable,
+    command_word,
+    simple_commands,
+    words_of,
+)
 
 from checks import check
 
@@ -19,6 +31,22 @@ INNER_SHELL_DEPTH = 2   # `bash -c '…'` inside `bash -c '…'`
 
 def unquoted(command):
     return QUOTED.sub("''", command)
+
+
+def redirect_targets(command):
+    """The files a line redirects output to, as the shell reader reads it (shell_commands.Scanner): quotes, comments,
+    arithmetic and here-document bodies are not redirections; a command substitution's own redirections are, read
+    the same way. A line the reader can't read is judged on its whole text, quotes aside."""
+    found, texts, seen = [], [command], 0
+    while texts and seen < NESTING_LIMIT * 4:
+        text, seen = texts.pop(), seen + 1
+        try:
+            outer, inner = Scanner(text).run()
+        except (ValueError, Unreadable):
+            return [t for t in REDIRECT.findall(unquoted(command))]
+        found += [t.translate(RESTORE) for t in REDIRECT.findall(outer)]
+        texts += inner
+    return found
 
 
 @check(fail_closed=True, override=False)
@@ -198,10 +226,50 @@ def pipes_hide_output(ctx):
     return None
 
 
+def inside(folder, root):
+    folder, root = os.path.realpath(folder), os.path.realpath(root)
+    return folder == root or folder.startswith(root + os.sep)
+
+
+REHEARSAL_LINE = re.compile(r"^\s*cd\s+(\S+)\s*&&(.*)$", re.DOTALL)
+# What makes a rehearsal line doubtful: another command separator, a substitution, a background job, a parent
+# folder, or anything that moves to another folder (a cd, or a program's own folder option, joined or not).
+OTHER_CONTROL = re.compile(r"[;|()`\n]|\$\(|(?<!&)&(?!&)|\.\.|\b(?:cd|pushd|popd)\b"
+                           r"|(?:^|\s)(?:--(?:chdir|directory|dir|cwd|prefix|git-dir|work-tree|root)\b|-C)")
+
+
+def names_path(command, path):
+    """Whether a line names a path as a whole: followed by a separator, a quote or its end, not as the start of a
+    longer name (a clone beside the project, named after it with a suffix)."""
+    return re.search(re.escape(path) + r"(?=$|[/\s'\";&|)])", command) is not None
+
+
+def rehearsal_line(ctx):
+    """Whether the whole line is the delivery rehearsal's, in its fresh clone: the plan is delivering, and the line
+    runs in one folder outside the project, either from its start (no `cd` in it) or after one leading `cd <folder>
+    &&` whose folder exists, followed only by `&&`-joined commands that name nothing of the project and move nowhere
+    else. Anything else is judged as a run here: a doubtful line is counted, never let through."""
+    if (ctx.plan or {}).get("state") != "delivering":
+        return False
+    root = os.path.realpath(ctx.project_dir)
+    if names_path(ctx.command, root) or names_path(ctx.command, os.path.normpath(ctx.project_dir)):
+        return False
+    start = ctx.cwd or ctx.project_dir
+    found = REHEARSAL_LINE.match(ctx.command)
+    if found is None:
+        return not inside(start, ctx.project_dir) and not OTHER_CONTROL.search(ctx.command)
+    folder, rest = found.group(1), found.group(2)
+    if OTHER_CONTROL.search(rest) or any(c in folder for c in "$`~\\'\""):
+        return False
+    target = os.path.normpath(os.path.join(start, folder))
+    return os.path.isdir(target) and not inside(target, ctx.project_dir)
+
+
 @check()
 def full_set_once(ctx):
     """The profile's full set of checks runs once, at delivery; before that only what the selector prints for the
-    changed files. A command that is in the full set and in no Checks-by-path rule is the full set's own."""
+    changed files. A command that is in the full set and in no Checks-by-path rule is the full set's own. The plan
+    is delivering before the rehearsal runs (the run skill), so the rehearsal's own full set is not flagged."""
     if not ctx.is_bash or not ctx.plan or ctx.plan.get("state") == "delivering":
         return None
     rules = [c for r in ctx.profile.get("commandsByPath") or [] for c in r.get("commands", [])]
@@ -217,39 +285,134 @@ def full_set_once(ctx):
     return None
 
 
-def count_run(ctx, run):
-    ctx.state["checkRuns"][run] = ctx.state["checkRuns"].get(run, 0) + 1
+def exploring(ctx):
+    """Whether a read-only role (defaults' readOnlyRoles) runs this line: its check runs are its own exploration,
+    counted apart from the sprint's (state roleRuns). The role is the hook input's agent type, else the one recorded
+    when the agent was started (as read_only_roles reads it): an agent started with no Owner line has no record."""
+    if not ctx.agent_id:
+        return None
+    given = ctx.event.get("agent_type") or ctx.state["agents"].get(ctx.agent_id, {}).get("role") or ""
+    if ":" in given and not given.startswith("dovestar:"):
+        return None   # another plugin's agent named like one of Dovestar's roles is not one of them
+    role = base_role(given)
+    return role if role in ctx.defaults.get("readOnlyRoles", []) else None
+
+
+def count_run(ctx, run, role=None):
+    if role:
+        ctx.state["roleRuns"][role] = ctx.state["roleRuns"].get(role, 0) + 1
+    else:
+        ctx.state["checkRuns"][run] = ctx.state["checkRuns"].get(run, 0) + 1
+
+
+def one_check(matched):
+    """The key a run is counted under: a command that takes one file per run ({file}) counts once per line for all
+    its files, as the selector prints one such command per changed file for one check."""
+    return next((c for _, c in matched if "{file}" in c), None)
+
+
+def limit(ctx, kind, top_key):
+    """(cap, who) for a count: the top of the plan's range, or the plan's confirmed worst case when that is higher
+    (confirmed as such), and how the message names it; (None, None) with neither."""
+    row = ctx.allowance() or {}
+    top = row.get(top_key)
+    confirmed = ctx.plan and plan_file.was_confirmed(ctx.plan)
+    points = estimates.three_points((ctx.plan.get("estimate") or {}).get(kind)) if confirmed else None
+    worst = points[2] if points else None
+    if top is None and worst is None:
+        return None, None
+    if top is None or (worst is not None and worst > top):
+        return worst, "the confirmed plan's worst case"
+    return top, ctx.range_name()
+
+
+def past_estimate(ctx, kind, value):
+    """The plan's own likely estimate for a count, when the value goes past it (a note, inside the range)."""
+    points = estimates.three_points((ctx.plan.get("estimate") or {}).get(kind)) if ctx.plan else None
+    return points[1] if points and value > points[1] else None
+
+
+def against_top(ctx, total):
+    """(past the top, notes) for this many check runs and the rounds run so far."""
+    over, notes = [], []
+    cap, who = limit(ctx, "checkRuns", "checkRuns")
+    if cap is not None and total > cap:
+        over.append(("checkRuns", f"this would be check run {total}; {who} is {cap}"))
+    elif past_estimate(ctx, "checkRuns", total) is not None:
+        notes.append(f"check run {total} goes past the plan's estimate of {past_estimate(ctx, 'checkRuns', total)}")
+    cap, who = limit(ctx, "rounds", "rounds")
+    if cap is not None and ctx.state["rounds"] > cap:
+        over.append(("rounds", f"{ctx.state['rounds']} re-check rounds have run; {who} is {cap}"))
+    return over, notes
 
 
 @check()
 def check_run_budget(ctx):
-    if not ctx.is_bash:
-        return None
-    runs = ctx.check_runs()
+    """Check runs and rounds against the top of the plan's range (estimates.py), or the confirmed worst case when
+    that is higher: inside it, a run past the plan's own estimate gets a note; past it, the work owner is asked
+    once for the plan. (A run that repeats a pass is refused before this: repeat_run_reused.) A read-only role's own
+    runs are counted apart and not judged: running checks is its work. So is the delivery rehearsal's line, in its
+    fresh clone while the plan is delivering: one delivery step, however many checks it runs."""
+    runs = ctx.check_runs() if ctx.is_bash else []
     if not runs:
         return None
-    problems = []
-    delivering = (ctx.plan or {}).get("state") == "delivering"   # the full set runs once more, at delivery
-    for run, matched in runs:
-        passed = ctx.state["passed"].get(run)
-        if not delivering and passed:
-            same = passed == ctx.fingerprint([g for g, _ in matched])
-            if same and not ctx.cache.get("files_truncated"):   # a fingerprint of part of the files proves nothing
-                problems.append(f"`{run}` already passed on these exact files")
-        ctx.after_allow.append(lambda r=run: count_run(ctx, r))
-    row = ctx.allowance()
-    total = sum(ctx.state["checkRuns"].values()) + len(runs)
-    if row and total > row["checkRuns"]:
-        problems.append(f"this would be check run {total}; the plan's size allows {row['checkRuns']}")
-    if row and ctx.state["rounds"] > row["rounds"]:
-        problems.append(f"{ctx.state['rounds']} re-check rounds have run; the plan's size allows {row['rounds']}")
-    if not problems:
+    if rehearsal_line(ctx):
+        ctx.after_allow.append(lambda: ctx.state.__setitem__("rehearsalRuns", ctx.state.get("rehearsalRuns", 0) + 1))
         return None
-    size = (ctx.plan or {}).get("size") or "unknown"
-    return {"finding": "; ".join(problems) + ".",
-            "fix": "run only the commands the selector prints for the files that changed; or the work owner can answer "
-                   f"y to pass this one, or move the plan to a larger row of the ladder's Allowance table (size {size} "
-                   "now)"}
+    role = exploring(ctx)
+    keys = []
+    for run, matched in runs:
+        key = one_check(matched) or run
+        if key not in keys:
+            keys.append(key)
+    for key in keys:
+        ctx.after_allow.append(lambda k=key: count_run(ctx, k, role))
+    if role:
+        return None
+    over, notes = against_top(ctx, sum(ctx.state["checkRuns"].values()) + len(keys))
+    fix = "run only the commands the selector prints for the files that changed"
+    agreed = ctx.state.setdefault("pastTop", {})
+    for kind, finding in over:   # each count asked on its own: a yes for check runs is not one for rounds
+        if not agreed.get(kind):
+            return ctx.ask_once(kind, finding + ".", fix)
+    if over:
+        return ctx.ask_once(over[0][0], "; ".join(f for _, f in over) + ".", fix)   # all agreed: a note
+    return ctx.warn_only("; ".join(notes) + ".") if notes else None
+
+
+@check()
+def repeat_run_reused(ctx):
+    """A check that already passed in the same folder on this exact working tree is not run again: its result
+    stands, as a test cache reuses a result whose inputs haven't changed (decision 0026). The tree is the whole
+    working tree as git sees it (guard_context.tree_fingerprint); the check is its words, environment assignments
+    included. Where the profile's command takes files, each file is a sub-check: a run naming files already passed
+    is refused with the command for the rest. Not judged: a line that is more than a plain `&&` chain, what one
+    command runs inside (npm run check, the tests inside one file), files git ignores (installed packages) and the
+    environment beyond the line's own assignments; a run that must go again for those is the tester's, whose runs
+    aren't judged, or the delivery rehearsal's. Denied with no question: Claude reuses the result."""
+    units = ctx.repeat_units() if ctx.is_bash else None
+    if not units or exploring(ctx) or (ctx.plan or {}).get("state") == "delivering" or rehearsal_line(ctx):
+        return None
+    tree = ctx.tree_fingerprint()
+    if tree is None:
+        return None
+    for unit in units:
+        shown = shlex.join(unit["words"])
+        if not unit["files"]:
+            if ctx.state["passed"].get(unit["key"]) == tree:
+                return {"finding": f"`{shown}` already passed here on this exact working tree, so its result stands.",
+                        "fix": "reuse that result; run a check again only after something it checks changed"}
+            continue
+        done = ctx.state.setdefault("passedFiles", {}).get(unit["key"], {})
+        already = [f for f in unit["files"] if done.get(f) == tree]
+        if already:
+            rest = [f for f in unit["files"] if f not in already]
+            command = shlex.join([*unit["prefix"], *rest, *unit["suffix"]])
+            return {"finding": f"`{shown}` names {', '.join(already)}, already passed by this check here on this "
+                               "exact working tree.",
+                    "fix": f"run only `{command}`" if rest else
+                           "reuse those results; run a check again only after something it checks changed"}
+    return None
 
 
 FIND_WRITES = ("-delete", "-exec", "-execdir")
@@ -448,7 +611,7 @@ def writes(ctx):
     scratch place counts only when written out in full: a path through a variable or a folder change is not
     followed, and a relative path never counts (decision 0024 lists why: each way of reading one had a way around
     it)."""
-    redirect = next((t for t in REDIRECT.findall(unquoted(ctx.command))
+    redirect = next((t for t in redirect_targets(ctx.command)
                      if t != "/dev/null" and not scratch(ctx, t)), None)
     if redirect:
         return f"redirects output into {redirect}"
@@ -583,25 +746,36 @@ def new_work(ctx):
 @check()
 def handoff_before_new_work(ctx):
     """Before the main session writes a new plan, whether a handoff to a fresh session would cost less than going
-    on with this context (context_cost.py). y lets this plan be written here once; anything else
-    leaves it stopped. Without a transcript, prices or a turns estimate, it says what it can't measure and lets
-    the work go on."""
+    on with this context (context_cost.py). Where the context, the prices or the turns can't be read, nothing is
+    said: a guess would be a false alarm."""
     turns = new_work_turns(ctx)
-    if turns is None:
+    if not turns:
         return None
-    if turns == 0:
-        return ctx.warn_only("the new plan's turns estimate can't be read, so the cost of a handoff can't be "
-                             "weighed against staying.", "give the plan an estimate.turns")
     measured = context_cost.measure(ctx.event.get("transcript_path"))
     row = context_cost.model_row(ctx.profile.get("models"), measured["model"]) if measured else None
     verdict = context_cost.judge(measured, row, turns, ctx.defaults.get("handoffCost", {}))
-    if verdict["handoff"] is None:
-        return ctx.warn_only(f"whether to hand off before this new work can't be judged: {verdict['reason']}.")
     if not verdict["handoff"]:
         return None
-    return {"finding": f"new work is about to start on a large context: {verdict['reason']}.",
-            "fix": "write a handoff (the handoff skill) and continue in a fresh session; or the work owner can "
-                   "answer y to write this plan here"}
+    return {"finding": f"before this new work, a handoff to a fresh session would cost less: {verdict['reason']}.",
+            "fix": "write a handoff (the handoff skill) and continue in a fresh session; or tell the work owner why "
+                   "this work needs this conversation's evidence"}
+
+
+@check()
+def housekeeping_in_plan(ctx):
+    """A plan is written only with its housekeeping review (the explorer's map, step 8): the findings, or an empty
+    list when the review found none, each with its source, reason and route. Denied with no question: Claude adds
+    the review."""
+    if not ctx.is_bash or ctx.agent_id:
+        return None
+    for source in plan_sources(ctx):
+        plan = new_plan(source, ctx)
+        found = plan_file.housekeeping_problems(plan) if plan is not None else []
+        if found:
+            return {"finding": "the plan has no complete housekeeping review: " + "; ".join(found) + ".",
+                    "fix": "do the review (the explorer's map, step 8) and add its findings as housekeeping in the "
+                           "plan; [] when it found none"}
+    return None
 
 
 LEVEL_ORDER = ("lite", "entry", "middle", "top")

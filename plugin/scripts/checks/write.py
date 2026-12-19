@@ -56,7 +56,7 @@ def ready_gate(ctx):
         return {"finding": f"writing {ctx.relpath(path)} before the work is ready: {found['finding']}",
                 "fix": found["fix"]}
     ctx.after_allow.append(lambda: start_building(ctx))
-    return outside_plan(ctx, ctx.relpath(path))
+    return outside_plan(ctx, ctx.plan_path(path))
 
 
 def writer(ctx):
@@ -77,8 +77,9 @@ def grow(ctx, grown):
 
 def outside_plan(ctx, rel):
     """A write to a file no part of the confirmed plan holds. While the plan keeps its size, the file joins the
-    writer's part and the write goes on, with a note; when it would move the plan up the ladder, the work owner is
-    asked (y lets this write through once and moves the plan to the new size)."""
+    writer's part and the write goes on, with a note; when it would move the plan up the ladder, the scope is the
+    work owner's: under block he is asked (y lets this write through once and moves the plan to the new size);
+    under deny, the default, the write is stopped and the plan is written again for his yes."""
     if plan_file.owner_for_path(ctx.plan, rel):
         return None
     owner = writer(ctx)
@@ -101,8 +102,10 @@ def outside_plan(ctx, rel):
         ctx.after_allow.append(lambda: grow(ctx, grown))
     return {"finding": f"{rel} is in no part of the plan, and adding it moves the plan from size {old} to "
                        f"{grown['size']} on the ladder.",
-            "fix": f"the work owner can answer y to add it and move the plan to size {grown['size']} (a larger "
-                   "row of the Allowance table), or keep to the plan's files"}
+            "fix": (f"the work owner can answer y to add it and move the plan to size {grown['size']}, or keep to "
+                    "the plan's files" if ctx.mode == "block" else
+                    f"keep to the plan's files, or write the plan again at size {grown['size']} for the work "
+                    "owner's yes (the scope is his)")}
 
 
 CASE_MARK = " | case"   # a line ending in it is matched with case (a format with a fixed spelling)
@@ -165,7 +168,7 @@ def agent_owner(ctx):
 
 @check()
 def one_owner_per_file(ctx):
-    rel = ctx.relpath(ctx.written_path()) if ctx.agent_id else None
+    rel = ctx.plan_path(ctx.written_path()) if ctx.agent_id else None
     owners = plan_file.owner_for_path(ctx.plan, rel) if rel else set()
     if not owners:
         return None

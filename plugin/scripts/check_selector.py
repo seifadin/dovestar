@@ -12,7 +12,8 @@ map or the change can't be read.
 
 A rule's command may hold the placeholder {files}: it becomes the changed files that rule matched, each
 quoted for the shell (a name starting with - as ./name), in the order git lists them (so
-`ruff check {files}` checks only what changed).
+`ruff check {files}` checks only what changed). A command that takes one file, as `bash -n {file}` does (bash
+reads the first operand as the script and the rest as its arguments), holds {file}: it is printed once per file.
 """
 import json
 import os
@@ -25,6 +26,7 @@ import profile_snapshot
 from hook_support import GIT, glob_match
 
 PLACEHOLDER = "{files}"
+ONE_FILE = "{file}"
 
 
 def fail(reason):
@@ -76,13 +78,19 @@ def operand(name):
 def select(rules, files):
     commands, matched = [], set()
     for rule in rules:
-        hit = [f for f in files if any(glob_match(g, f) for g in rule.get("paths", []))]
+        hit = list(dict.fromkeys(f for f in files if any(glob_match(g, f) for g in rule.get("paths", []))))
         if hit:
             matched.update(hit)
             for command in rule.get("commands", []):
-                filled = command.replace(PLACEHOLDER, " ".join(shlex.quote(operand(f)) for f in hit))
-                if filled not in commands:
-                    commands.append(filled)
+                every = " ".join(shlex.quote(operand(f)) for f in hit)
+                if ONE_FILE in command:
+                    filled = [command.replace(ONE_FILE, shlex.quote(operand(f))).replace(PLACEHOLDER, every)
+                              for f in hit]
+                else:
+                    filled = [command.replace(PLACEHOLDER, every)]
+                for c in filled:
+                    if c not in commands:
+                        commands.append(c)
     return commands, [f for f in files if f not in matched]
 
 

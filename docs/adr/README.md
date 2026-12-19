@@ -31,3 +31,5 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0023 | [Settings in layers](0023-settings-in-layers.md) | plugin | 2026-12-18 | Accepted |
 | 0024 | [Fewer, better prompts](0024-fewer-better-prompts.md) | plugin | 2026-12-18 | Accepted |
 | 0025 | [No Dovestar files in a project](0025-no-files-in-a-project.md) | plugin | 2026-12-19 | Accepted |
+| 0026 | [Estimates from the project's own history](0026-estimates-from-the-projects-own-history.md) | plugin | 2026-12-19 | Accepted |
+| 0027 | [Deviations decided by rule](0027-deviations-decided-by-rule.md) | plugin | 2026-12-19 | Accepted |

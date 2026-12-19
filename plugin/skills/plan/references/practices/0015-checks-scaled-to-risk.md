@@ -12,6 +12,7 @@
 - **Enforced by:** agent_budget (agent-start, block)
 - **Enforced by:** agent_level (agent-start, block)
 - **Enforced by:** check_run_budget (shell, block)
+- **Enforced by:** repeat_run_reused (shell, block)
 - **Enforced by:** full_set_once (shell, block)
 - **Enforced by:** record_passing_code (after-check, warn)
 - **Enforced by:** hook_time_share (after-check, warn)

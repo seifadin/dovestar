@@ -213,6 +213,16 @@
       "matcher": "Bash"
     },
     {
+      "check": "repeat_run_reused",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
       "check": "guard_data_protected_shell",
       "card": "0018",
       "file": "0018-guards-check-themselves.md",
@@ -226,6 +236,16 @@
       "check": "handoff_before_new_work",
       "card": "0019",
       "file": "0019-start-new-work-on-a-lean-context.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
+      "check": "housekeeping_in_plan",
+      "card": "0020",
+      "file": "0020-housekeeping-review-before-a-plan.md",
       "priority": "Core",
       "stage": "shell",
       "mode": "block",

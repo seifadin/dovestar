@@ -587,31 +587,75 @@ def files(paths, cwd):
     return [text for text in (read_file(path, cwd) for path in paths) if text is not None]
 
 
-def shell_inner(args, inputs, cwd):
-    """What a shell runs: its -c text, its script file, its here-string or its input file."""
-    reads_stdin = False
+def short_group(word, following, noexec):
+    """One group of a shell's short options (-euo pipefail, +n): (how many following words it takes as values,
+    noexec after it, the flags it turns on). Each o or O takes the next word, in order; -o noexec and -n set
+    noexec, and their + forms unset it."""
+    on, taken, sets = word[0] == "-", 0, set()
+    for flag in word[1:]:
+        if flag in "oO":
+            value = following[taken] if taken < len(following) else None
+            taken += 1
+            if flag == "o" and value == "noexec":
+                noexec = on
+        elif flag == "n":
+            noexec = on
+        elif on:
+            sets.add(flag)
+    return taken, noexec, sets
+
+
+def shell_options(args):
+    """How a shell's words read: (what it runs, the word, noexec). What it runs is "here" (a here-string), "command"
+    (-c: the first word that isn't an option, wherever the c stood among them), "script" (the first word that isn't
+    an option; after `--` or a lone `-`, the next word, even one that starts with -) or "stdin" (-s, a stdin path,
+    or no script: its input is then its here-strings and files); the word is None where there is none. noexec is
+    set by -n or -o noexec before it, and unset by +n or +o noexec. Each o or O in a group of short options takes
+    the next word as its value, in order (-euo pipefail, -eO extglob)."""
+    noexec = command = stdin = False
     i = 0
     while i < len(args):
         word = args[i]
-        short = word.startswith("-") and not word.startswith("--")
         if word.startswith("<<<"):
-            return [word[3:]]
+            return "here", word[3:], noexec
+        if word in ("-o", "+o") and args[i + 1:i + 2] == ["noexec"]:
+            noexec, i = word == "-o", i + 2
+            continue
         if word in SHELL_VALUE_OPTIONS:
             i += 2
             continue
-        if word == "--":
-            i += 1
-            continue
-        if short and "c" in word[1:]:
-            rest = [w for w in args[i + 1:] if w != "--"]
-            return rest[:1]
-        if (short and "s" in word[1:]) or word in STDIN_PATHS:
-            reads_stdin = True   # the script is the shell's input: a here-string or a file
-        elif not word.startswith(("-", "+")) and not reads_stdin:
-            text = read_file(word, cwd)
-            return [text] if text is not None else []
+        if word in ("--", "-"):
+            rest = [w for w in args[i + 1:i + 2] if not w.startswith("<<<")]
+            return ("command" if command else "stdin" if stdin or not rest else "script"), \
+                (rest[0] if rest else None), noexec
+        if word.startswith("--"):
+            pass   # a long option (--norc, --login): it runs nothing
+        elif word.startswith(("-", "+")):
+            taken, noexec, sets = short_group(word, args[i + 1:], noexec)
+            command, stdin, i = command or "c" in sets, stdin or "s" in sets, i + taken
+        elif command:
+            return "command", word, noexec
+        elif word in STDIN_PATHS or stdin:
+            return "stdin", None, noexec
+        else:
+            return "script", word, noexec
         i += 1
-    return files(inputs, cwd)
+    return ("command" if command else "stdin"), None, noexec
+
+
+def shell_inner(args, inputs, cwd):
+    """What a shell runs: its -c text, its script file, its here-string or its input file (shell_options); nothing
+    with noexec (-n, -o noexec): the shell reads the commands and runs none (POSIX sh, set -n), so `bash -n x.sh` is
+    a syntax check, whatever x.sh would do."""
+    kind, word, noexec = shell_options(args)
+    if noexec:
+        return []
+    if kind in ("here", "command"):
+        return [word] if word is not None else []
+    if kind == "script":
+        text = read_file(word, cwd)
+        return [text] if text is not None else []
+    return [w[3:] for w in args if w.startswith("<<<")] + files(inputs, cwd)   # its input: here-strings, files
 
 
 def script_by_path(word, cwd):
@@ -751,9 +795,28 @@ class Reader:
             return [], []
 
 
+READ_KEPT = 8   # lines whose reading is kept: a hook judges one line, read by several checks
+_read = {}
+
+
 def simple_commands(command, cwd=None):
     """Every simple command the line runs, inner ones included; eval and source in place.
-    Raises Unreadable (with the commands read so far) past a limit or on an unreadable script."""
+    Raises Unreadable (with the commands read so far) past a limit or on an unreadable script.
+    A line is read once per process: every check of a stage asks for the same line, and a large script read
+    again by each of them cost the stage several seconds. Each caller gets its own copy of the words."""
     if len(command) > COMMAND_LIMIT:
         raise TooLarge
-    return Reader(command, cwd).read_all()
+    key = (command, cwd)
+    if key not in _read:
+        if len(_read) >= READ_KEPT:
+            _read.clear()
+        try:
+            _read[key] = (Reader(command, cwd).read_all(), None)
+        except Unreadable as error:
+            _read[key] = (getattr(error, "commands", []), error)
+    commands, error = _read[key]
+    copied = [list(words) for words in commands]
+    if error is not None:
+        error.commands = copied
+        raise error
+    return copied

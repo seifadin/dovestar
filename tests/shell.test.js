@@ -123,9 +123,10 @@ test('script files that exist are read; files that do not are not', () => {
     assert.equal(gate(command, { cwd: dir }).status, 0, command);
     assert.equal(guard(command, { cwd: dir }).status, 0, command);
   }
-  // A large configure script is read. Reading it takes several seconds, near the stage's 9 s limit on a slow
-  // machine, so this case is given its own time: it checks what is read, not how fast (a known cost, to be cut).
-  const slow = { cwd: dir, env: { DOVESTAR_GUARD_SECONDS: '60' } };
+  // A large configure script is read. Each stage now reads a line once, however many of its checks ask (about 1.4 s
+  // here, from about 6 s); the case keeps a generous limit of its own, so a slow or busy machine can't fail it:
+  // it checks what is read, and a shell_commands test checks that the reading is shared.
+  const slow = { cwd: dir, env: { DOVESTAR_GUARD_SECONDS: '30' } };
   for (const command of ['./configure --prefix=/usr && make', 'bash configure']) {
     assert.equal(guard(command, slow).status, 0, command);
     assert.equal(gate(command, slow).status, 0, command);
@@ -254,4 +255,30 @@ test('without python3 the hook scripts fall back as they say', () => {
 
 test('no safety net fired during any of these runs', () => {
   assert.equal(existsSync(join(DATA, 'errors.log')), false, existsSync(join(DATA, 'errors.log')) ? readFileSync(join(DATA, 'errors.log'), 'utf8') : '');
+});
+
+test('a line is read once per process; each caller gets its own copy, and an unreadable line stays unreadable', () => {
+  const code = [
+    'import shell_commands as s',
+    'a = s.simple_commands("echo a; ls b", "/tmp")',
+    'a[0].append("changed"); a.append(["x"])',
+    'b = s.simple_commands("echo a; ls b", "/tmp")',
+    'import tempfile, os',
+    'big = os.path.join(tempfile.mkdtemp(), "big.sh")',
+    'open(big, "w").write("echo x\\n" * 200000)',
+    'assert b == [["echo", "a"], ["ls", "b"]], b',
+    'for _ in range(2):',
+    '    try:',
+    '        s.simple_commands("bash " + big + "; echo after", "/tmp")',
+    '    except s.Unreadable as e:',
+    '        assert e.commands == [["bash", big], ["echo", "after"]], e.commands',
+    '    else:',
+    '        raise SystemExit("not unreadable")',
+    'for i in range(s.READ_KEPT + 3): s.simple_commands(f"echo {i}", "/tmp")',
+    'assert len(s._read) <= s.READ_KEPT',
+    'print("ok")',
+  ].join('\n');
+  const r = spawnSync('python3', ['-B', '-c', code], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'ok');
 });

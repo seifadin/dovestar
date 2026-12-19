@@ -5,13 +5,16 @@ Skills call only this script:
   python3 plan_file.py write    --file F --from PLAN.json      validate, save as "planned" (an existing
                                                                profile snapshot is kept unless PLAN has one)
   python3 plan_file.py snapshot --file F --project DIR         store the settings the guards read, in layers: built-in,
-                                                               the project's detected facts, its overrides file (a
-                                                               confirmed plan goes back to "planned", as a rewrite does)
+                                                               the project's detected facts, its overrides file, and
+                                                               the plan's range (estimates.py) (a confirmed plan goes
+                                                               back to "planned", as a rewrite does)
                        (or --from OVERRIDES.md [--project DIR] for an overrides text held elsewhere)
   python3 plan_file.py state    --file F --to building|checking|delivering     forward only ("delivered" is set
                                                                only by the delivery hook, at a hand-over)
   python3 plan_file.py show     --file F
-  python3 plan_file.py score    --file F     the estimate against the allowance row for its size
+  python3 plan_file.py score    --file F     the estimate against the top of the plan's range for its size
+                                             (estimates.py: P90 of the project's past sprints, else the
+                                             built-in row), with each three-point estimate's PERT mean
   python3 plan_file.py fit      --file F     the size the ladder gives the plan's scores
 
 Exit 0, or 2 with the reason on stderr. "confirmed" is never set here: only the prompt hook sets it,
@@ -19,9 +22,11 @@ from the work owner's own message (record_confirmation).
 """
 import json
 import os
+import re
 import sys
 import time
 
+import estimates
 import profile_snapshot
 from hook_support import chat_file, data_folder, glob_match, locked, read_json, write_json
 
@@ -92,6 +97,60 @@ def score_problems(plan):
 
 
 GLOB_MARKS = set("*?[")
+# The housekeeping review (the explorer's map, step 8): what each finding is, and where it goes.
+HOUSEKEEPING_KINDS = ("repetition", "unused", "structure", "patterns", "standard", "refactoring")
+HOUSEKEEPING_ROUTES = ("tidy-first", "in-plan", "backlog", "decision")
+HOUSEKEEPING_TEXT = ("where", "finding", "source", "reason")
+ESTIMATE_COUNTS = ("agentRuns", "checkRuns", "rounds", "minutes")
+
+
+def housekeeping_problems(plan):
+    """What is missing from a plan's housekeeping review, as plain sentences (none when it is complete).
+    The plan carries "housekeeping": a list of findings, [] when the review found none. Each finding names where it
+    is, what it is, its source (the project's own rule, or the recognised standard) and its reason, its kind, and
+    its route: tidying done first in its own commit, a change made in the plan, the backlog, or a decision for the
+    work owner. Tidying, and a finding made in the plan, are only in files the plan already holds."""
+    if not isinstance(plan, dict):
+        return []
+    found = plan.get("housekeeping")
+    if not isinstance(found, list):
+        return ["housekeeping must be a list of the review's findings ([] when it found none)"]
+    problems_found = []
+    for i, item in enumerate(found):
+        label = f"housekeeping[{i}]"
+        if not isinstance(item, dict):
+            problems_found.append(f"{label} is not an object")
+            continue
+        problems_found += [f"{label}.{key} must be a non-empty text" for key in HOUSEKEEPING_TEXT
+                           if not isinstance(item.get(key), str) or not item[key].strip()]
+        if item.get("kind") not in HOUSEKEEPING_KINDS:
+            problems_found.append(f"{label}.kind must be one of {', '.join(HOUSEKEEPING_KINDS)}")
+        if item.get("route") not in HOUSEKEEPING_ROUTES:
+            problems_found.append(f"{label}.route must be one of {', '.join(HOUSEKEEPING_ROUTES)}")
+        elif item["route"] in ("tidy-first", "in-plan") and isinstance(item.get("where"), str) and \
+                not in_plan(plan, item["where"]):
+            problems_found.append(f"{label} is routed {item['route']}, but {item['where']} is in no part of the plan "
+                                  "(a finding the change doesn't touch goes to the backlog)")
+    return problems_found
+
+
+def in_plan(plan, where):
+    """Whether a finding's place is in the plan: a file (with or without a :line), or a folder whose files the plan
+    holds."""
+    place = re.sub(r":\d+(?::\d+)?$", "", where.strip())
+    place = os.path.normpath(place).replace(os.sep, "/").removeprefix("./")
+    folder = place.rstrip("/") + "/"
+    listed = [f for p in plan.get("parts") or [] if isinstance(p, dict) for f in p.get("files") or []]
+    return bool(owner_for_path(plan, place) or owner_for_path(plan, folder + "_")
+                or any(isinstance(f, str) and f.startswith(folder) for f in listed))
+
+
+def estimate_problems(plan):
+    """Each count of the estimate is a whole number or three points, [best, likely, worst] (PERT)."""
+    estimate = plan.get("estimate") if isinstance(plan.get("estimate"), dict) else {}
+    return [f"estimate.{key} must be a whole number or [best, likely, worst], in that order"
+            for key in ESTIMATE_COUNTS
+            if estimate.get(key) is not None and estimates.three_points(estimate[key]) is None]
 
 
 def listed_files(plan):
@@ -161,7 +220,7 @@ def problems(plan):
         found.append("mainModel must be the main session's model ID, as text")
     if "profile" in plan and not isinstance(plan["profile"], dict):
         found.append("profile must be an object")
-    return found
+    return found + estimate_problems(plan) + housekeeping_problems(plan)
 
 
 def load(path):
@@ -229,16 +288,40 @@ def record_confirmation(plan, prompt_id):
 
 
 def score(plan):
-    """"within" or "over: <what>" for the plan's estimate against the allowance row for its size."""
-    row = next((r for r in defaults().get("allowance", []) if r["size"] == plan.get("size")), None)
-    estimate = plan.get("estimate") or {}
-    if row is None:
+    """"within" or "over: <what>" for the plan's estimate against the top of its range (P90 of the project's past
+    sprints of its size, else the built-in row), with the range and each three-point estimate's PERT mean."""
+    given = plan.get("allowance")
+    shaped = isinstance(given, dict) and given.get("size") == plan.get("size") and \
+        isinstance(given.get("p90"), dict) and given.get("source") in ("history", "built-in")
+    found = given if shaped else estimates.built_in(plan.get("size"), defaults())
+    if found is None:
         return "over: no allowance row for this size"
-    over = [f"{label} ({estimate[key]} against {row[limit]})"
-            for key, limit, label in (("agentRuns", "agents", "agent runs"), ("checkRuns", "checkRuns", "check runs"),
-                                      ("rounds", "rounds", "rounds"))
-            if isinstance(estimate.get(key), (int, float)) and estimate[key] > row[limit]]
-    return "over: " + ", ".join(over) if over else "within"
+    top, estimate = found["p90"], plan.get("estimate") or {}
+    middle = found.get("p50") if isinstance(found.get("p50"), dict) else {}
+    over, notes = [], []
+    for key, limit, label in (("agentRuns", "agents", "agent runs"), ("checkRuns", "checkRuns", "check runs"),
+                              ("rounds", "rounds", "rounds"), ("minutes", "minutes", "minutes")):
+        points = estimates.three_points(estimate.get(key))
+        if points is None:
+            continue
+        if points[0] != points[2]:
+            mean, spread = estimates.pert(*points)
+            notes.append(f"{label} {points[0]}-{points[2]}, expected {mean:.1f} (PERT, spread {spread:.1f})")
+        if top.get(limit) is not None and points[2] > top[limit]:
+            over.append(f"{label} ({points[2]} against {top[limit]})")
+    if any(p.get("risk") == "high" for p in plan.get("parts") or [] if isinstance(p, dict)):
+        rounds = estimates.three_points(estimate.get("rounds"))
+        if rounds is None or rounds[2] < 1:
+            over.append("rounds (a high-risk part's find, fix and re-check loop needs at least 1)")
+    if found["source"] == "history":
+        notes.append(f"range from {found['sprints']} past size-{plan.get('size')} sprints: P50 "
+                     + ", ".join(f"{k} {v}" for k, v in middle.items() if v is not None) + "; P90 "
+                     + ", ".join(f"{k} {v}" for k, v in top.items() if v is not None))
+    else:
+        notes.append(f"built-in row ({found['sprints']} past size-{plan.get('size')} sprints, fewer than the "
+                     f"{(defaults().get('referenceClass') or {}).get('minimum', 5)} a range needs)")
+    verdict = "over: " + ", ".join(over) if over else "within"
+    return verdict + "; " + "; ".join(notes)
 
 
 def fail(reason):
@@ -292,6 +375,7 @@ def write_command(path, args):
                 "no row of the ladder's fit table holds them"))
     old = load(path)
     plan = {**plan, "version": 1, "state": "planned", "confirmedBy": None}
+    plan.pop("allowance", None)   # the range is the snapshot's to read from the project's history, never the plan's
     # A plan written over one that isn't work in hand (a delivered plan, or one never confirmed, as a plan handed
     # over by an older Dovestar is) starts its own counts once confirmed (record_confirmation). A rewrite before
     # that yes keeps what it follows; a rewrite of confirmed work in hand keeps the counts.
@@ -304,8 +388,9 @@ def write_command(path, args):
         plan["follows"] = old.get("follows") or old["state"]
     else:
         plan.pop("follows", None)
-    if "profile" not in plan and old and "profile" in old:
-        plan["profile"] = old["profile"]
+    for kept in ("profile", "allowance"):   # what the last snapshot read stays until the next one
+        if kept not in plan and old and kept in old:
+            plan[kept] = old[kept]
     save(path, plan)
 
 
@@ -321,6 +406,8 @@ def snapshot_command(path, plan, args):
         plan["profile"]["source"] = "snapshot"
     else:
         fail("--project (the project's folder) or --from (its overrides file) is needed")
+    plan["allowance"] = estimates.allowance_range(project, plan.get("size")) if project else \
+        estimates.built_in(plan.get("size"), defaults())
     if is_confirmed(plan):   # what the owner confirmed no longer holds: as with a rewritten plan
         plan["state"], plan["confirmedBy"] = "planned", None
     save(path, plan)

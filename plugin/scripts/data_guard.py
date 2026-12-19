@@ -62,7 +62,7 @@ def strip_quotes(word):
 
 class DataGuard:
     def __init__(self, data_dir, defaults, scripts_dir, default_folder, root_dir=None):
-        self.defaults = defaults
+        self.defaults, self.judged = defaults, {}
         self.scripts = os.path.realpath(scripts_dir)
         self.plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or root_dir or os.path.dirname(self.scripts)
         self.data = os.path.normpath(data_dir)
@@ -123,7 +123,14 @@ class DataGuard:
         return base in self.destroying
 
     def refers(self, word, here, destroys=False):
-        """Whether one word names the folder, in any of the ways listed above."""
+        """Whether one word names the folder, in any of the ways listed above. A long script repeats the same
+        words many times: each (word, place) is judged once per line."""
+        key = (word, here, destroys)
+        if key not in self.judged:
+            self.judged[key] = self.refers_now(word, here, destroys)
+        return self.judged[key]
+
+    def refers_now(self, word, here, destroys):
         if len(word) > LONGEST_WORD:
             return bool(self.pattern.search(word))
         for text in (word, word.partition("=")[2]):
@@ -250,7 +257,7 @@ class DataGuard:
     def judge(self, command, cwd):
         """The text of what is wrong with the command, or None. A line that can't be read and names the folder is
         wrong too: it can't be judged."""
-        self.fix, self.repeated, self.plain_assignment = None, set(), False
+        self.fix, self.repeated, self.plain_assignment, self.judged = None, set(), False, {}
         try:
             commands, unreadable = simple_commands(command, cwd or None), None
         except Unreadable as reason:

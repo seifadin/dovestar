@@ -31,7 +31,7 @@ The sections the file can hold (each optional):
 <commands; which must pass before delivery>
 
 ## Checks by path
-<one "- `glob`: `command`, `command`" line per group of paths, `*` for every file; each command wholly in backticks, with `{files}` where the command takes the changed files that match>
+<one "- `glob`: `command`, `command`" line per group of paths, `*` for every file; each command wholly in backticks, with `{files}` where the command takes the changed files that match, or `{file}` where it takes one file per run>
 
 ## Delivery
 <how work reaches the user; who commits and pushes; commit rehearsal yes/no and how>

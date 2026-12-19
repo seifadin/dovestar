@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { rmSync, existsSync, readFileSync } from 'node:fs';
+import { rmSync, existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { makeWorld, run as runStage } from './guard-helpers.js';
 
 // Its own data folder, so a safety net firing would show (and never write to the user's home).
@@ -208,4 +208,24 @@ test('the hook script runs the guard', () => {
 test('no safety net fired during any of these runs', () => {
   const log = join(DATA, 'errors.log');
   assert.equal(existsSync(log), false, existsSync(log) ? readFileSync(log, 'utf8') : '');
+});
+
+test('a syntax check runs nothing: bash -n on a script that pushes is not a push (POSIX noexec)', () => {
+  const dir = join(world.project, 'hooks-dir');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'pre-push-hook.sh'), `#!/bin/sh\n${PUSH} origin main\n`);
+  writeFileSync(join(dir, '-n'), `#!/bin/sh\n${PUSH} origin main\n`);
+  const at = (command) => runStage(world, 'shell', { tool_name: 'Bash', tool_input: { command }, cwd: dir }, {}).status;
+  for (const command of ['bash -n pre-push-hook.sh', 'sh -n pre-push-hook.sh', 'bash -o noexec pre-push-hook.sh', `bash -n -c '${PUSH}'`, `sh -nc '${PUSH}'`, 'bash -en pre-push-hook.sh',
+    'bash -eo noexec pre-push-hook.sh', 'bash -no pipefail pre-push-hook.sh']) {
+    assert.equal(at(command), 0, command);
+  }
+  for (const command of ['bash pre-push-hook.sh', 'bash -e pre-push-hook.sh', 'bash -n +n pre-push-hook.sh', 'bash +o noexec pre-push-hook.sh', 'bash -o noexec +o noexec pre-push-hook.sh', 'bash -n pre-push-hook.sh; bash pre-push-hook.sh', `bash -c '${PUSH}' -n`,
+    // after -- or a lone -, the next word is the script, even one named -n; -c takes the first word that isn't an option
+    'bash -- -n', 'bash - -n', 'sh -- -n', `bash -c -e '${PUSH}'`, `bash -c -x '${PUSH}'`, `bash -ce '${PUSH}'`,
+    // each o or O in a group takes the next word as its value: the script comes after it
+    'bash -eo pipefail pre-push-hook.sh', 'bash -euo pipefail pre-push-hook.sh', 'bash -eO extglob pre-push-hook.sh', `bash -eo pipefail -c '${PUSH}'`,
+    'bash -oe pipefail pre-push-hook.sh', 'bash -o noexec +o noexec pre-push-hook.sh']) {
+    assert.equal(at(command), 2, command);
+  }
 });

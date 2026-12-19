@@ -24,6 +24,8 @@ Proven ways of working, one per card. Core cards come with the plugin; the plugi
 | 0017 | [Mechanical safeguards over remembered rules](0017-mechanical-safeguards-over-remembered-rules.md) | tooling | whoever sets the rules of a project, and whoever follows them, people and agents | a project has a rule that a check could enforce | Accepted |
 | 0018 | [Guards check themselves](0018-guards-check-themselves.md) | tooling | whoever builds or updates a project's guards, and the tools that run them | a project's guards are run by hooks of a tool that can change underneath them | Accepted |
 | 0019 | [Start new work on a lean context](0019-start-new-work-on-a-lean-context.md) | process | the session that plans and leads the work, and the work owner who decides | a new piece of work is about to start in a session that already holds a long conversation | Accepted |
+| 0020 | [Housekeeping review before a plan](0020-housekeeping-review-before-a-plan.md) | process | whoever plans a change, and the work owner who agrees what changes | a change is about to be planned | Accepted |
+| 0021 | [A guard ships without a known gap or false alarm](0021-guards-ship-without-known-gaps.md) | testing | whoever builds or changes a project's guards, checks and audit rules | a guard, check or audit rule is written, changed, or found to miss a case or flag a harmless one | Accepted |
 
 ## Recommended
 

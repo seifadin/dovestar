@@ -102,7 +102,7 @@ test('detect: each package checks the files nearest to it, the root takes the re
   assert.deepEqual(f.fullCommands, ['npm --prefix packages/a test', 'npm --prefix hub run check', 'npm run lint', 'npm test', 'npm run build',
     'npx markdownlint-cli2']);
   assert.deepEqual(rule('npx markdownlint-cli2 {files}').paths, ['**/*.md']);
-  assert.deepEqual(rule('bash -n {files}').paths, ['**/*.sh']);
+  assert.deepEqual(rule('bash -n {file}').paths, ['**/*.sh'], 'bash checks one script per run');
   assert.deepEqual(f.uiPaths, ['**/*.css', '**/*.html', '**/*.tsx', 'hub/src/**', 'hub/theme/**', 'src/**', 'public/**', 'index.html'],
     'a folder holding markup or styles holds interface code too');
   assert.deepEqual(f.sharedPaths, ['hub/theme/**', 'src/components/**', 'src/hooks/**'], 'src/hooks is React\'s; plugin/hooks is not shared');
