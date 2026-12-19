@@ -27,3 +27,4 @@ Two hooks carry them into every turn. A reminder on each message repeats the rul
 - A point forgotten unticked blocks a hand-over until it is settled, which is the point.
 - The reminder adds a few lines of context to each message.
 - Since 0.3.1, shell commands that hand work over are gated too (the plugin README, Hooks, lists them), and a project adds its own under "## Delivery commands". Publishing and deploying count as handing over too, for the main session as well as agents (`plugin/scripts/releases.py` lists them). They are read as [0014](0014-one-shell-reader-for-both-hooks.md) describes; the release guard stays the hard stop for pushes, publishing and deploying.
+- [0025](0025-no-files-in-a-project.md): writing a Project document is no longer a hand-over.

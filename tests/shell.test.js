@@ -123,9 +123,12 @@ test('script files that exist are read; files that do not are not', () => {
     assert.equal(gate(command, { cwd: dir }).status, 0, command);
     assert.equal(guard(command, { cwd: dir }).status, 0, command);
   }
-  for (const command of ['./configure --prefix=/usr && make', 'bash configure']) {   // a large configure script is read
-    assert.equal(guard(command, { cwd: dir }).status, 0, command);
-    assert.equal(gate(command, { cwd: dir }).status, 0, command);
+  // A large configure script is read. Reading it takes several seconds, near the stage's 9 s limit on a slow
+  // machine, so this case is given its own time: it checks what is read, not how fast (a known cost, to be cut).
+  const slow = { cwd: dir, env: { DOVESTAR_GUARD_SECONDS: '60' } };
+  for (const command of ['./configure --prefix=/usr && make', 'bash configure']) {
+    assert.equal(guard(command, slow).status, 0, command);
+    assert.equal(gate(command, slow).status, 0, command);
   }
   const big = gate('bash big.sh', { cwd: dir });   // too large to read: the gate lets it through, with a note
   assert.equal(big.status, 0);

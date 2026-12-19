@@ -1025,18 +1025,23 @@ test('guard_data_protected_shell: the default data folder and its shorthand are 
 
 // ---------------------------------------------------------------- a guard with no Guard modes line warns first (R4)
 
-test('a blocking guard with no Guard modes line warns, a line sets it to block; what cannot be overridden always blocks', () => {
+test('with no Guard modes line: a boundary is denied with no question, other guards warn; a line, at the owner\'s request, sets the mode', () => {
   const w = world();
   rmSync(join(w.project, '.dovestar'), { recursive: true });
-  const warned = write(w, 'src/a/x.js');
-  assert.equal(warned.status, 0, warned.all);
-  assert.match(warned.out, /additionalContext.*ready_gate/s);
-  assert.equal(bash(w, 'git push').status, 2, 'release_guard');
+  const denied = write(w, 'src/a/x.js');
+  assert.equal(denied.status, 2, 'ready_gate is a boundary (denyFromStart): no write before the plan\'s yes');
+  assert.match(denied.err, /ready_gate/);
+  assert.doesNotMatch(denied.err, /\(y\/N\)/, 'denied with no question');
+  const push = bash(w, 'git push');
+  assert.equal(push.status, 2, 'release_guard');
+  assert.doesNotMatch(push.err, /\(y\/N\)/, 'denied with no question');
   assert.equal(run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.data, 'state', 's1.json'), content: 'x' } }).status, 2, 'guard_data_protected');
-  diskProfile(w.project, '');
-  assert.equal(write(w, 'src/a/x.js').status, 2);
-  diskProfile(w.project, '', TABLE.filter((r) => r[1] !== 'ready_gate'));
-  assert.equal(write(w, 'src/a/x.js').status, 0, 'a profile with a line for other guards but not this one');
+  diskProfile(w.project, '# P\n\n## Guard modes\n\n- ready_gate: block\n', []);
+  assert.match(write(w, 'src/a/x.js').err, /\(y\/N\)/, 'a block line makes it ask');
+  diskProfile(w.project, '# P\n\n## Guard modes\n\n- ready_gate: warn, 2 sprints left\n', []);
+  const warned = write(w, 'src/a/x.js');
+  assert.equal(warned.status, 0, 'a warn line lets it through with the message');
+  assert.match(warned.out, /additionalContext.*ready_gate/s);
 });
 
 test("a stage whose event cannot deny is always warn, whatever the profile says", () => {
@@ -1466,7 +1471,7 @@ test('the defaults say where the delivery list is, and keep the values the code 
 
 // ---------------------------------------------------------------- fix round 2
 
-test('with no Guard modes section at all: done_gate blocks from the start, the other new gates warn first, what cannot be overridden blocks', () => {
+test('with no Guard modes section at all: done_gate is the one question, the boundaries are denied, the other gates warn', () => {
   const w = world();
   putPlan(w, { state: 'building' }, profile({ guardModes: {} }));
   seed(w, 'open-points', 's1.md', '- [ ] one open point\n');
@@ -1477,15 +1482,20 @@ test('with no Guard modes section at all: done_gate blocks from the start, the o
   const noPoints = world();
   putPlan(noPoints, { state: 'delivering' }, profile({ guardModes: {} }));
   const quiet = handover(noPoints);
-  assert.equal(quiet.status, 0, 'misses_logged has no line, so it warns first');
+  assert.equal(quiet.status, 0, 'misses_logged has no line, so it warns');
   assert.match(quiet.out, /misses_logged.*the sprint's Misses entry/);
   const unready = world();
   putPlan(unready, {}, profile({ guardModes: {} }));
-  const warned = write(unready, 'src/a/x.js');
-  assert.equal(warned.status, 0, 'ready_gate warns first');
-  assert.match(warned.out, /ready_gate/);
-  assert.equal(agent(unready, { subagent_type: 'developer', prompt: 'x' }).status, 0, 'ready_gate_agents warns first');
-  assert.match(agent(unready, { subagent_type: 'developer', prompt: 'x', description: 'y' }).out, /brief_6w1h/);
+  const unreadyWrite = write(unready, 'src/a/x.js');
+  assert.equal(unreadyWrite.status, 2, 'ready_gate denies');
+  assert.doesNotMatch(unreadyWrite.err, /\(y\/N\)/, 'with no question');
+  assert.equal(agent(unready, { subagent_type: 'developer', prompt: 'x' }).status, 2, 'ready_gate_agents denies');
+  const ready = world();
+  putPlan(ready, { state: 'building' }, profile({ guardModes: {} }));
+  const brief = agent(ready, { subagent_type: 'developer', prompt: 'x', description: 'y' });
+  assert.equal(brief.status, 2, 'an incomplete brief is denied');
+  assert.match(brief.err, /brief_6w1h/);
+  assert.doesNotMatch(brief.err, /\(y\/N\)/);
   const lowered = world();
   putPlan(lowered, { state: 'building' }, profile({ guardModes: { release_guard: { mode: 'warn' }, guard_data_protected: { mode: 'warn' }, guard_data_protected_shell: { mode: 'warn' } } }));
   assert.equal(bash(lowered, 'git push').status, 2, 'release_guard blocks whatever the profile says');
@@ -1938,19 +1948,48 @@ test('handoff_before_new_work: any command naming the plan tool and write is wei
 test('round 2: a second yes on a follow-up keeps its counts; the delivered plan\'s counts are kept for the log', () => {
   const w = world();
   putPlan(w, { follows: 'delivered' });
-  mergeState(w, { agentRuns: 5, checkRuns: { 'npm test': 3 }, rounds: 1, misses: ['old'], lastEditAt: 1, reviewedAt: 2, comparedAt: 3 });
+  mergeState(w, { agentRuns: 5, checkRuns: { 'npm test': 3 }, rounds: 1, misses: ['old'], lastEditAt: 1, reviewedAt: 2, comparedAt: 3,
+    timings: { shell: { runs: 600, totalMs: 16000, maxMs: 90 } } });
   prompt(w, 'y');
   let s = readState(w);
   assert.deepEqual([s.agentRuns, s.lastEditAt, s.reviewedAt, s.comparedAt], [0, null, null, null]);
   assert.deepEqual(s.previousPlan.checkRuns, { 'npm test': 3 });
+  const firstYes = s.startedAt;
+  assert.ok(firstYes, 'the sprint\'s start is the first yes');
+  assert.equal(s.timings.shell, undefined, 'the hooks\' timings start again too, so hook_time_share judges this plan alone');
+  assert.equal(s.previousPlan.timings.shell.runs, 600);
   assert.equal(readPlan(w).follows, undefined, 'the reset happens once');
   mergeState(w, { agentRuns: 4, lastEditAt: 9 });
   writeFileSync(planPath(w), JSON.stringify({ ...readPlan(w), state: 'planned', confirmedBy: null }));   // as a snapshot does
   prompt(w, 'y');
   s = readState(w);
   assert.deepEqual([s.agentRuns, s.lastEditAt], [4, 9], 'a second yes keeps the work in hand');
+  assert.equal(s.startedAt, firstYes, 'and keeps the sprint\'s start');
   const summary = spawnSync('python3', [join(SCRIPTS, 'guard_state.py'), 'summary', '--file', statePath(w)], { encoding: 'utf8' });
   assert.equal(JSON.parse(summary.stdout).previousPlan.agentRuns, 5);
+});
+
+test('the sprint trailer: counts only, read from the state and the plan; a missing plan or start says unknown', () => {
+  const w = world();
+  putPlan(w, { size: 'M' });
+  mergeState(w, { agentRuns: 3, checkRuns: { 'npm test': 2, 'npm run lint': 1 }, rounds: 1, confirmedAt: Date.now() / 1000 - 600,
+    misses: [{ text: 'a private slip', at: 1 }] });
+  const cli = (...args) => spawnSync('python3', [join(SCRIPTS, 'guard_state.py'), 'trailer', '--file', statePath(w), ...args], { encoding: 'utf8' });
+  const line = cli('--plan', planPath(w)).stdout.trim();
+  assert.equal(line, 'Dovestar-Sprint: size=M runs=3 checks=3 rounds=1 minutes=10');
+  assert.doesNotMatch(line, /slip/, 'the misses are never in the trailer');
+  mergeState(w, { startedAt: Date.now() / 1000 - 1800 });
+  assert.match(cli('--plan', planPath(w)).stdout, /minutes=30$/m, 'minutes count from the sprint\'s first yes, not a re-confirmation');
+  mergeState(w, { startedAt: null });
+  const parsed = spawnSync('git', ['interpret-trailers', '--parse'], { input: `x\n\n${line}\n`, encoding: 'utf8' });
+  assert.equal(parsed.stdout.trim(), line, 'git reads it as a trailer');
+  mergeState(w, { confirmedAt: null, checkRuns: ['odd'], rounds: 'x' });
+  assert.equal(cli().stdout.trim(), 'Dovestar-Sprint: size=unknown runs=3 checks=0 rounds=0 minutes=unknown', 'a damaged state gives zeros, not a crash');
+  const gone = cli('--plan', '/nonexistent/plan.json');
+  assert.equal(gone.status, 2, 'a missing plan is an error: a row in public history can\'t be corrected');
+  assert.equal(gone.stdout, '');
+  writeFileSync(planPath(w), JSON.stringify({ ...readPlan(w), size: 'L\nSigned-off-by: Mallory' }));
+  assert.match(cli('--plan', planPath(w)).stdout, /^Dovestar-Sprint: size=unknown [^\n]*\n$/, 'a size that is not one of the ladder\'s adds no line');
 });
 
 test('round 2: a hand-over let through by a y, or in warn mode, ends the plan too; a stopped one does not', () => {

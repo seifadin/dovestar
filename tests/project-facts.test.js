@@ -34,7 +34,7 @@ test('detect: npm scripts, pytest and ruff in pyproject, make targets, installed
   spawnSync('git', ['init', '-q', root]);
   writeFileSync(join(root, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\n', { mode: 0o755 });
   const f = run('project_facts.py', root);
-  assert.deepEqual(f.fullCommands, ['npm test', 'npm run lint', 'python3 -m pytest', 'ruff check .', 'make test', 'make check']);
+  assert.deepEqual(f.fullCommands, ['npm run lint', 'npm test', 'npm run build', 'python3 -m pytest', 'ruff check .', 'make test', 'make check'], 'an empty "check" script is no check');
   assert.equal(f.factSources['npm test'], 'package.json');
   assert.equal(f.factSources['make check'], 'Makefile');
   assert.equal(f.hooksInstalled, true);
@@ -79,4 +79,71 @@ test('layers: model rows replace only the levels they name; an empty Models sect
   assert.deepEqual(JSON.parse(r.stdout).fullCommands, ['make lint']);
   const crlf = project({ '.dovestar/profile.md': '# P\r\n\r\n## Checks\r\n\r\n- `make all`: everything\r\n' });
   assert.deepEqual(run('profile_snapshot.py', '--layers', crlf).fullCommands, ['make all'], 'a CRLF file is read too');
+});
+
+test('detect: each package checks the files nearest to it, the root takes the rest; a "check" script is the full set', () => {
+  const root = project({
+    'package.json': JSON.stringify({ scripts: { test: 'vitest run', lint: 'eslint .', build: 'vite build' }, dependencies: { react: '1' } }),
+    'hub/package.json': JSON.stringify({ scripts: { test: 'node --test', 'lint:docs': 'x', check: 'all' } }),
+    'hub/src/page.html': '', 'hub/theme/a.css': '', 'hub/x.js': '', 'packages/a/package.json': JSON.stringify({ scripts: { test: 't' } }),
+    'packages/a/i.js': '', 'packages/b/i.js': '', 'src/components/b.tsx': '', 'src/hooks/use.ts': '', 'plugin/hooks/hooks.json': '',
+    'public/logo.svg': '', 'index.html': '', 'README.md': '', '.markdownlint-cli2.jsonc': '{}', 'scripts/run.sh': '', 'docs/adr/0001-x.md': '',
+    'node_modules/z/package.json': JSON.stringify({ scripts: { test: 'no' } }),
+  });
+  const f = run('project_facts.py', root);
+  const rule = (command) => f.commandsByPath.find((r) => r.commands.includes(command));
+  assert.deepEqual(rule('npm --prefix hub test').commands, ['npm --prefix hub run lint:docs', 'npm --prefix hub test']);
+  assert.deepEqual(rule('npm --prefix hub test').paths, ['hub/package.json', 'hub/x.js', 'hub/src/**', 'hub/theme/**']);
+  assert.deepEqual(rule('npm --prefix packages/a test').paths, ['packages/a/i.js', 'packages/a/package.json']);
+  const own = rule('npm test').paths;
+  assert.ok(own.includes('packages/b/**') && own.includes('src/**') && own.includes('/index.html'), own.join(' '));
+  assert.ok(!own.some((g) => g.startsWith('hub') || g.startsWith('packages/a') || g === 'packages/**'), 'a nested package\'s files are its own');
+  assert.ok(!JSON.stringify(f).includes('node_modules'), 'dependency folders are never read');
+  assert.deepEqual(f.fullCommands, ['npm --prefix packages/a test', 'npm --prefix hub run check', 'npm run lint', 'npm test', 'npm run build',
+    'npx markdownlint-cli2']);
+  assert.deepEqual(rule('npx markdownlint-cli2 {files}').paths, ['**/*.md']);
+  assert.deepEqual(rule('bash -n {files}').paths, ['**/*.sh']);
+  assert.deepEqual(f.uiPaths, ['**/*.css', '**/*.html', '**/*.tsx', 'hub/src/**', 'hub/theme/**', 'src/**', 'public/**', 'index.html'],
+    'a folder holding markup or styles holds interface code too');
+  assert.deepEqual(f.sharedPaths, ['hub/theme/**', 'src/components/**', 'src/hooks/**'], 'src/hooks is React\'s; plugin/hooks is not shared');
+  assert.deepEqual(f.practices, { '0008': true, '0011': true });
+});
+
+test('detect: a project with nothing to detect gives nothing, and the layers keep their built-in values', () => {
+  const bare = project({ 'notes.txt': 'x' });
+  const f = run('project_facts.py', bare);
+  assert.deepEqual([f.fullCommands, f.commandsByPath, f.uiPaths, f.sharedPaths, f.practices], [[], [], [], [], {}]);
+  const l = run('profile_snapshot.py', '--layers', bare);
+  assert.deepEqual([l.from.commandsByPath, l.from.uiPaths, l.from.practices], ['built-in', 'built-in', 'built-in']);
+  const both = project({ 'package.json': JSON.stringify({ scripts: { test: 'x' } }), 'src/ui/a.css': '',
+    '.dovestar/profile.md': '# P\n\n## Shared paths\n\n- `lib/**`\n' });
+  const b = run('profile_snapshot.py', '--layers', both);
+  assert.deepEqual([b.from.commandsByPath, b.from.uiPaths, b.from.sharedPaths], ['detected', 'detected', 'file']);
+  assert.deepEqual(b.sharedPaths, ['lib/**'], 'a section the owner asked for wins over detection');
+});
+
+test('detect: python, make and markdown keep their rules beside packages; loose and nested names are each covered once', () => {
+  const sel = (root, ...files) => spawnSync('python3', [join(SCRIPTS, 'check_selector.py'), '--files', ...files],
+    { cwd: root, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root, GIT_CONFIG_GLOBAL: '/dev/null' } }).stdout.trim().split('\n');
+  const py = project({ 'package.json': JSON.stringify({ scripts: { prepare: 'husky' } }),
+    'pyproject.toml': '[tool.pytest.ini_options]\n[tool.ruff]\n', 'main.py': '', 'app/a.py': '' });
+  assert.deepEqual(sel(py, 'app/a.py'), ['python3 -m pytest', 'ruff check .'], 'a root package.json leaves the python tools their files');
+  const loose = project({ 'pyproject.toml': '[tool.pytest.ini_options]\n', 'Makefile': 'test:\n\ttrue\n', 'main.py': '', 'conftest.py': '',
+    'web/package.json': JSON.stringify({ scripts: { test: 't' } }), 'web/x.js': '' });
+  assert.deepEqual(sel(loose, 'conftest.py'), ['python3 -m pytest', 'make test'], 'files at the root are covered with no root package');
+  assert.deepEqual(sel(loose, 'Makefile'), ['make test']);
+  assert.deepEqual(sel(loose, 'web/x.js'), ['npm --prefix web test']);
+  const twins = project({ 'package.json': JSON.stringify({ scripts: { test: 'root' } }), 'README.md': '',
+    'hub/package.json': JSON.stringify({ scripts: { test: 'hub' } }), 'hub/README.md': '' });
+  assert.deepEqual(sel(twins, 'hub/package.json', 'hub/README.md'), ['npm --prefix hub test'], 'a root file\'s name doesn\'t match the same name in a folder');
+  const ws = project({ 'packages/build/package.json': JSON.stringify({ scripts: { test: 'b', lint: 'l' } }), 'packages/build/i.js': '',
+    'node_modules/x/package.json': JSON.stringify({ scripts: { test: 'no' } }) });
+  spawnSync('git', ['init', '-q', ws]);
+  spawnSync('git', ['-C', ws, 'add', 'packages'], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } });
+  assert.deepEqual(run('project_facts.py', ws).fullCommands, ['npm --prefix packages/build run lint', 'npm --prefix packages/build test'],
+    'a tracked folder named build is the project\'s; node_modules never is');
+  const init = project({ 'package.json': JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1', lint: 'x' } }) });
+  assert.deepEqual(run('project_facts.py', init).fullCommands, ['npm run lint'], 'npm init\'s placeholder test is no check');
+  const md = project({ '.markdownlint-cli2.jsonc': '{}', 'a.md': '' });
+  assert.deepEqual(run('project_facts.py', md).fullCommands, ['npx markdownlint-cli2'], 'a markdownlint-cli2 config names its files: it joins the full set');
 });

@@ -10,32 +10,32 @@ Make the ladder fit this project over time.
 
 ## Record
 
-Add one row to the sprint log: `.dovestar/sprint-log.md`, or the log the overrides file's Sprint log section names (its columns: the `setup` skill's sprint log table). An older profile that still holds its table keeps it there until the user moves it.
+The sprint's row goes into the release's commit message as a git trailer, counts only, so no file is written into the project and every chat and computer that clones the repository can read it (decision 0025). Print it with `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/guard_state.py" trailer --file <state file> --plan <plan file>` (the reminder's `Dovestar state file` and `Dovestar plan file` lines): `Dovestar-Sprint: size=L runs=4 checks=12 rounds=2 minutes=96`. It goes in the commit message the `run` skill delivers, on its own line just before `Co-authored-by`. Read earlier rows with `git log --grep='^Dovestar-Sprint:' --format=%B`, keeping the lines that start `Dovestar-Sprint:` (a squash merge can move the line out of the last paragraph, where git's own trailer reading looks). A row once committed is not edited: a correction goes in the next one.
 
-If the profile's table has no Misses column yet (a profile written before 0.3.0), or no Checks column (before 0.3.5), add it, with an empty cell in the older rows, and show the new header with the row.
+Show the user, in the chat, the row's counts and the rest below; only the trailer's counts are kept.
 
 - **Team:** the agents used, with models.
-- **Checks:** check runs, re-check rounds and hook time, from `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/guard_state.py" summary --file <state file>` (the `Dovestar state file` line of the reminder, as the `run` skill says); it also gives the Misses recorded for the sprint. When the summary has `previousPlan`, a newer plan was confirmed before the log: the sprint's agent runs, check runs, rounds and Misses are in `previousPlan` (hook time covers both plans).
-- **Misses:** the entries from the summary, and each other slip that reached the user, in a few words: work done beyond the agreed scope, a point taken as settled that wasn't, a check's warning missed, a wrong reading of an instruction; "none" if none. The learning loop reads these across sprints.
+- **Checks:** check runs, re-check rounds and hook time, from `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/guard_state.py" summary --file <state file>` (the `Dovestar state file` line of the reminder, as the `run` skill says); it also gives the Misses recorded for the sprint. When the summary has `previousPlan`, a newer plan was confirmed before the log: the sprint's agent runs, check runs, rounds, Misses and hook time are in `previousPlan`. The trailer reads the current plan, so log before a new plan is confirmed, as the `run` skill says.
+- **Misses:** the entries from the summary, and each other slip that reached the user, in a few words: work done beyond the agreed scope, a point taken as settled that wasn't, a check's warning missed, a wrong reading of an instruction; "none" if none. They are shown in the chat and never saved, since a public history would hold them for good.
 - **Estimate → actual:** time, and usage where the product shows it (for example a usage page per thread or session); otherwise "n/a".
 - **Note:** one line: what slowed it down or what was wasted (a late question, an idle agent, a repeated check).
 
-Show the row to the user before saving.
+Show the trailer line to the user before it goes into the commit message.
 
 ## Guard modes
 
-For each blocking guard in the profile's Guard modes section, count a sprint off its warn period (`<N> sprints left`). When a guard has none left, ask the user whether to switch it to block, or to give it more sprints, one guard at a time (ladder, Guards). Record each answer in that section after their yes.
+For each guard the overrides file's Guard modes section puts in warn for some sprints (a project with no such line needs nothing here: its guards warn, and only the hand-over gate asks), count a sprint off its warn period (`<N> sprints left`). When a guard has none left, ask the user whether to switch it to block, or to give it more sprints, one guard at a time (ladder, Guards). Record each answer in that section after their yes.
 
 ## Tune
 
-After every few sprints (or when a sprint clearly missed), compare the rows:
+After every few sprints (or when a sprint clearly missed), compare the trailers' counts with each size's Allowance row (ladder, Allowance):
 
-- Work sized M that a single developer finished quickly, repeatedly: propose a higher threshold for M.
-- Work sized S where the review found many problems: propose sizing similar work as M.
-- Questions found after the plan was confirmed: propose a sharper Explorer step for that kind of work.
-- The same kind of miss twice: propose a rule, a check or a hook that would catch it, and a generic card if it holds for any project.
+- Work of one size that keeps using far fewer runs and minutes than its row: propose a higher threshold for that size.
+- Work of one size that keeps passing its row's runs, checks or rounds: propose sizing similar work one size up.
 
-Propose each change as a short before/after for the profile's Caps or a note in its Rules pointer. Change nothing until the user confirms.
+Within one chat, also compare what it shows (the misses, the questions, the team): questions found after the plan was confirmed suggest a sharper Explorer step for that kind of work; the same kind of miss twice suggests a rule, a check or a hook that would catch it, and a generic card if it holds for any project. Misses are not kept across chats.
+
+Propose each change as a short before/after for the settings' Caps (an overrides line, at the owner's request) or for the project's own rules. Change nothing until the user confirms.
 
 ## Learn
 

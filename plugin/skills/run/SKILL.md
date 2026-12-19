@@ -12,10 +12,10 @@ Act as **Sentinel** and **Orchestrator** for the confirmed plan. Follow `${CLAUD
 ## 1. Before starting
 
 - Confirm there is a plan the user confirmed in this session or in a handoff: the plan file (the path is on the Dovestar reminder) says `confirmed`. If not, run the `plan` skill instead.
-- Re-read the profile's Ready, Done, Checks, Delivery and Caps, and start only when its Ready checklist is met (card 0014). A profile written before 0.3.2 has no Ready or Done section yet: card 0014's minimum applies, and offer to add them.
-- Prepare what every brief carries (ladder, Paths): the profile and rules the agent needs, pasted or written to a file in the working folder; the absolute paths of the ladder, of `practices.md` beside it, of `scripts/audit.sh` and of `scripts/check_selector.py` (the plugin folder, resolved now); and the profile's extra audit checks written to a file, one per line.
+- Re-read the settings' Checks, Delivery and Caps (the layers, as the `setup` skill shows them) and the project's own rules, and start only when Ready is met: card 0014's minimum, plus what the project's rules add.
+- Prepare what every brief carries (ladder, Paths): the settings and rules the agent needs, pasted or written to a file in the working folder; the absolute paths of the ladder, of `practices.md` beside it, of `scripts/audit.sh` and of `scripts/check_selector.py` (the plugin folder, resolved now); and the settings' extra audit checks written to a file, one per line.
 - Note the start time; keep a short progress list (task list where available) so the user can follow without reading the details.
-- Start every agent, at any step and from any skill, on its level's model: the start value in the profile's Models section (ladder, Model levels), since agent files name no model. With no Models section yet, run the `setup` skill's Models step first; its second reader is started as that step says. If the host refuses a start value, or an agent comes back on another model than the one passed (the user's settings may force one model for every agent, for example `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`), tell the user before going on.
+- Start every agent, at any step and from any skill, on its level's model: the start value of its level in the settings' Models (built in; ladder, Model levels), since agent files name no model. To read the levels again from the vendor's pages, follow `skills/setup/references/model-levels.md`; its second reader is started as that file says. If the host refuses a start value, or an agent comes back on another model than the one passed (the user's settings may force one model for every agent, for example `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`), tell the user before going on.
 - Put the plan's open questions and every point the user raised on the open-points list (ladder, Ready and Done), and keep it to the end as card 0014 says.
 
 ## 2. Build
@@ -59,11 +59,11 @@ Never skip this step, and never deliver while a finding is unexplained.
 
 ## 5. Deliver
 
-Deliver only when the profile's Done checklist is met and nothing is open (card 0014); the delivery guards block it otherwise. Here, once, comes the whole of the profile's Checks, in the commit rehearsal (`check_selector.py --full` prints it). Deliver exactly as the profile's Delivery says (a patch, a branch, or changes left in place). When the profile asks for a commit rehearsal, run the exact commit command against the project's own commit hook in a throwaway copy, without pushing, and fix the message until it passes.
+Deliver only when Done is met (card 0014's minimum, plus what the project's rules add) and nothing is open; the delivery guards block it otherwise. Here, once, comes the whole of the settings' Checks, in the commit rehearsal (`check_selector.py --full` prints it). Deliver as the settings' Delivery says (by default a patch, rehearsed: run the exact commit command against the project's own commit hook in a fresh clone, without pushing, and fix the message until it passes).
 
 The user commits, pushes and releases (ladder, Agents never commit, push or release).
 
-The hand-over ends the plan (ladder, Fit), so record the sprint with the `log` skill just before it: the row then ships with the work, and the profile is written while the plan still holds. A follow-up starts again with the `plan` skill.
+The hand-over ends the plan (ladder, Fit), so record the sprint with the `log` skill just before it: its `Dovestar-Sprint` trailer goes into the commit message you deliver, so the row ships with the work. A follow-up starts again with the `plan` skill.
 
 Summarise for the user: what changed, what was checked and what each check found, anything set aside, and the exact next step for them.
 

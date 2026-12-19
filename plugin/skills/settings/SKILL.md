@@ -12,7 +12,7 @@ Show and change what a project can adjust in Dovestar, and what the work has rec
 
 ## Find the settings
 
-Read them the way `setup` does, under its first heading: every key, and in `from` the layer it comes from (decision 0023). No overrides file is needed: a project without one runs on the other two layers.
+Read them the way `setup` does, under "Show what is there": every key, and in `from` the layer it comes from (decisions 0023 and 0025). No overrides file is needed: a project without one runs on the other two layers.
 
 ## View
 
@@ -22,10 +22,10 @@ Show two short tables.
 2. **Records:** what the work produced, with where each is kept:
    - the model levels, built in or overridden, with the date they were read;
    - Checks by path, User interface, Other projects, Shared paths, Practices, Guard modes (each guard's mode and sprints left) and Accepted warnings, from whichever layer gives them;
-   - the sprint log's last few rows (`.dovestar/sprint-log.md`, or where the overrides file says);
+   - the sprint log's last few rows: the latest `Dovestar-Sprint` lines in the commit history (the `log` skill says how to read them);
    - this chat's plan file (the file the Dovestar reminder names): its state, size and estimate;
    - this chat's open-points list (the file the Dovestar reminder names): its open points in full;
-   - a handoff beside the overrides file, if there is one;
+   - a handoff in the plugin's data folder, if there is one;
    - draft practice cards not yet sent to the library, if the user keeps any;
    - the hooks' error log (`errors.log`, beside that list's `open-points` folder): only whether it has entries, and their dates.
 

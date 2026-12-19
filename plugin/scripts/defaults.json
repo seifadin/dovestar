@@ -56,11 +56,25 @@
    "profileSection": "Models"
   },
   {
+   "key": "checks",
+   "label": "Checks, and the checks for each path",
+   "default": "detected from the project's own files (setup skill, layer 2)",
+   "value": null,
+   "profileSection": "Checks, Checks by path"
+  },
+  {
+   "key": "delivery",
+   "label": "Delivery",
+   "default": "a patch the user applies, rehearsed in a fresh clone with the project's own hooks; the user commits and pushes",
+   "value": null,
+   "profileSection": "Delivery"
+  },
+  {
    "key": "sprintLog",
    "label": "Sprint log",
-   "default": ".dovestar/sprint-log.md, beside the overrides file",
+   "default": "a `Dovestar-Sprint:` trailer in the release commit, counts only (size, agent runs, check runs, rounds, minutes); the misses shown in the chat, never saved; read back with git log",
    "value": null,
-   "profileSection": "Sprint log"
+   "profileSection": "(not changeable: a commit trailer)"
   },
   {
    "key": "deliveryTools",
@@ -318,6 +332,13 @@
  "fingerprintFileLimit": 20000,
  "blockFromStart": [
   "done_gate"
+ ],
+ "denyFromStart": [
+  "secrets_in_write",
+  "ready_gate",
+  "ready_gate_agents",
+  "guards_not_loosened",
+  "brief_6w1h"
  ],
  "no": [
   "n",

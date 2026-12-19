@@ -264,7 +264,7 @@
     "source": "the Scrum Guide's Definition of Done, and the Definition of Ready commonly used with it",
     "appliesTo": "the work owner and everyone doing the work, people and agents",
     "appliesWhen": "work is agreed, started, and handed over",
-    "appliesWhere": "the project's profile, the conversation, and the work's open-points list",
+    "appliesWhere": "the project's own rules, the conversation, and the work's open-points list",
     "status": "Accepted",
     "enforcedBy": [
       {

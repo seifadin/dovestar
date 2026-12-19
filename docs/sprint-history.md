@@ -1,6 +1,6 @@
-# Dovestar sprint log
+# Dovestar sprint history
 
-One row per sprint, written by the `log` skill.
+The sprints up to 0.5.0, as the `log` skill wrote them. From 0.5.1 on, each sprint's row is a `Dovestar-Sprint` trailer in its release commit (decision 0025): `git log --format='%(trailers:key=Dovestar-Sprint,valueonly)'`.
 
 | Date | Work | Size | Team | Estimate → actual | Checks | Misses | Note |
 |---|---|---|---|---|---|---|---|

@@ -30,3 +30,4 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0022 | [Hand off when it costs less](0022-hand-off-when-it-costs-less.md) | plugin | 2026-12-18 | Accepted |
 | 0023 | [Settings in layers](0023-settings-in-layers.md) | plugin | 2026-12-18 | Accepted |
 | 0024 | [Fewer, better prompts](0024-fewer-better-prompts.md) | plugin | 2026-12-18 | Accepted |
+| 0025 | [No Dovestar files in a project](0025-no-files-in-a-project.md) | plugin | 2026-12-19 | Accepted |

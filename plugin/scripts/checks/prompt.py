@@ -39,10 +39,10 @@ def prompt_text(ctx):
 # (attributes allowed) to its closing tag. It is the app's, not his words, so a bare yes is judged without it; an
 # unclosed tag is left in.
 APP_NOTE = re.compile(r"<system-reminder(?:\s[^>]*)?>.*?</system-reminder\s*>", re.DOTALL)
-# What one plan counts (agent runs, check runs, rounds, passes, misses, the review's times): a plan that follows a
-# delivered one starts them again.
+# What one plan counts (agent runs, check runs, rounds, passes, misses, the review's times, the hooks' timings): a
+# plan that follows a delivered one starts them again.
 PLAN_COUNTS = ("agentStarts", "agentRuns", "checkRuns", "rounds", "passed", "misses", "lastEditAt", "reviewedAt",
-               "comparedAt")
+               "comparedAt", "timings")
 
 
 def own_words(ctx):
@@ -96,7 +96,9 @@ def record_confirmation(ctx):
         ctx.state["previousPlan"] = {key: ctx.state.get(key, start[key]) for key in PLAN_COUNTS}
         for key in PLAN_COUNTS:
             ctx.state[key] = start[key]
+        ctx.state["startedAt"] = None
     ctx.state["confirmedAt"] = time.time()
+    ctx.state["startedAt"] = ctx.state.get("startedAt") or ctx.state["confirmedAt"]   # the sprint's first yes
     if asked_ready:
         ctx.state["pending"] = None
     ctx.plan_dirty = True

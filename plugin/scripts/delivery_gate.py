@@ -25,7 +25,6 @@ DELIVERY = [
     r"mcp__.*Claude_Docs__(batch|update|create|delete)",
     r"mcp__.*github__(?!(?:get|list|search)_)(?!.*_read$).+",
 ]
-PROJECT_WRITES = {"project_write", "project_delete"}
 # gh: every command hands work over except reads (as with GitHub's own tools above). Groups that
 # only read or change the local set-up, and the verbs that read, pass.
 GH_LOCAL_GROUPS = {"help", "version", "completion", "auth", "browse", "search", "status", "config", "alias",
@@ -210,6 +209,17 @@ def shell_delivery(command, cwd, profile, notes):
     return None
 
 
+PROJECT_WRITES = {"project_write", "project_delete"}
+
+
+def project_write(tool_input):
+    """Whether a Projects call writes or deletes a document (judged by its text when the method is malformed)."""
+    method = tool_input.get("method") if isinstance(tool_input, dict) else None
+    if isinstance(method, str):
+        return method.strip().lower() in PROJECT_WRITES
+    return any(w in str(tool_input).lower() for w in PROJECT_WRITES)
+
+
 def delivery_reason(tool, tool_input, cwd, profile=None, notes=None):
     """Why this tool call hands work over, or None. The profile is the plan's snapshot or the profile on
     disk, as a dict (profile_snapshot.parse); notes, if given, collects what could not be judged."""
@@ -219,12 +229,10 @@ def delivery_reason(tool, tool_input, cwd, profile=None, notes=None):
         command = tool_input.get("command") if isinstance(tool_input, dict) else tool_input
         reason = shell_delivery(command if isinstance(command, str) else str(command or ""), cwd, profile, notes)
         return f"this command ({reason})" if reason else None
-    if tool == "Projects":
-        method = tool_input.get("method") if isinstance(tool_input, dict) else None
-        if isinstance(method, str):
-            return tool if method.strip().lower() in PROJECT_WRITES else None
-        malformed = any(w in str(tool_input).lower() for w in PROJECT_WRITES)   # judge by its text
-        return tool if malformed else None
+    # Projects is on no list: a Project document is a record kept beside the work (decision 0025); a project
+    # that wants it gated adds it to its Delivery tools, and then only its writes count.
+    if tool == "Projects" and not project_write(tool_input):
+        return None
     for pattern in DELIVERY + (profile.get("deliveryTools") or []):
         try:
             if re.fullmatch(pattern, tool):

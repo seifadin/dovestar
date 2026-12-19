@@ -9,9 +9,11 @@
 #   3. A staged .md file: markdownlint over the hand-written Markdown, and the in-repo link check.
 #   4. A staged plugin/, tests/ or scripts/ file: the tests (npm test), so a broken plugin is never
 #      committed.
-# A failing check prints its whole output (practice 0012).
+# A failing check prints its failures in short and keeps its whole output in a file (practice 0012).
 
 set -euo pipefail
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "${REPO_ROOT}"
 BIN="${REPO_ROOT}/node_modules/.bin"
@@ -101,8 +103,9 @@ fi
 if printf '%s\n' "${STAGED}" | grep -qE '^(plugin|tests|scripts)/'; then
   echo "→ Tests..."
   if ! LOG=$(npm test --silent 2>&1); then
-    printf '%s\n' "${LOG}" | sed 's/^/    /'
-    echo "✗ Tests failed (whole output above): commit stopped."
+    FULL="$(git rev-parse --git-dir)/dovestar-tests.log"
+    show_failure "${LOG}" "${FULL}"
+    echo "✗ Tests failed (above: the totals and the failing tests; the whole run: ${FULL}): commit stopped."
     exit 1
   fi
   echo "✓ Tests passed."

@@ -4,6 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, existsSync, rmSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { SCRIPTS, diskProfile, makeWorld, run } from './guard-helpers.js';
 
@@ -48,11 +49,22 @@ test('gate: every delivery tool is gated, every other tool passes', () => {
   }
 });
 
-test('gate: project documents are gated on writes only', () => {
+// Whether delivery_gate counts a Projects call as handing work over (decision 0025: not unless the project
+// lists Projects under its Delivery tools, and then only a write).
+const handsOver = (toolInput, tools = []) => spawnSync('python3', ['-c', 'import json,sys;import delivery_gate as g;'
+  + 'print(g.delivery_reason("Projects", json.loads(sys.argv[1]), "/tmp", {"deliveryTools": json.loads(sys.argv[2])}))',
+JSON.stringify(toolInput), JSON.stringify(tools)], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS } }).stdout.trim();
+
+test('gate: a project document is a record, not a hand-over: no delivery guard stops it (decision 0025)', () => {
   const e = openEnv();
-  assert.equal(gate(e, call('Projects', { tool_input: { method: 'project_write', path: 'x.md' } })).status, 2);
-  assert.equal(gate(e, call('Projects', { tool_input: { method: 'project_delete', path: 'x.md' } })).status, 2);
-  assert.equal(gate(e, call('Projects', { tool_input: { method: 'project_read', path: 'x.md' } })).status, 0);
+  for (const method of ['project_write', 'project_delete', 'project_read']) {
+    assert.equal(gate(e, call('Projects', { tool_input: { method, path: 'x.md' } })).status, 0, method);
+  }
+  for (const method of ['project_write', 'project_delete', 'project_read']) {
+    assert.equal(handsOver({ method, path: 'x.md' }), 'None', `${method}: no delivery guard reads it`);
+  }
+  assert.equal(handsOver({ method: 'project_write', path: 'x.md' }, ['Projects']), 'Projects', 'a project may list it');
+  assert.equal(handsOver({ method: 'project_read', path: 'x.md' }, ['Projects']), 'None', 'and then only its writes count');
 });
 
 test('gate: nothing open, or no list yet, lets delivery through', () => {
@@ -165,15 +177,16 @@ test('gate: a binary list still counts its open points, without crashing', () =>
   assert.doesNotMatch(r.stderr, /Traceback/);
 });
 
-test('gate: odd input never crashes; malformed project writes are still gated', () => {
+test('gate: odd input never crashes; a malformed project write is no hand-over either', () => {
   const e = env();
   points(e, 's1', '- [ ] open\n');
   const odd = gate(e, call(7));
   assert.equal(odd.status, 0);
   assert.doesNotMatch(odd.stderr, /Traceback/);
-  assert.equal(gate(e, call('Projects', { tool_input: 'project_write x.md' })).status, 2);
-  assert.equal(gate(e, call('Projects', { tool_input: ['project_delete'] })).status, 2);
-  assert.equal(gate(e, call('Projects', { tool_input: 'project_read x.md' })).status, 0);
+  assert.equal(gate(e, call('Projects', { tool_input: 'project_write x.md' })).status, 0, 'not stopped by open points');
+  for (const input of ['project_write x.md', ['project_delete'], 'project_read x.md']) {
+    assert.equal(handsOver(input), 'None', JSON.stringify(input));
+  }
 });
 
 test("gate: a bad pattern in the profile is reported, not silently dropped", () => {
@@ -200,15 +213,6 @@ test('gate: a byte-order mark and every list style still show their open points'
   }
   points(e, 's1', '1. [x] done\n> - [x] done\n');
   assert.equal(gate(e, call('SendUserFile')).status, 0);
-});
-
-test('gate: project writes are gated whatever form the method takes', () => {
-  const e = env();
-  points(e, 's1', '- [ ] open\n');
-  for (const method of [' Project_Write ', ['project_write'], { m: 'project_delete' }]) {
-    assert.equal(gate(e, call('Projects', { tool_input: { method } })).status, 2, JSON.stringify(method));
-  }
-  assert.equal(gate(e, call('Projects', { tool_input: { method: ['project_read'] } })).status, 0);
 });
 
 test('gate: a very long chat id has its own list and blocks nothing by itself', () => {

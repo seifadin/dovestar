@@ -6,9 +6,9 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 
 | Part | Where | What it does |
 |---|---|---|
-| Project overrides | In each project, when it needs one: `.dovestar/profile.md`, committed, and the sprint log beside it | Only what differs from the built-in and detected layers: where its rules live, its checks, how work is delivered, extra audit checks, caps, practices adopted ([0023](adr/0023-settings-in-layers.md)) |
+| Project overrides | None by default; `.dovestar/profile.md`, committed, only when the owner asks for a setting Dovestar can't detect | The checks, the checks for each path, the interface and shared paths and two practices are detected from the project's own files; the file holds only what the owner asked for ([0023](adr/0023-settings-in-layers.md), [0025](adr/0025-no-files-in-a-project.md)) |
 | Ladder | `plugin/skills/plan/references/ladder.md` | Dovestar's own mechanics: the nine roles, the sizes XS to L, model levels, checks by risk, the four rules, the limits, the defaults of every adjustable setting and what every agent does. It points to the Core cards for the principles, and every skill and agent points to it ([0002](adr/0002-nine-roles-that-scale.md), [0015](adr/0015-where-each-rule-lives.md)) |
-| Skills | `plugin/skills/` | `setup` shows the layers and writes the overrides file, only for what differs (its Models step reads each level's model from the vendor's pages) and checks the project against the practices; `settings` shows, changes, exports and imports the settings and records; `plan` explores, sizes and asks; `run` runs the confirmed team; `handoff` passes work to a fresh session; `log` records the sprint and proposes tuning and new cards |
+| Skills | `plugin/skills/` | `setup` shows what the layers give and writes the overrides file only when the owner asks for a change (its `references/model-levels.md` reads each level's model from the vendor's pages), and checks the project against the practices; `settings` shows, changes, exports and imports the settings and records; `plan` explores, sizes and asks; `run` runs the confirmed team; `handoff` passes work to a fresh session; `log` records the sprint and proposes tuning and new cards |
 | Agents | `plugin/agents/` | One file per role that can be given to an agent. The main session is always the Sentinel ([0003](adr/0003-the-main-session-is-the-sentinel.md)) |
 | Guards | `plugin/hooks/hooks.json` → `plugin/scripts/guard.sh <stage>` → `guard_engine.py` → `checks/` | One hook per stage of the work (`plugin/scripts/stages.json`), each running only that stage's guards, in the order `plugin/scripts/guards.json` gives, through one shared engine. A check is a function of the same name in `checks/`. A guard that blocks asks first, with a default of no; the release guard, which stops pushing and publishing for agents, has no override ([0005](adr/0005-agents-never-release.md), [0019](adr/0019-cards-carry-their-enforcement.md), [0020](adr/0020-guards-check-themselves-and-warn-first.md)) |
 | Where guards come from | `practices/*.md` → `scripts/records.js` → `plugin/scripts/guards.json` | Each card's `Enforced by` lines name its checks, stages and modes; the generator writes the list the hooks read, and fails when a card has none, names an unknown stage, or shares a check with another card |
@@ -27,10 +27,10 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 
 ## A piece of work, start to finish
 
-1. **Plan** (`plan`): read the profile and the project's rules, the ladder and the practices; explore (what's touched, approaches, reuse, the cards that apply); size the team by the ladder; present the plan with every question; stop.
+1. **Plan** (`plan`): read the settings and the project's rules, the ladder and the practices; explore (what's touched, approaches, reuse, the cards that apply); size the team by the ladder; present the plan with every question; stop.
 2. **Run** (`run`), after the human confirms: build (the main session, or developer agents where rule 4 allows); test and review in parallel; fix confirmed findings; run the audit script and resolve every finding.
-3. **Deliver** as the profile says; the human commits and pushes.
-4. **Log** (`log`): one row in the profile's sprint log; tuning and new cards proposed, never applied unconfirmed.
+3. **Deliver** as the settings say (by default a rehearsed patch); the human commits and pushes.
+4. **Log** (`log`): the sprint's counts as a `Dovestar-Sprint` trailer in the release commit; tuning and new cards proposed, never applied unconfirmed.
 
 At size L the `orchestrator` agent plans the waves and merges reports; the main session starts and stops every agent, since only it can.
 

@@ -86,7 +86,7 @@ def practices(body):
 def guard_modes(body):
     modes = {}
     for b in bullets(body):
-        m = re.match(r"`?([a-z][a-z0-9_]*)`?:\s*(block|warn)(?:,\s*(\d+)\s+sprints?\s+left)?", b)
+        m = re.match(r"`?([a-z][a-z0-9_]*)`?:\s*(block|warn|deny)(?:,\s*(\d+)\s+sprints?\s+left)?", b)
         if m:
             modes[m.group(1)] = {"mode": m.group(2)}
             if m.group(3) is not None:
@@ -200,13 +200,17 @@ def read_shipped(name):
 
 
 def layered(file_text=None, root=None, source="layers", hooks=False):
-    """The settings every guard reads, in layers (decision 0023): the plugin's built-in values, then what the
-    project's own files declare (project_facts), then the project's committed overrides file, each key from the
-    highest layer that sets it. "from" names each key's layer, for the settings skill."""
+    """The settings every guard reads, in layers (decisions 0023 and 0025): the plugin's built-in values, then what
+    the project's own files declare (project_facts: checks, the checks for each path, interface and shared paths,
+    practices), then an overrides file the owner asked for, each key from the highest layer that sets it.
+    "from" names each key's layer, for the settings skill."""
     result, origin = built_in(), dict.fromkeys(SECTIONS, "built-in")
     facts = project_facts.detect(root, hooks) if root else {}
-    if facts.get("fullCommands"):
-        result["fullCommands"], origin["fullCommands"] = facts["fullCommands"], "detected"
+    for key in ("fullCommands", "commandsByPath", "uiPaths", "sharedPaths"):
+        if facts.get(key):
+            result[key], origin[key] = facts[key], "detected"
+    if facts.get("practices"):
+        result["practices"], origin["practices"] = {**result["practices"], **facts["practices"]}, "detected"
     if file_text is not None:
         given = parse(file_text, source)
         for key in given.get("present", []):

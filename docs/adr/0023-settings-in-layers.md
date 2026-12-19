@@ -28,3 +28,4 @@ Supersedes [0001](0001-generic-plugin-with-a-project-profile.md). Every project 
 - A fresh machine or a cloud chat reads the same settings as the developer's own, as long as the overrides file is committed.
 - Detection can guess wrong; the user confirms it once, and a section in the overrides file wins.
 - A public repository keeps private things out of the file: other project names stay in `.git/info/dovestar-blocked-names`; a private sprint log needs a private repository or a gitignored file, which cloud chats don't have.
+- [0025](0025-no-files-in-a-project.md) changes two points: a project needs no file at all (more is detected, and the overrides file is written only at the owner's request), and the sprint log is a commit trailer, not a file.

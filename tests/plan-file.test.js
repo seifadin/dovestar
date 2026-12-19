@@ -255,8 +255,9 @@ test('write: warns when no Dovestar hook has run in the chat; snapshot takes the
   writeFileSync(join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .' } }));
   assert.equal(cli('plan_file.py', 'snapshot', '--file', file, '--project', project).status, 0);
   const p = read(file).profile;
-  assert.deepEqual(p.fullCommands, ['npm test', 'npm run lint']);
+  assert.deepEqual(p.fullCommands, ['npm run lint', 'npm test'], 'lint first, then the tests');
   assert.equal(p.from.fullCommands, 'detected');
+  assert.deepEqual(p.commandsByPath, [{ paths: ['/package.json'], commands: ['npm run lint', 'npm test'] }], 'the checks for each path are detected too');
   assert.equal(p.from.models, 'built-in');
   assert.ok(p.models.middle.model);
   mkdirSync(join(project, '.dovestar'));

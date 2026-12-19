@@ -29,7 +29,7 @@ If you work on other projects, list their names in `.git/info/dovestar-blocked-n
 
 ## Checks
 
-Every check runs from the git hooks; a failure prints its whole output and stops the commit or the push.
+Every check runs from the git hooks; a failure prints the totals and what failed (each failing test with its whole message), keeps the whole run in `.git/dovestar-tests.log` or `.git/dovestar-check.log`, and stops the commit or the push.
 
 | Hook | Runs |
 |---|---|

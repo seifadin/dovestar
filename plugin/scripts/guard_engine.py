@@ -83,16 +83,21 @@ def load_guards(stage, warnings):
 
 
 def effective_mode(ctx, guard, entry):
-    """The mode a guard runs at: warn at a stage whose event can't deny; block for a check that can't be overridden;
-    else the profile's Guard modes line; with no line, the card's mode for a check listed in defaults'
-    blockFromStart (an old gate), and warn for every other (decision 10: a new guard warns first)."""
+    """The mode a guard runs at (decisions 0024 and 0025, after Anthropic's advice against approval fatigue: set
+    the boundaries up front and enforce them, ask rarely). "deny" stops the call with no question (Claude fixes it
+    itself); "block" asks the human y/N; "warn" lets it through with the message. At a stage whose event can't
+    deny: warn. A check that can't be overridden: deny. A Guard modes line, which the owner asked for, wins. With
+    no line: deny for a check in defaults' denyFromStart (the boundaries), the card's mode for one in
+    blockFromStart (the hand-over gate, the one question), and warn for every other."""
     if not ctx.can_block:
         return "warn"
     if not entry.override:
-        return "block"
+        return "deny"
     chosen = (ctx.profile.get("guardModes") or {}).get(guard["check"], {}).get("mode")
-    if chosen in ("block", "warn"):
+    if chosen in ("block", "warn", "deny"):
         return chosen
+    if guard["check"] in ctx.defaults.get("denyFromStart", []):
+        return "deny"
     return guard["mode"] if guard["check"] in ctx.defaults.get("blockFromStart", []) else "warn"
 
 
@@ -136,7 +141,7 @@ def run_stage(ctx, guards, warnings, notes):
         result, failure = guarded(lambda e=entry: e.fn(ctx), f"guard {ctx.stage} {name}")
         if failure:
             text = f"Dovestar {name} failed ({failure})."
-            if entry.fail_closed and ctx.mode == "block":
+            if entry.fail_closed and ctx.mode in ("block", "deny"):
                 return text + " The call was denied to be safe."
             warnings.append(text + " The call went on unchecked.")
             continue
@@ -156,9 +161,9 @@ def run_stage(ctx, guards, warnings, notes):
             ctx.state["passes"].remove(pass_)
             notes.append(f"Dovestar: {name} let this one through, as the user answered yes.")
             continue
-        if entry.override:
+        if entry.override and ctx.mode == "block":
             return ask(ctx, guard, finding, fix)
-        return f"Dovestar {name}{card}: {sentence(finding)}{suffix}"
+        return f"Dovestar {name}{card}: {sentence(finding)}{suffix}"   # denied: no question, Claude fixes it
     return None
 
 

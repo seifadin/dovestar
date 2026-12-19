@@ -3,22 +3,25 @@ machines or chats, and to keep a copy.
 
     python3 settings_bundle.py export --profile PROFILE [--points LIST] --out FILE
     python3 settings_bundle.py import FILE --profile PROFILE [--points LIST] [--apply SECTIONS]
+    python3 settings_bundle.py handoff-path --points LIST --project DIR   (where this project's handoff goes)
 
 LIST is this chat's open-points list, the file the Dovestar reminder names: only that one, since the
 plugin's data folder holds every project's lists, and the script is told the file rather than guessing
 the folder (the shell that runs it may not know it).
 
 The bundle holds what the user wrote or the work produced, never the plugin's own files: the project
-profile (settings, models, practices, accepted warnings, and the sprint log when kept there), this
-chat's open-points list, and the handoff beside the profile if there is one. It never adds keys or the
+profile (settings, models, practices, accepted warnings, and nothing else), this
+chat's open-points list, and the handoff in the plugin's data folder if there is one. It never adds keys or the
 hooks' error log; what the user wrote is copied as written, so read it before sharing. Import
 shows, section by section, what would change; it writes only the sections named after --apply
 (profile, open-points, handoff), each after the user's yes.
 """
 import argparse
 import difflib
+import hashlib
 import json
 import os
+import re
 import sys
 import time
 
@@ -26,7 +29,7 @@ from open_points import path_for  # only its file names: the folder is the one -
 
 FORMAT, VERSION = "dovestar-settings", 1
 SECTIONS = ("profile", "open-points", "handoff")
-HANDOFF = "handoff.md"   # beside the profile (the handoff skill)
+HANDOFFS = "handoffs"   # in the plugin's data folder, beside open-points/: one file per project (the handoff skill)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -68,13 +71,31 @@ def read(path):
         return f.read()
 
 
+def project_of(profile_path):
+    """The project a profile belongs to: the folder above .dovestar/, else the profile's own folder."""
+    folder = os.path.dirname(os.path.abspath(profile_path))
+    return os.path.dirname(folder) if os.path.basename(folder) == ".dovestar" else folder
+
+
+def handoff_path(points, project):
+    """One project's handoff, in the plugin's data folder above this chat's list (decision 0025: never in the
+    project), named by the project so two projects never share one (card 0007)."""
+    if not points or not project:
+        return None
+    real = os.path.realpath(project)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(real)).strip("-.") or "project"
+    key = hashlib.sha256(real.encode("utf-8", "surrogateescape")).hexdigest()[:12]
+    data = os.path.dirname(os.path.dirname(os.path.abspath(points_path(points))))
+    return os.path.join(data, HANDOFFS, f"{name}-{key}.md")
+
+
 def bundle(profile_path, points=None):
     return {
         "format": FORMAT, "version": VERSION, "plugin_version": plugin_version(),
         "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "profile": read(profile_path),
         "open-points": read(points_path(points)) if points else None,
-        "handoff": read(os.path.join(os.path.dirname(profile_path), HANDOFF)),
+        "handoff": read(handoff_path(points, project_of(profile_path))) if points else None,
     }
 
 
@@ -107,7 +128,7 @@ def diff(old, new, name):
 def targets(profile_path, points):
     """Where each section goes."""
     return {"profile": profile_path, "open-points": points_path(points) if points else None,
-            "handoff": os.path.join(os.path.dirname(profile_path), HANDOFF)}
+            "handoff": handoff_path(points, project_of(profile_path))}
 
 
 def changes(data, profile_path, points=None):
@@ -149,7 +170,9 @@ def apply(data, profile_path, sections, points=None):
     for section in sections:
         if section not in SECTIONS:
             raise Refused(repr(section), f"unknown section; one of {', '.join(SECTIONS)}")
-    where = targets(profile_path, points if "open-points" in sections else None)
+    where = targets(profile_path, points)
+    if "handoff" in sections and data.get("handoff") is not None and not points:
+        raise Refused("handoff", "name this chat's list with --points: the handoff goes in the data folder above it")
     if "open-points" in sections and data.get("open-points") is not None:
         points_path(points)
     chosen = [(where[s], data[s]) for s in SECTIONS if s in sections and data.get(s) is not None]
@@ -180,8 +203,14 @@ def main(argv):
     i.add_argument("--profile", required=True)
     i.add_argument("--apply", default="")
     i.add_argument("--points")
+    h = sub.add_parser("handoff-path")
+    h.add_argument("--points", required=True)
+    h.add_argument("--project", required=True)
     a = p.parse_args(argv)
     try:
+        if a.cmd == "handoff-path":
+            print(handoff_path(a.points, a.project))
+            return 0
         if a.cmd == "export":
             if not os.path.isfile(a.profile) or os.path.islink(a.profile):
                 raise Refused(a.profile, "no profile there (a link is not read)")

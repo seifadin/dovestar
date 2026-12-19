@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, symlinkSync, linkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const PLUGIN = join(import.meta.dirname, '..', 'plugin');
 const SCRIPTS = join(PLUGIN, 'scripts');
@@ -225,10 +225,15 @@ function project() {
   writeFileSync(join(data, 'errors.log'), 'secret path /home/me\n');
   mkdirSync(join(root, 'proj'));
   writeFileSync(join(root, 'proj', 'profile.md'), '# Profile\n\n## Caps\ndefaults\n');
-  writeFileSync(join(root, 'proj', 'handoff.md'), '# Handoff\n');
   const env = { ...process.env, HOME: join(root, 'home') };
   delete env.CLAUDE_PLUGIN_DATA;
-  return { root, env, data, profile: join(root, 'proj', 'profile.md'), points: join(data, 'open-points', 'chat-1.md'), out: join(root, 'bundle.json') };
+  const points = join(data, 'open-points', 'chat-1.md');
+  // The data folder's, one per project, never the project's.
+  const handoff = spawnSync('python3', ['-B', join(SCRIPTS, 'settings_bundle.py'), 'handoff-path', '--points', points, '--project', join(root, 'proj')],
+    { encoding: 'utf8', env }).stdout.trim();
+  mkdirSync(dirname(handoff), { recursive: true });
+  writeFileSync(handoff, '# Handoff\n');
+  return { root, env, data, handoff, profile: join(root, 'proj', 'profile.md'), points, out: join(root, 'bundle.json') };
 }
 const bundleCli = (p, args) => spawnSync('python3', ['-B', join(SCRIPTS, 'settings_bundle.py'), ...args], { encoding: 'utf8', env: p.env });
 const exportTo = (p, out = p.out) => bundleCli(p, ['export', '--profile', p.profile, '--points', p.points, '--out', out]);
@@ -248,7 +253,7 @@ test('settings bundle: export holds the profile, this chat\'s list and the hando
   assert.match(r.stdout, /holds, as written: profile, open-points, handoff\./);
   assert.equal(existsSync(join(p.root, 'home')), false, 'no fallback data folder made');
   const bare = bundleCli(p, ['export', '--profile', p.profile, '--out', join(p.root, 'b3.json')]);
-  assert.match(bare.stdout, /holds, as written: profile, handoff\./, 'says only what it holds');
+  assert.match(bare.stdout, /holds, as written: profile\./, 'without this chat\'s list there is no data folder, so no handoff');
 });
 
 test('settings bundle: import shows changes and writes nothing until sections are named', () => {
@@ -281,7 +286,8 @@ test('settings bundle: the preview says what import really does, and names what 
   assert.match(dry.stdout, /left out: themes/);
   assert.match(dry.stdout, /exported by plugin 9\.9\.9/);
   assert.equal(importFrom(p, '--apply', 'handoff').status, 0);
-  assert.equal(readFileSync(join(p.root, 'proj', 'handoff.md'), 'utf8'), '# Handoff\n');
+  assert.equal(readFileSync(p.handoff, 'utf8'), '# Handoff\n');
+  assert.equal(existsSync(join(p.root, 'proj', 'handoff.md')), false, 'nothing written into the project');
 });
 
 test('settings bundle: the open-points list must be named, and must be an open-points list', () => {
@@ -344,13 +350,13 @@ test('settings bundle: export never writes over a file it bundles, by any path, 
   const p = project();
   mkdirSync(join(p.root, 'alias-parent'));
   symlinkSync(join(p.root, 'proj'), join(p.root, 'alias-parent', 'alias'));
-  for (const out of [join(p.root, 'alias-parent', 'alias', 'profile.md'), join(p.root, 'proj', 'handoff.md'), p.points]) {
+  for (const out of [join(p.root, 'alias-parent', 'alias', 'profile.md'), p.handoff, p.points]) {
     const r = exportTo(p, out);
     assert.equal(r.status, 1, out);
     assert.doesNotMatch(r.stderr, /Traceback/);
   }
   assert.equal(readFileSync(p.profile, 'utf8'), '# Profile\n\n## Caps\ndefaults\n');
-  assert.equal(readFileSync(join(p.root, 'proj', 'handoff.md'), 'utf8'), '# Handoff\n');
+  assert.equal(readFileSync(p.handoff, 'utf8'), '# Handoff\n');
   assert.equal(readFileSync(p.points, 'utf8'), '- [ ] a point\n');
   assert.equal(bundleCli(p, ['export', '--profile', join(p.root, 'nowhere.md'), '--out', p.out]).status, 1, 'no profile');
   assert.equal(existsSync(p.out), false);
@@ -362,8 +368,8 @@ test('settings bundle: only plain files are written, never one file twice; expor
   const p = project();
   exportTo(p);
   edit(p, (b) => { b.profile = 'replaced\n'; });
-  rmSync(join(p.root, 'proj', 'handoff.md'));
-  mkdirSync(join(p.root, 'proj', 'handoff.md'));
+  rmSync(p.handoff);
+  mkdirSync(p.handoff);
   const r = importFrom(p, '--apply', 'profile,open-points,handoff');
   assert.equal(r.status, 1);
   assert.match(readFileSync(p.profile, 'utf8'), /# Profile/, 'checked before the first write');
@@ -371,8 +377,8 @@ test('settings bundle: only plain files are written, never one file twice; expor
   const q = project();
   linkSync(q.points, join(q.root, 'hard.json'));
   assert.equal(exportTo(q, join(q.root, 'hard.json')).status, 1, 'a hard link to the list');
-  rmSync(join(q.root, 'proj', 'handoff.md'));
-  assert.equal(exportTo(q, join(q.root, 'proj', 'handoff.md')).status, 1, 'where the handoff would go');
+  rmSync(q.handoff);
+  assert.equal(exportTo(q, q.handoff).status, 1, 'where the handoff would go');
   assert.equal(spawnSync('mkfifo', [join(q.root, 'fifo')]).status, 0);
   assert.equal(exportTo(q, join(q.root, 'fifo')).status, 1, 'not a plain file');
   const twice = project();
@@ -390,10 +396,15 @@ test('settings bundle: the handoff is written only when named, and no temporary 
   exportTo(p);
   edit(p, (b) => { b.handoff = '# New handoff\n'; });
   importFrom(p, '--apply', 'profile,open-points');
-  assert.equal(readFileSync(join(p.root, 'proj', 'handoff.md'), 'utf8'), '# Handoff\n');
+  assert.equal(readFileSync(p.handoff, 'utf8'), '# Handoff\n');
   importFrom(p, '--apply', 'handoff');
-  assert.equal(readFileSync(join(p.root, 'proj', 'handoff.md'), 'utf8'), '# New handoff\n');
-  assert.deepEqual(readdirSync(join(p.root, 'proj')).sort(), ['handoff.md', 'profile.md']);
+  assert.equal(readFileSync(p.handoff, 'utf8'), '# New handoff\n');
+  assert.deepEqual(readdirSync(join(p.root, 'proj')).sort(), ['profile.md'], 'nothing beside the profile in the project');
+  assert.ok(readdirSync(dirname(p.handoff)).every((n) => !n.includes('.tmp')), 'no temporary file left');
+  const other = spawnSync('python3', ['-B', join(SCRIPTS, 'settings_bundle.py'), 'handoff-path', '--points', p.points, '--project', join(p.root, 'other')],
+    { encoding: 'utf8', env: p.env }).stdout.trim();
+  assert.notEqual(other, p.handoff, 'another project has its own handoff (card 0007)');
+  assert.equal(dirname(other), dirname(p.handoff));
 });
 
 test('settings bundle: a link among the targets stops the import before the first write', () => {
@@ -401,8 +412,8 @@ test('settings bundle: a link among the targets stops the import before the firs
   exportTo(p);
   edit(p, (b) => { b.profile = 'replaced\n'; b.handoff = '# Through a link\n'; });
   writeFileSync(join(p.root, 'elsewhere.md'), 'outside');
-  rmSync(join(p.root, 'proj', 'handoff.md'));
-  symlinkSync(join(p.root, 'elsewhere.md'), join(p.root, 'proj', 'handoff.md'));
+  rmSync(p.handoff);
+  symlinkSync(join(p.root, 'elsewhere.md'), p.handoff);
   const r = importFrom(p, '--apply', 'profile,handoff');
   assert.equal(r.status, 1);
   assert.match(readFileSync(p.profile, 'utf8'), /# Profile/, 'the profile, first in order, is not written either');

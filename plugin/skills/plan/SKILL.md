@@ -11,12 +11,11 @@ Act as **Sentinel** and **Orchestrator**: turn the request into a plan with a ri
 
 ## 1. Load the ground rules
 
-1. Read the project's settings in layers, the way the `setup` skill's "Show what is there first" reads them (decision 0023). The first time in a chat, show the detected facts (their `from` is `detected`) in a line or two and ask, with the plan's questions, whether they are right. Run the `setup` skill only when the work needs a fact none of the layers gives.
-2. Read the project's own working rules where the profile points.
-3. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/ladder.md`: the roles, the ladder, the checks by risk, the four rules, the limits and what every agent does. Note the plugin folder's absolute path: every agent brief needs it (ladder, Paths). If `${CLAUDE_PLUGIN_ROOT}` isn't expanded in this session, find the folder by searching for `dovestar/skills/plan/references/ladder.md`.
-4. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/practices.md` and the Core cards it points to.
-5. Start every agent this skill calls for as the `run` skill's Before starting says (its level's model).
-6. If a handoff file exists for this work (see the `handoff` skill), resume from it instead of starting over.
+1. Read the project's settings in layers, the way the `setup` skill's "Show what is there" reads them (decisions 0023 and 0025), and the project's own rules, where the `setup` skill says they are kept. The first time in a chat, show the detected facts (their `from` is `detected`) in a line or two and ask, with the plan's questions, whether they are right. Run the `setup` skill only when the work needs a fact none of the layers gives.
+2. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/ladder.md`: the roles, the ladder, the checks by risk, the four rules, the limits and what every agent does. Note the plugin folder's absolute path: every agent brief needs it (ladder, Paths). If `${CLAUDE_PLUGIN_ROOT}` isn't expanded in this session, find the folder by searching for `dovestar/skills/plan/references/ladder.md`.
+3. Read `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/practices.md` and the Core cards it points to.
+4. Start every agent this skill calls for as the `run` skill's Before starting says (its level's model).
+5. If a handoff file exists for this work (see the `handoff` skill), resume from it instead of starting over.
 
 ## 2. Explore before sizing
 

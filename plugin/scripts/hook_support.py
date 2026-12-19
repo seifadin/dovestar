@@ -107,7 +107,9 @@ def locked(path):
 
 def glob_regex(glob):
     """A glob as a regular expression: ** crosses folders, * and ? stay inside one; a glob without a
-    slash matches in any folder (by file name)."""
+    slash matches in any folder (by file name), and a leading slash anchors it at the project's root."""
+    anchored = glob.startswith("/")
+    glob = glob.lstrip("/") if anchored else glob
     out, i = "", 0
     while i < len(glob):
         if glob.startswith("**/", i):
@@ -120,7 +122,7 @@ def glob_regex(glob):
             out, i = out + "[^/]", i + 1
         else:
             out, i = out + re.escape(glob[i]), i + 1
-    return ("" if "/" in glob else "(?:.*/)?") + out
+    return ("" if anchored or "/" in glob else "(?:.*/)?") + out
 
 
 def glob_match(glob, path):
