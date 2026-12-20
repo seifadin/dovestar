@@ -1,12 +1,11 @@
 """Checks of the prompt stage: run when the user sends a message (UserPromptSubmit)."""
 import os
 import re
-import time
 
 import guard_state
 import plan_file
 from guard_context import words_in
-from hook_support import record_error
+from hook_support import now, record_error
 from open_points import folder, open_points, path_for
 from prompt_reminder import reminder
 
@@ -99,7 +98,7 @@ def record_confirmation(ctx):
             ctx.state[key] = start[key]
         ctx.state["startedAt"] = None
     ctx.state["pastTop"] = {}   # a yes to go past the top was for the plan as it was; a confirmed rewrite starts again
-    ctx.state["confirmedAt"] = time.time()
+    ctx.state["confirmedAt"] = now()
     ctx.state["startedAt"] = ctx.state.get("startedAt") or ctx.state["confirmedAt"]   # the sprint's first yes
     if asked_ready:
         ctx.state["pending"] = None

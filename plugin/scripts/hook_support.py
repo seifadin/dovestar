@@ -24,6 +24,20 @@ NAME_LIMIT, NAME_KEPT = 100, 80   # file names have a length limit; long chat id
 GIT = ["git", "-c", "core.quotePath=false"]   # git as every script calls it: names are not \-escaped
 
 
+def now():
+    """The time, in seconds since the epoch, for every timestamp the guards store and compare: the one place the
+    hooks read the clock, so a test can fix it with DOVESTAR_NOW (a number of seconds) instead of depending on how
+    fast its machine runs. Durations measured inside one hook (time.perf_counter) are real time and don't use it.
+    The variable is read from the hooks' own environment: an agent's shell command can't set it, but the
+    environment Claude Code starts with (its settings' env, the launching shell) can. The review guards compare
+    with > so that a fixed clock, which gives an edit and a later review the same time, blocks instead of passing."""
+    fixed = os.environ.get("DOVESTAR_NOW", "")
+    try:
+        return float(fixed) if fixed else time.time()
+    except ValueError:
+        return time.time()
+
+
 def data_folder():
     return os.environ.get("CLAUDE_PLUGIN_DATA") or os.path.join(os.path.expanduser("~"), ".dovestar")
 

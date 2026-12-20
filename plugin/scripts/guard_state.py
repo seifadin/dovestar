@@ -16,9 +16,8 @@ Exit 0, or 2 with the reason on stderr.
 import json
 import os
 import sys
-import time
 
-from hook_support import base_role, chat_file, data_folder, locked, read_json, write_json
+from hook_support import base_role, chat_file, data_folder, locked, now, read_json, write_json
 
 DEFAULT = {
     "version": 1,
@@ -92,9 +91,9 @@ def note_finished(state, role, defaults):
     """Record when an agent of a review role, or of a comparison role, finished."""
     role = base_role(role)
     if role in defaults.get("reviewRoles", []):
-        state["reviewedAt"] = time.time()
+        state["reviewedAt"] = now()
     if role in defaults.get("comparisonRoles", []):
-        state["comparedAt"] = time.time()
+        state["comparedAt"] = now()
 
 
 def summary(state):
@@ -125,7 +124,7 @@ def count(value):
 def trailer(state, plan=None):
     """The sprint's row for the release commit: counts only, nothing a public history shouldn't hold."""
     started = state.get("startedAt") or state.get("confirmedAt")   # from the sprint's first yes, not a re-confirmation
-    minutes = round((time.time() - started) / 60) if isinstance(started, (int, float)) else None
+    minutes = round((now() - started) / 60) if isinstance(started, (int, float)) else None
     size = (plan or {}).get("size") if isinstance(plan, dict) else None
     runs = state.get("checkRuns")
     fields = {"size": size if size in ("XS", "S", "M", "L") else "unknown", "runs": count(state.get("agentRuns")),
@@ -171,9 +170,9 @@ def main(argv):
             else:
                 text = option(args, "--text")
                 if "--none" in args and text is None:
-                    state["misses"].append({"none": True, "at": time.time()})
+                    state["misses"].append({"none": True, "at": now()})
                 elif text and "--none" not in args:
-                    state["misses"].append({"text": text, "at": time.time()})
+                    state["misses"].append({"text": text, "at": now()})
                 else:
                     fail("miss needs --text TEXT, or --none (not both)")
             save(path, state)

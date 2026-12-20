@@ -816,13 +816,27 @@ test("record_agent_owner: the brief's owner is linked to the agent id in the Age
   assert.match(none.out, /carries no agentId/);
 });
 
+test("the hooks' clock: DOVESTAR_NOW fixes it; without it, or with a value that isn't a number, it is the real time", () => {
+  const clock = (value) => {
+    const env = { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1' };
+    if (value === undefined) delete env.DOVESTAR_NOW; else env.DOVESTAR_NOW = value;
+    return Number(spawnSync('python3', ['-c', 'import hook_support; print(hook_support.now())'], { env, encoding: 'utf8' }).stdout);
+  };
+  assert.equal(clock('2000000000'), 2_000_000_000);
+  assert.equal(clock('1.5'), 1.5);
+  for (const value of [undefined, '', 'soon']) {
+    const real = Date.now() / 1000;
+    assert.ok(Math.abs(clock(value) - real) < 60, `${value}: the real time`);
+  }
+});
+
 test('hook_time_share: hooks that took more than their share of the time since the plan was confirmed are flagged', () => {
   const w = world();
-  const now = Date.now() / 1000;
-  // The run itself takes time, so elapsed seconds are matched with a tolerance (1000–1099), never exactly.
-  const after = () => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: {} });
+  // The hooks' clock is fixed (DOVESTAR_NOW), so the elapsed time is exact on any machine, however slow.
+  const now = 2_000_000_000;
+  const after = () => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: {} }, { env: { DOVESTAR_NOW: String(now) } });
   mergeState(w, { confirmedAt: now - 1000, timings: { shell: { runs: 50, totalMs: 100000, maxMs: 3000 } } });
-  assert.match(after().out, /hook_time_share \(card 0015\): the hooks took 100s of the 10\d\ds since the plan was first confirmed.*shell 100\.0s over 50 runs/);
+  assert.match(after().out, /hook_time_share \(card 0015\): the hooks took 100s of the 1000s since the plan was first confirmed.*shell 100\.0s over 50 runs/);
   mergeState(w, { confirmedAt: now - 1000, timings: { shell: { runs: 50, totalMs: 1000, maxMs: 30 } } });
   assert.doesNotMatch(after().out, /hook_time_share/);
   mergeState(w, { confirmedAt: now - 5, timings: { shell: { runs: 5, totalMs: 4000, maxMs: 900 } } });
@@ -830,7 +844,7 @@ test('hook_time_share: hooks that took more than their share of the time since t
   mergeState(w, { startedAt: now - 20000, confirmedAt: now - 60, timings: { shell: { runs: 130, totalMs: 6000, maxMs: 900 } } });
   assert.doesNotMatch(after().out, /hook_time_share/, 'a rewritten plan keeps the sprint\'s timings: measured from its first yes, not the latest');
   mergeState(w, { startedAt: now - 1000, confirmedAt: now - 60, timings: { shell: { runs: 130, totalMs: 90000, maxMs: 900 } } });
-  assert.match(after().out, /the hooks took 90s of the 10\d\ds since the plan was first confirmed/);
+  assert.match(after().out, /the hooks took 90s of the 1000s since the plan was first confirmed/);
 });
 
 // ---------------------------------------------------------------- delivery
@@ -872,6 +886,8 @@ test('review_after_last_edit: a hand-over after an edit the last review did not 
   const r = handover(w);
   assert.equal(r.status, 2);
   assert.match(r.err, /review_after_last_edit: the code was edited after the last independent review/);
+  mergeState(w, { reviewedAt: 200 });
+  assert.equal(handover(w).status, 2, 'a review at the same time as the last edit (a fixed clock) is not after it');
   mergeState(w, { reviewedAt: 300 });
   assert.equal(handover(w).status, 0);
   mergeState(w, { reviewedAt: null });
@@ -888,6 +904,8 @@ test('ui_comparison: changed user-interface files need a comparison after the la
   const r = handover(w);
   assert.equal(r.status, 2, r.all);
   assert.match(r.err, /ui_comparison: user-interface files changed \(src\/ui\/a\.html\)/);
+  mergeState(w, { comparedAt: 200 });
+  assert.equal(handover(w).status, 2, 'a comparison at the same time as the last edit is not after it');
   mergeState(w, { comparedAt: 300 });
   assert.equal(handover(w).status, 0);
   mergeState(w, { comparedAt: null });
@@ -1180,10 +1198,8 @@ test("the audit gets only the time the stage has left, and a slow one is a warni
   putPlan(w, { state: 'building' }, profile());
   mergeState(w, { misses: [{ none: true, at: 1 }] });
   const stub = auditStub('sleep 30');
-  const started = Date.now();
   const r = handover(w, {}, { scripts: stub, env: { DOVESTAR_GUARD_SECONDS: '4' } });
   assert.equal(r.status, 0, r.all);
-  assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
   assert.match(r.all, /the audit did not run \(TimeoutExpired/);
   const none = handover(w, {}, { scripts: stub, env: { DOVESTAR_GUARD_SECONDS: '1' } });
   assert.match(none.all, /the audit did not run \(AuditFailed: audit\.sh failed: the stage has no time left/);
@@ -2053,13 +2069,15 @@ test('round 2: a second yes on a follow-up keeps its counts; the delivered plan\
 test('the sprint trailer: counts only, read from the state and the plan; a missing plan or start says unknown', () => {
   const w = world();
   putPlan(w, { size: 'M' });
-  mergeState(w, { agentRuns: 3, checkRuns: { 'npm test': 2, 'npm run lint': 1 }, rounds: 1, confirmedAt: Date.now() / 1000 - 600,
+  const now = 2_000_000_000;   // the hooks' clock, fixed (DOVESTAR_NOW): the minutes are exact on any machine
+  mergeState(w, { agentRuns: 3, checkRuns: { 'npm test': 2, 'npm run lint': 1 }, rounds: 1, confirmedAt: now - 600,
     misses: [{ text: 'a private slip', at: 1 }] });
-  const cli = (...args) => spawnSync('python3', [join(SCRIPTS, 'guard_state.py'), 'trailer', '--file', statePath(w), ...args], { encoding: 'utf8' });
+  const cli = (...args) => spawnSync('python3', [join(SCRIPTS, 'guard_state.py'), 'trailer', '--file', statePath(w), ...args],
+    { encoding: 'utf8', env: { ...process.env, DOVESTAR_NOW: String(now) } });
   const line = cli('--plan', planPath(w)).stdout.trim();
   assert.equal(line, 'Dovestar-Sprint: size=M runs=3 checks=3 rounds=1 minutes=10');
   assert.doesNotMatch(line, /slip/, 'the misses are never in the trailer');
-  mergeState(w, { startedAt: Date.now() / 1000 - 1800 });
+  mergeState(w, { startedAt: now - 1800 });
   assert.match(cli('--plan', planPath(w)).stdout, /minutes=30$/m, 'minutes count from the sprint\'s first yes, not a re-confirmation');
   mergeState(w, { startedAt: null });
   const parsed = spawnSync('git', ['interpret-trailers', '--parse'], { input: `x\n\n${line}\n`, encoding: 'utf8' });

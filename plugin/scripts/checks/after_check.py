@@ -1,9 +1,8 @@
 """Checks of the after-check stage: after a Bash command or an Agent call has run (PostToolUse)."""
 import re
-import time
 
 import guard_state
-from hook_support import base_role
+from hook_support import base_role, now
 
 from checks import check
 
@@ -127,7 +126,7 @@ def hook_time_share(ctx):
     started = ctx.state.get("startedAt") or ctx.state.get("confirmedAt")
     if not isinstance(started, (int, float)):
         return None
-    elapsed = time.time() - started
+    elapsed = now() - started
     spent = sum(t["totalMs"] for t in ctx.state["timings"].values()) / 1000
     if elapsed < ctx.defaults.get("hookShareMinSeconds", 0) or spent <= ctx.defaults["hookShare"] * elapsed:
         return None

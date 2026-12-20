@@ -58,7 +58,7 @@ export function makeWorld(made, { table = TABLE, session = 's1' } = {}) {
   const guards = join(data, 'guards-fixture.json');
   writeFileSync(guards, JSON.stringify(guardsJson(table)));
   diskProfile(project, '', table);
-  const vars = { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1', CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: project, DOVESTAR_GUARDS_FILE: guards, DOVESTAR_ALLOW_PUSH: '' };
+  const vars = { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1', CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: project, DOVESTAR_GUARDS_FILE: guards, DOVESTAR_ALLOW_PUSH: '', DOVESTAR_NOW: '' };
   return { data, project, vars, session, guards };
 }
 
@@ -73,11 +73,17 @@ export function seed(w, folder, name, content) {
 export function run(w, stage, event, { shell = true, scripts = SCRIPTS, env = {}, raw } = {}) {
   const input = raw ?? JSON.stringify({ session_id: w.session, cwd: w.project, ...event });
   const args = shell ? ['bash', [join(scripts, 'guard.sh'), stage]] : ['python3', [join(scripts, 'guard_engine.py'), stage]];
-  const r = spawnSync(args[0], args[1], { input, env: { ...w.vars, ...env }, encoding: 'utf8' });
+  const r = spawnSync(args[0], args[1], { input, env: { ...w.vars, ...env }, encoding: 'utf8', timeout: HOOK_TIMEOUT_MS });
+  if (r.error) throw r.error;   // past the limit (ETIMEDOUT), or a start that failed: the test fails
   return { status: r.status, out: r.stdout, err: r.stderr, all: r.stdout + r.stderr };
 }
 
 export const cleanup = (made) => { for (const d of made) rmSync(d, { recursive: true, force: true }); };
+
+// The limit on one hook call in the tests: a hang guard, not a speed check (a call normally takes well under a
+// second). Past it Node stops the call and run() throws, so the test fails whatever it checks. The tests check behaviour, never elapsed time; 0.7.0's
+// estimates module is where an expected time and a limit derived from it will come from.
+export const HOOK_TIMEOUT_MS = 30_000;
 
 export function plan(extra = {}) {
   return {

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, cpSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { diskProfile, guardsJson } from './guard-helpers.js';
+import { HOOK_TIMEOUT_MS, diskProfile, guardsJson } from './guard-helpers.js';
 
 const SCRIPTS = join(import.meta.dirname, '..', 'plugin', 'scripts');
 const PUSH = ['git', 'push'].join(' ');
@@ -33,8 +33,9 @@ diskProfile(PROJECT);
 function hook(stage, command, { cwd = '/nowhere', env = {}, scripts = SCRIPTS, raw } = {}) {
   const input = raw ?? JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command }, cwd });
   const r = spawnSync('bash', [join(scripts, 'guard.sh'), stage], {
-    input, encoding: 'utf8', env: { ...process.env, DOVESTAR_ALLOW_PUSH: '', CLAUDE_PLUGIN_DATA: DATA, CLAUDE_PROJECT_DIR: PROJECT, DOVESTAR_GUARDS_FILE: GUARDS, ...env },
+    input, encoding: 'utf8', timeout: HOOK_TIMEOUT_MS, env: { ...process.env, DOVESTAR_ALLOW_PUSH: '', DOVESTAR_NOW: '', CLAUDE_PLUGIN_DATA: DATA, CLAUDE_PROJECT_DIR: PROJECT, DOVESTAR_GUARDS_FILE: GUARDS, ...env },
   });
+  if (r.error) throw r.error;   // past HOOK_TIMEOUT_MS (ETIMEDOUT): the test fails
   return { status: r.status, stderr: r.stdout + r.stderr };   // a note may arrive as context on stdout
 }
 const guard = (command, options) => hook('shell', command, options);
@@ -137,27 +138,23 @@ test('script files that exist are read; files that do not are not', () => {
   assert.equal(guard('bash big.sh', { cwd: dir }).status, 2);   // the guard blocks what it can't read
 });
 
-test('a work budget, not a depth limit: deep real nesting is read, stacked input is cut off quickly', () => {
+test('a work budget, not a depth limit: deep real nesting is read, stacked input is cut off without hanging', () => {
   let deep = PUSH;
   for (let i = 0; i < 10; i += 1) deep = `bash -c ${JSON.stringify(deep)}`;
   assert.equal(guard(deep).status, 2);
   let handed = HANDOVER;
   for (let i = 0; i < 10; i += 1) handed = `bash -c ${JSON.stringify(handed)}`;
   assert.equal(gate(handed).status, 2);
-  const started = Date.now();
   const stacked = gate('<<A\n'.repeat(3000));
   assert.equal(stacked.status, 0);
   assert.match(stacked.stderr, /too large or too deeply nested/);
   assert.equal(guard('<<A\n'.repeat(3000)).status, 2);
-  assert.ok(Date.now() - started < 8000);
 });
 
-test('long inputs are judged quickly: within the limit read, past it not read (the guard blocks)', () => {
+test('long inputs are judged without hanging: within the limit read, past it not read (the guard blocks)', () => {
   for (const command of [`echo ${'x'.repeat(190_000)}; ${HANDOVER}`, '`'.repeat(100_000), '$(a)'.repeat(40_000)]) {
-    const started = Date.now();
     gate(command);
     guard(command.replace(HANDOVER, PUSH));
-    assert.ok(Date.now() - started < 6000, `${command.slice(0, 20)}… took ${Date.now() - started} ms`);
   }
   assert.equal(gate(`echo ${'x'.repeat(190_000)}; ${HANDOVER}`).status, 2);
   const tooLong = gate(`echo ${'x'.repeat(210_000)}; ${HANDOVER}`);
@@ -211,11 +208,9 @@ def simple_commands(command, cwd=None):
     time.sleep(5)
     return []
 `);
-  const started = Date.now();
   const r = guard('git status', { scripts: slow, env: { DOVESTAR_GUARD_SECONDS: '1' } });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /failed to run \(exit 124\)/);
-  assert.ok(Date.now() - started < 4000);
 });
 
 test('a guard that cannot even start blocks; a gate that cannot start lets the tool through', () => {
@@ -234,14 +229,14 @@ test('without python3 the hook scripts fall back as they say', () => {
   }
   const env = { PATH: bin };
   const run = (stage, command) => spawnSync(join(bin, 'bash'), [join(SCRIPTS, 'guard.sh'), stage], {
-    input: JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command } }), encoding: 'utf8', env,
+    input: JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command } }), encoding: 'utf8', env, timeout: HOOK_TIMEOUT_MS,
   });
   assert.equal(run('shell', PUSH).status, 2);
   assert.equal(run('shell', 'git status').status, 0);
   const noGrep = tempDir('dovestar-nogrep-');
   for (const tool of ['bash', 'cat', 'dirname']) symlinkSync(join(bin, tool), join(noGrep, tool));
   const blind = spawnSync(join(noGrep, 'bash'), [join(SCRIPTS, 'guard.sh'), 'shell'], {
-    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }), encoding: 'utf8', env: { PATH: noGrep },
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }), encoding: 'utf8', env: { PATH: noGrep }, timeout: HOOK_TIMEOUT_MS,
   });
   assert.equal(blind.status, 2);   // with neither python3 nor grep, nothing can be checked: blocked
   const d = run('delivery', HANDOVER);

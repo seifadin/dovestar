@@ -74,7 +74,7 @@ def review_after_last_edit(ctx):
     row = ctx.allowance()
     planned = [t for t in ctx.plan.get("team", []) if base_role(t.get("role")) in ctx.defaults.get("reviewRoles", [])]
     last, reviewed = ctx.state.get("lastEditAt"), ctx.state.get("reviewedAt")
-    if not (row and row["agents"] and planned) or last is None or (reviewed is not None and reviewed >= last):
+    if not (row and row["agents"] and planned) or last is None or (reviewed is not None and reviewed > last):
         return None
     return {"finding": "the code was edited after the last independent review finished"
                        if reviewed else "no independent review has run on this work.",
@@ -99,7 +99,7 @@ def ui_comparison(ctx):
         return None
     touched = [f for f in changed_files(ctx) if any(glob_match(g, f) for g in ui)]
     last, compared = ctx.state.get("lastEditAt"), ctx.state.get("comparedAt")
-    if not touched or (compared is not None and last is not None and compared >= last):
+    if not touched or (compared is not None and last is not None and compared > last):
         return None
     return {"finding": f"user-interface files changed ({', '.join(touched[:3])}) and no before-and-after comparison "
                        "ran after the last edit.",

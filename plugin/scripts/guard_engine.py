@@ -36,7 +36,7 @@ import checks
 import guard_context
 import guard_state
 import plan_file
-from hook_support import base_role, locked, read_json, record_error
+from hook_support import base_role, locked, now, read_json, record_error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OWNER = re.compile(r"(?im)^[ \t>*_#-]*Owner:[ \t]*(\S+)")
@@ -181,7 +181,7 @@ def bookkeep(ctx):
     elif ctx.stage == "write":
         path = ctx.written_path()
         if path and not ctx.is_free_path(path) and ctx.relpath(path) is not None:
-            state["lastEditAt"] = time.time()
+            state["lastEditAt"] = now()
 
 
 def load_plan_and_state(session, warnings):
