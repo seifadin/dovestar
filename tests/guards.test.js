@@ -59,7 +59,7 @@ test('registry: every guard has a function in its stage module, every function a
   check(guardsJson().guards, 'fixture');
   const real = join(SCRIPTS, 'guards.json');
   if (existsSync(real)) check(JSON.parse(readFileSync(real, 'utf8')).guards, 'guards.json');
-  assert.deepEqual(Object.keys(registry).filter((n) => registry[n].failClosed).sort(), ['done_gate', 'guard_data_protected', 'guard_data_protected_shell', 'ready_gate', 'ready_gate_agents', 'release_guard']);
+  assert.deepEqual(Object.keys(registry).filter((n) => registry[n].failClosed).sort(), ['done_gate', 'guard_data_protected', 'guard_data_protected_shell', 'ready_gate', 'ready_gate_agents', 'ready_gate_shell', 'release_guard']);
   assert.deepEqual(Object.keys(registry).filter((n) => !registry[n].override).sort(), ['guard_data_protected', 'guard_data_protected_shell', 'release_guard']);
 });
 
@@ -344,6 +344,15 @@ test('self_integrity: no Claude Code version is recorded as none, with a warning
   assert.equal(JSON.parse(readFileSync(join(w.data, 'integrity.json'), 'utf8')).claudeVersion, null);
 });
 
+test('fixed_clock: DOVESTAR_NOW set to a number when a session starts is said; unset or not a number, nothing is', () => {
+  const w = world();
+  const fixed = run(w, 'session-start', { source: 'startup' }, { env: { DOVESTAR_NOW: '2000000000' } }).all;
+  assert.match(fixed, /fixed_clock.*clock is fixed at 2000000000 by DOVESTAR_NOW.*unset DOVESTAR_NOW/s);
+  for (const value of ['', 'garbage', '  ', '2026-01-01T00:00:00', 'nan']) {
+    assert.doesNotMatch(run(w, 'session-start', { source: 'startup' }, { env: { DOVESTAR_NOW: value } }).all, /fixed_clock/, `${value}: the hooks read the real clock`);
+  }
+});
+
 test('hooks_wired: a repository with no hooks installed is a finding; one with a hook, or core.hooksPath, is not', () => {
   const w = world();
   assert.match(run(w, 'session-start', { source: 'startup' }).all, /hooks_wired.*not a git repository/s);
@@ -414,8 +423,8 @@ test('compaction: a snapshot file is written, and the summary is told what to ke
 // ---------------------------------------------------------------- prompt: confirmation
 
 test("record_confirmation: only the owner's own message confirms: a lone yes, or the word with no negation", () => {
-  const confirms = ['y', 'Y', 'غ', 'yes', 'Yes', 'نعم', ' yes ', ' y ', 'yes please', 'yes.', 'y please', 'yes please...', 'Yes, thanks!', 'Please yes', 'نعم شكرا', 'yes, Please.', 'y…']; // a polite yes counts (decision 0024)
-  const refuses = ['proceed', 'Please PROCEED now', "don't proceed", 'ok, proceed.', 'YES', 'ok', 'sure', 'no', 'لا', 'نعم نعم', 'yes?', 'yes please, but change the plan', 'yes yes', 'please', 'yes pleased'];
+  const confirms = ['y', 'Y', 'غ', 'yes', 'Yes', 'نعم', ' yes ', ' y ', 'yes please', 'yes.', 'y please', 'yes please...', 'Yes, thanks!', 'Please yes', 'نعم شكرا', 'yes, Please.', 'y…', 'proceed', 'go ahead']; // a polite yes counts (decision 0024), and a bare go-ahead word (0029)
+  const refuses = ['Please PROCEED now', "don't proceed", 'ok, proceed.', 'YES', 'ok', 'sure', 'no', 'لا', 'نعم نعم', 'yes?', 'yes please, but change the plan', 'yes yes', 'please', 'yes pleased'];
   for (const text of confirms) {
     const w = world();
     putPlan(w);
@@ -2608,4 +2617,220 @@ test('repeat_run_reused: changes the tree holds anywhere are seen: a nested repo
   pass(many);
   writeFileSync(join(many.project, 'notes.json'), '2\n');
   assert.equal(bash(many, 'npm test').status, 0, 'a folder that is no repository itself: every file counts, the one repository\'s and the rest');
+});
+
+// Approval (decision 0029): a bare go-ahead word confirms the plan in hand as a bare yes does; the owner's own
+// confirmation of a plan may approve the work that follows it ahead, and the ready gates confirm that work with no
+// question while every criterion holds.
+const GRANTED = 1_000;
+const ahead = (extra = {}) => ({ name: '0.8.0', maxSize: 'L', worst: { agentRuns: 9, checkRuns: 30, rounds: 3, minutes: 480 }, paths: ['src/**'], from: '0.7.0', grantedAt: GRANTED, openAtGrant: [], ...extra });
+const nextPlan = (extra = {}) => ({ state: 'planned', follows: 'delivered', name: '0.8.0', size: 'M', questions: [],
+  estimate: { agentRuns: [2, 3, 4], checkRuns: 10, rounds: 1, minutes: [60, 90, 120], turns: 20 }, ...extra });
+const approvedAhead = (w, entry = ahead(), extra = {}) => mergeState(w, { approvedAhead: [entry], confirmedAt: GRANTED, ...extra });
+const openPoints = (w, text) => seed(w, 'open-points', `${w.session}.md`, text);
+
+test('record_confirmation: a bare go-ahead word confirms a planned plan; with a question or other words it does not', () => {
+  for (const text of ['go ahead', 'Go ahead.', 'proceed', 'start please', 'go', 'GO', 'ابدأ', 'إبدأ', 'موافق', 'approved, thanks!']) {
+    const w = world();
+    putPlan(w, {}, checked());
+    prompt(w, text);
+    assert.equal(readPlan(w).state, 'confirmed', text);
+  }
+  for (const text of ['go ahead?', 'go ahead but wait', "don't go ahead", 'start building 0.7.0 then 0.8.0', 'go go', 'pRoCeEd', 'ok', 'ابدا']) {   // ابدا without the hamza is "never"
+    const w = world();
+    putPlan(w, {}, checked());
+    prompt(w, text);
+    assert.equal(readPlan(w).state, 'planned', text);
+  }
+});
+
+test('approval ahead: the owner\'s yes to a plan that lists work ahead keeps it, tied to that yes, and says so', () => {
+  const w = world();
+  const then = [{ name: '0.8.0', maxSize: 'L', worst: { agentRuns: 9, checkRuns: 30, rounds: 3, minutes: 480 }, paths: ['src/**'] }];
+  putPlan(w, { then, title: '0.7.0' }, checked());
+  openPoints(w, '- [ ] install the plugin\n- [x] done\n');
+  const r = prompt(w, 'yes');
+  const state = readState(w);
+  assert.equal(readPlan(w).state, 'confirmed');
+  assert.equal(state.approvedAhead.length, 1);
+  assert.equal(state.approvedAhead[0].grantedAt, state.confirmedAt, 'tied to this confirmation');
+  assert.equal(state.approvedAhead[0].openAtGrant.length, 1, 'the open points of that moment, as digests');
+  assert.match(r.all, /approves ahead: 0\.8\.0 up to size L, worst case 9 agentRuns, 30 checkRuns, 3 rounds, 480 minutes, within src\/\*\*/);
+  const again = world();
+  putPlan(again, { title: '0.7.0 rewritten' }, checked());
+  approvedAhead(again);
+  prompt(again, 'yes');
+  assert.deepEqual(readState(again).approvedAhead, [], 'a confirmation that approves nothing ahead replaces what came before');
+});
+
+test('approval ahead: the next plan that meets every criterion starts with no question, once, and grants nothing', () => {
+  const w = world();
+  putPlan(w, nextPlan({ then: [{ name: '0.9.0', maxSize: 'L', worst: { agentRuns: 99, checkRuns: 999, rounds: 9, minutes: 9999 }, paths: ['**'] }] }), checked());
+  approvedAhead(w, ahead({ openAtGrant: [] }));
+  openPoints(w, '- [x] all settled\n');
+  const r = write(w, 'src/a/x.js');
+  assert.equal(r.status, 0, r.all);
+  assert.match(r.all, /0\.8\.0 is confirmed by the approval given ahead with 0\.7\.0.*approves nothing ahead of its own/s);
+  assert.equal(readPlan(w).confirmedBy.approvedAhead, '0.7.0');
+  assert.deepEqual(readState(w).approvedAhead, [], 'used up, and a plan confirmed this way grants no approval of its own');
+  const a = world();
+  putPlan(a, nextPlan(), checked());
+  approvedAhead(a);
+  assert.match(agent(a, { subagent_type: 'developer', prompt: GOOD }).all, /confirmed by the approval given ahead/, 'an agent start confirms it too');
+});
+
+test('approval ahead: a criterion that fails keeps the gate shut and names it', () => {
+  const cases = [
+    [nextPlan({ size: 'L' }), ahead({ maxSize: 'M' }), /its size L is larger than the M approved/],
+    [nextPlan({ questions: ['which host?'] }), ahead(), /asks 1 question/],
+    [nextPlan({ questions: undefined }), ahead(), /does not say that it asks nothing/],
+    [nextPlan({ estimate: { agentRuns: [2, 3, 12], checkRuns: 10, rounds: 1, minutes: 60, turns: 20 } }), ahead(), /worst case of 12 agentRuns is past the 9 approved/],
+    [nextPlan({ estimate: { agentRuns: 3, checkRuns: 10, rounds: 1, turns: 20 } }), ahead(), /gives no minutes/],
+    [nextPlan({ follows: 'planned' }), ahead(), /does not follow a delivered one/],
+    [nextPlan({ name: '0.9.0' }), ahead(), /no approval ahead names '0\.9\.0'/],
+    [nextPlan(), ahead({ grantedAt: 999 }), /not granted by the plan that was just delivered/],
+    [nextPlan(), ahead({ paths: ['src/a/**'] }), /touches files outside those approved: src\/b\/\*\*/],
+    [nextPlan(), ahead({ worst: {} }), /malformed, so it approves nothing/],
+    [nextPlan(), ahead({ from: { x: 1 } }), /malformed, so it approves nothing/],
+    [nextPlan(), ahead({ openAtGrant: [{}] }), /malformed, so it approves nothing/],
+    [nextPlan({ housekeeping: [{ where: 'src/a/x.js', finding: 'f', source: 's', reason: 'r', kind: 'standard', route: 'decision' }] }), ahead(), /routes 1 finding\(s\) to the work owner's decision/],
+  ];
+  for (const [given, entry, why] of cases) {
+    const w = world();
+    putPlan(w, given, checked());
+    approvedAhead(w, entry);
+    const r = write(w, 'src/a/x.js');
+    assert.equal(r.status, 2, String(why));
+    assert.match(r.all, why);
+    assert.equal(readPlan(w).state, 'planned', String(why));
+  }
+  const w = world();
+  putPlan(w, nextPlan(), checked());
+  approvedAhead(w);
+  openPoints(w, '- [ ] which host goes second?\n');
+  assert.match(write(w, 'src/a/x.js').all, /1 open point\(s\) raised since the approval/, 'a point raised since then is a question');
+});
+
+test('approval ahead: a plan started on it stays inside the files approved; a stopped call still says it started', () => {
+  const w = world();
+  putPlan(w, nextPlan(), checked());
+  approvedAhead(w, ahead({ paths: ['src/a/**', 'src/b/**'] }));
+  assert.equal(write(w, 'src/a/x.js').status, 0);
+  const outside = write(w, 'lib/evil.js');
+  assert.equal(outside.status, 2, 'outside the approved files, whatever the size');
+  assert.match(outside.all, /lib\/evil\.js is outside the files the work owner approved ahead for this plan \(src\/a\/\*\*, src\/b\/\*\*\)/);
+  assert.equal(write(w, 'src/b/new.js').status, 0, 'inside them, a new file joins as before');
+  const anchored = world();
+  putPlan(anchored, nextPlan(), checked());
+  approvedAhead(anchored, ahead({ paths: ['/src/**'] }));
+  assert.equal(write(anchored, 'src/a/x.js').status, 0, 'an approval anchored at the root reads the same');
+  const a = world();
+  putPlan(a, nextPlan(), checked());
+  approvedAhead(a);
+  const stopped = agent(a, { subagent_type: 'developer', prompt: 'Owner: D1\nbuild it' });
+  assert.equal(stopped.status, 2, 'the brief is incomplete');
+  assert.match(stopped.all, /0\.8\.0 is confirmed by the approval given ahead/, 'the plan started all the same, and the call says so');
+});
+
+test("approval ahead: the owner's bare no takes it back", () => {
+  const w = world();
+  putPlan(w, nextPlan(), checked());
+  approvedAhead(w);
+  assert.match(prompt(w, 'no').all, /takes back the work approved ahead/);
+  assert.deepEqual(readState(w).approvedAhead, []);
+  assert.equal(write(w, 'src/a/x.js').status, 2);
+});
+
+test('approval ahead: then and questions are checked when the plan is written', () => {
+  const w = world();
+  const source = join(w.project, 'plan.json');
+  const tryWrite = (extra) => {
+    writeFileSync(source, JSON.stringify(plan(extra)));
+    return spawnSync('python3', [join(SCRIPTS, 'plan_file.py'), 'write', '--file', planPath(w), '--from', source], { encoding: 'utf8', env: w.vars });
+  };
+  const bad = tryWrite({ then: [{ name: '0.8.0', maxSize: 'XL', worst: { agentRuns: 1 } }] });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /then\[0\]\.maxSize must be one of XS, S, M, L/);
+  assert.match(bad.stderr, /then\[0\]\.worst must give a whole number for each of agentRuns, checkRuns, rounds, minutes/);
+  assert.match(bad.stderr, /then\[0\]\.paths must list the files it may touch/);
+  const good = { maxSize: 'L', worst: { agentRuns: 1, checkRuns: 1, rounds: 1, minutes: 1 }, paths: ['src/**'] };
+  assert.match(tryWrite({ then: [{ name: '0.8.0', ...good }, { name: '0.9.0', ...good }] }).stderr, /then names one piece of work/, 'only the next plan');
+  assert.match(tryWrite({ questions: 'none' }).stderr, /questions must be a list/, 'with no then too');
+});
+
+// The write gates for command lines and for paths through links (decision 0029): a file in the project that a command
+// writes waits for the plan as an edit does, and a plan started on approval ahead keeps to the files approved there too.
+test('ready_gate_shell: a command that writes a project file waits for the plan; a free place does not', () => {
+  const w = world();
+  putPlan(w, {}, checked());
+  for (const command of ['echo x > src/a/x.js', 'printf x | tee src/a/x.js', "sed -i 's/a/b/' src/a/x.js", 'cp /tmp/x src/a/x.js', 'touch src/a/new.js']) {
+    const r = bash(w, command);
+    assert.equal(r.status, 2, command);
+    assert.match(r.all, /ready_gate_shell.*this command writes src\/a\/(x|new)\.js before the work is ready/s, command);
+  }
+  for (const command of ['echo x > /tmp/scratch.txt', 'echo x > "/tmp/quoted.txt"', 'ls src > /dev/null', 'cat src/a/x.js', 'grep -n x src']) {
+    assert.doesNotMatch(bash(w, command).all, /ready_gate_shell/, command);
+  }
+  const c = world();
+  putPlan(c, { state: 'confirmed' }, checked());
+  assert.equal(bash(c, 'echo x > src/a/x.js').status, 0, 'a confirmed plan writes');
+  assert.match(bash(world(), 'touch src/a/x.js').all, /writes src\/a\/x\.js before the work is ready: there is no plan file/, 'no plan at all');
+  for (const command of ['rm -rf .', 'cp /tmp/a .', 'sed -Ei s/a/b/ src/a/x.js', 'sed -ni s/a/b/p src/a/x.js', 'sed --in-place=.bak s/a/b/ src/a/x.js', "touch '\\/tmp/evil'", 'touch /tmp/$D/x', 'echo x > /tmp/$(printf x)']) {
+    assert.equal(bash(w, command).status, 2, command);
+  }
+  const escape = `echo x > "/tmp/a ../..${w.project}/src/a/x.js"`;
+  assert.match(bash(w, escape).all, /a name that can't be read whole/, 'a quoted name cut at a space is judged as a project file');
+});
+
+test('ready_gate_shell: a plan started on approval ahead writes only inside the files approved', () => {
+  const w = world();
+  putPlan(w, nextPlan(), checked());
+  approvedAhead(w, ahead({ paths: ['src/a/**', 'src/b/**'] }));
+  const inside = bash(w, 'echo x > src/a/x.js');
+  assert.equal(inside.status, 0, inside.all);
+  assert.match(inside.all, /0\.8\.0 is confirmed by the approval given ahead/);
+  const outside = bash(w, 'echo x > lib/evil.js');
+  assert.equal(outside.status, 2);
+  assert.match(outside.all, /this command writes lib\/evil\.js, outside the files the work owner approved ahead/);
+  const sub = world();
+  putPlan(sub, nextPlan(), checked());
+  approvedAhead(sub, ahead({ paths: ['src/**'] }));
+  mkdirSync(join(sub.project, 'src'), { recursive: true });
+  const fromSrc = (command) => run(sub, 'shell', { tool_name: 'Bash', tool_input: { command }, cwd: join(sub.project, 'src') });
+  assert.equal(fromSrc('echo x > a/x.js').status, 0, 'a path read once from the call\'s folder: src/a/x.js');
+  for (const command of ['echo x > ../lib/evil.js', 'touch ../lib/evil.js', 'cp /tmp/x ../package.json']) {
+    assert.match(fromSrc(command).all, /this command writes (lib\/evil\.js|package\.json), outside the files/, command);
+  }
+  assert.equal(bash(sub, 'echo x > "src/a/x.js"').status, 0, 'a quoted target is read without its quotes');
+  assert.match(bash(sub, 'echo x > "src/a ../../lib/evil.js"').all, /outside the files the work owner approved ahead/, 'a name that climbs after a space');
+  const dotted = world();
+  putPlan(dotted, nextPlan(), checked());
+  approvedAhead(dotted, ahead({ paths: ['./src/**'] }));
+  openPoints(dotted, '- [x] settled\n');
+  assert.equal(write(dotted, 'src/a/x.js').status, 0, 'an approval written with ./ reads the same for a plain file');
+});
+
+test('a path through a symbolic link is judged where it leads', () => {
+  const w = world();
+  putPlan(w, nextPlan(), checked());
+  approvedAhead(w, ahead({ paths: ['src/**'] }));
+  mkdirSync(join(w.project, 'lib'), { recursive: true });
+  mkdirSync(join(w.project, 'src', 'a'), { recursive: true });
+  symlinkSync(join(w.project, 'lib'), join(w.project, 'src', 'link'));
+  const outsideRoot = mkdtempSync(join(tmpdir(), 'dv-link-'));
+  symlinkSync(join(w.project, 'lib'), join(outsideRoot, 'lib'));
+  try {
+    assert.equal(write(w, 'src/a/x.js').status, 0);
+    assert.match(write(w, 'src/link/evil.js').all, /: lib\/evil\.js is outside the files the work owner approved ahead/, 'a link inside the project');
+    const writeAt = (world, file) => run(world, 'write', { tool_name: 'Write', tool_input: { file_path: file, content: 'x' } });
+    assert.match(writeAt(w, join(outsideRoot, 'lib', 'evil.js')).all, /: lib\/evil\.js is outside the files the work owner approved ahead/, 'a link from outside into the project');
+    const u = world();
+    putPlan(u, {}, checked());
+    const linkIn = mkdtempSync(join(tmpdir(), 'dv-link-'));
+    mkdirSync(join(u.project, 'src', 'a'), { recursive: true });
+    symlinkSync(join(u.project, 'src'), join(linkIn, 'src'));
+    assert.match(writeAt(u, join(linkIn, 'src', 'a', 'x.js')).all, /writing src\/a\/x\.js before the work is ready/, 'an unconfirmed plan, through a link from outside');
+  } finally {
+    rmSync(outsideRoot, { recursive: true, force: true });
+  }
 });

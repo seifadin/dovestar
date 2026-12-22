@@ -1,8 +1,7 @@
 ---
 name: run
 description: >
-  This skill should be used after the user confirms a Dovestar plan with a bare yes (the ladder's
-  Limits name the words), or when the user asks to "run the team" or "start the sprint". It runs the
+  This skill should be used after the user confirms a Dovestar plan (the ladder's Limits say how), or when the user asks to "run the team" or "start the sprint". It runs the
   confirmed team, enforces the limits, forces the final audit and delivers the work the way the
   project profile says.
 ---

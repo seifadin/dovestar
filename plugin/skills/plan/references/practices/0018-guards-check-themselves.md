@@ -12,6 +12,7 @@
 - **Enforced by:** guard_data_protected (write, block)
 - **Enforced by:** guard_data_protected_shell (shell, block)
 - **Enforced by:** self_integrity (session-start, warn)
+- **Enforced by:** fixed_clock (session-start, warn)
 
 ## Practice
 

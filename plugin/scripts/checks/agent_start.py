@@ -5,7 +5,7 @@ import estimates
 from hook_support import base_role
 
 from checks import check
-from checks.write import not_ready, start_building
+from checks.write import ahead_note, not_ready, start_building
 
 ABSOLUTE_PATH = re.compile(r"(?<![\w./-])(?:/[\w.@+-]+){2,}|(?<![\w])[A-Za-z]:[\\/][\w.\\/-]+")
 
@@ -28,7 +28,7 @@ def ready_gate_agents(ctx):
     if found:
         return {"finding": f"starting an agent before the work is ready: {found['finding']}", "fix": found["fix"]}
     ctx.after_allow.append(lambda: start_building(ctx))
-    return None
+    return ahead_note(ctx)
 
 
 @check()

@@ -177,6 +177,24 @@
   "Yes",
   "نعم"
  ],
+ "goAhead": [
+  "go",
+  "Go",
+  "GO",
+  "go ahead",
+  "Go ahead",
+  "GO AHEAD",
+  "proceed",
+  "Proceed",
+  "start",
+  "Start",
+  "approved",
+  "Approved",
+  "ابدأ",
+  "إبدأ",
+  "تفضل",
+  "موافق"
+ ],
  "courtesyWords": [
   "please",
   "pls",
@@ -273,7 +291,9 @@
   "push",
   "branch",
   "init",
-  "clone"
+  "clone",
+  "commit-tree",
+  "update-ref"
  ],
  "installCommands": [
   "install",
@@ -338,6 +358,7 @@
  "denyFromStart": [
   "secrets_in_write",
   "ready_gate",
+  "ready_gate_shell",
   "ready_gate_agents",
   "guards_not_loosened",
   "brief_6w1h",
@@ -404,6 +425,7 @@
  },
  "readyChecks": [
   "ready_gate",
+  "ready_gate_shell",
   "ready_gate_agents"
  ],
  "dataKeptByShell": [

@@ -273,6 +273,11 @@
         "mode": "block"
       },
       {
+        "check": "ready_gate_shell",
+        "stage": "shell",
+        "mode": "block"
+      },
+      {
         "check": "ready_gate_agents",
         "stage": "agent-start",
         "mode": "block"
@@ -440,6 +445,11 @@
       },
       {
         "check": "self_integrity",
+        "stage": "session-start",
+        "mode": "warn"
+      },
+      {
+        "check": "fixed_clock",
         "stage": "session-start",
         "mode": "warn"
       }

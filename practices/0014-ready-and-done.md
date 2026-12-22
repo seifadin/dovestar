@@ -8,6 +8,7 @@
 - **Applies where:** the project's own rules, the conversation, and the work's open-points list
 - **Status:** Accepted
 - **Enforced by:** ready_gate (write, block)
+- **Enforced by:** ready_gate_shell (shell, block)
 - **Enforced by:** ready_gate_agents (agent-start, block)
 - **Enforced by:** done_gate (delivery, block)
 - **Enforced by:** misses_logged (delivery, block)

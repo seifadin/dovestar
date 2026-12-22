@@ -45,6 +45,21 @@ DEFAULT = {
 }
 
 
+# What one plan counts (agent runs, check runs, rounds, passes, misses, the review's times, the hooks' timings): a
+# plan that follows a delivered one starts them again.
+PLAN_COUNTS = ("agentStarts", "agentRuns", "checkRuns", "roleRuns", "rehearsalRuns", "pastTop", "rounds", "passed",
+               "passedFiles", "misses", "lastEditAt", "reviewedAt", "comparedAt", "timings")
+
+
+def start_plan_counts(state):
+    """Start a new plan's counts, keeping the last plan's in previousPlan (a plan that follows a delivered one)."""
+    start = fresh()
+    state["previousPlan"] = {key: state.get(key, start[key]) for key in PLAN_COUNTS}
+    for key in PLAN_COUNTS:
+        state[key] = start[key]
+    state["startedAt"] = None
+
+
 class NotAState(ValueError):
     def __init__(self, path):
         super().__init__(f"{path} does not hold a JSON object")

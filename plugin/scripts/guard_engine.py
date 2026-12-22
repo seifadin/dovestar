@@ -217,6 +217,8 @@ def save_quietly(writer, label, warnings):
         writer()
     except OSError as error:
         warnings.append(f"the {label} could not be saved ({error.__class__.__name__}); what this call learned is lost.")
+        return False
+    return True
 
 
 def make_context(entry, event, plan, state, started):
@@ -270,10 +272,19 @@ def execute(entry, event, warnings):
                 later()
             bookkeep(ctx)
         warnings += [ctx.cache[k] for k in ("handover_error", "audit_error") if k in ctx.cache]
+        used = ctx.cache.get("approvedAheadUsed")
+        if used and (denial or not ctx.cache.get("approvedAheadShown")):   # started, though this call is stopped or
+            warnings.append(used)                                            # its gate gave a finding
         warnings += [f"Dovestar delivery: {n}" for n in ctx.cache.get("handover_notes", [])]
         guard_state.record_time(state, stage, round((time.perf_counter() - started) * 1000))
-        save_quietly(lambda: guard_state.save(state_path, state), "state file", warnings)
-        if ctx.plan_dirty:
+        saved = save_quietly(lambda: guard_state.save(state_path, state), "state file", warnings)
+        if used and not saved:   # the approval is spent in the state first: unsaved, nothing started
+            notes[:] = [n for n in notes if used not in n]
+            warnings[:] = [w for w in warnings if w != used]
+            warnings.append("Dovestar: this call went ahead on the approval given ahead, but the state file could "
+                            "not be saved, so the plan is not recorded as started: it stays planned, and the next "
+                            "call tries again.")
+        if ctx.plan_dirty and (saved or not used):
             save_quietly(lambda: plan_file.save(plan_path, ctx.plan), "plan file", warnings)
     return denial, notes, warnings
 

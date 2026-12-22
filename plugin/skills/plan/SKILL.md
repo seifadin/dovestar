@@ -47,6 +47,7 @@ Present the plan, answering 6W1H (card 0016), in this order:
 8. **Practices:** the cards that apply, and any the project doesn't follow yet (adopting one is the user's call).
 9. **Estimate:** rough time and usage: agent runs, check runs, rounds and minutes, each a whole number or three points, best, likely and worst (ladder, Allowance), with one find, fix and re-check round for any high-risk part; at which levels (and their models from the profile), and why each is worth its cost (rule 4); and the range `plan_file.py score` prints, from the project's past sprints of the same size (ladder, Budget rule).
 10. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).
+11. **Approved ahead:** only when the user asked for work to follow this plan: the plan's `then` entry, in full, so his answer covers what he sees.
 
 ## 5. Record the plan
 
@@ -57,6 +58,6 @@ Record it, then present it:
 3. Then take the snapshot of the settings and the plan's range: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --project <the project's folder>`.
 4. Run `plan_file.py score --file <plan file>` and show its result in the Estimate (ladder, Allowance).
 
-Then stop. Start nothing until the user confirms the plan, including the team. Confirmation is the user's own bare yes (ladder, Limits that always hold), recorded by the hook; never record it yourself, and a background agent's notification never confirms. If the answers change the scope or size, write and present the revised plan and stop again.
+Then stop. Start nothing until the user confirms the plan, including the team. Confirmation is the user's own, as the ladder's Limits that always hold say, recorded by the hook; never record it yourself, and a background agent's notification never confirms. When he asks for work to follow this plan, list it in the plan's `then` (ladder, Limits that always hold) and present it as item 11. When the next plan is written under that approval, give it that `name` and its `questions` list (empty when it asks nothing), present it, and begin: the first write or agent start confirms it and says so, or names the criterion that fails, and then stop for his yes. If the answers change the scope or size, write and present the revised plan and stop again.
 
 After confirmation, continue with the `run` skill.

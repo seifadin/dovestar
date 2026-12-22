@@ -13,7 +13,7 @@
 
 A rule a check can enforce is enforced by a check, not left to recall. Each safeguard is planned once, in one place, with no overlap or bottleneck: one guard per risk, at the earliest point it can be caught. It catches its case before the action runs, blocks it, and reports what it found, with a suggested fix where it has one. A rule no check can enforce stays text, and says so.
 
-A guard that blocks asks the human first: it shows what it caught and its fix as a question with a default of no, and lets the action through once only when the human's own next message says yes. The guard reads that message, so the assistant can't answer for the human. The same holds for the human's confirmation of a plan: it is the human's own bare yes (the message is only a yes word the plugin's defaults list, with at most courtesy words and plain punctuation around it), recorded by a hook, never taken from the assistant's reading.
+A guard that blocks asks the human first: it shows what it caught and its fix as a question with a default of no, and lets the action through once only when the human's own next message says yes. The guard reads that message, so the assistant can't answer for the human. The same holds for the human's confirmation of a plan: it comes from the human's own message, in the words and limits the ladder's Limits name, recorded by a hook, never taken from the assistant's reading.
 
 ## Why
 

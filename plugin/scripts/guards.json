@@ -33,6 +33,16 @@
       "matcher": "startup|resume|clear|compact|fork"
     },
     {
+      "check": "fixed_clock",
+      "card": "0018",
+      "file": "0018-guards-check-themselves.md",
+      "priority": "Core",
+      "stage": "session-start",
+      "mode": "warn",
+      "event": "SessionStart",
+      "matcher": "startup|resume|clear|compact|fork"
+    },
+    {
       "check": "self_integrity",
       "card": "0018",
       "file": "0018-guards-check-themselves.md",
@@ -176,6 +186,16 @@
       "check": "pipes_hide_output",
       "card": "0012",
       "file": "0012-read-the-whole-output.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash"
+    },
+    {
+      "check": "ready_gate_shell",
+      "card": "0014",
+      "file": "0014-ready-and-done.md",
       "priority": "Core",
       "stage": "shell",
       "mode": "block",

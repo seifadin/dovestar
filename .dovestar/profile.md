@@ -10,7 +10,7 @@ Only the settings Dovestar can't detect in this repository (decision 0025): ever
 
 - `practices/**`: `node scripts/records.js --check`, `node --test tests/records.test.js`
 - `scripts/records.js`: `node scripts/records.js --check`, `node --test tests/records.test.js`
-- `plugin/scripts/**`: `node --test tests/guards.test.js tests/hooks.test.js tests/shell.test.js tests/release-guard.test.js tests/audit.test.js tests/plan-file.test.js tests/check-selector.test.js tests/context-cost.test.js`, `bash scripts/check-style.sh`
+- `plugin/scripts/**`: `node --test tests/guards.test.js tests/hooks.test.js tests/shell.test.js tests/release-guard.test.js tests/audit.test.js tests/plan-file.test.js tests/check-selector.test.js tests/context-cost.test.js tests/project-facts.test.js tests/hook-estimates.test.js`, `bash scripts/check-style.sh`
 - `plugin/skills/**`: `node --test tests/plugin.test.js tests/model-levels.test.js`
 - `plugin/agents/**`: `node --test tests/plugin.test.js tests/model-levels.test.js`
 - `tests/*.test.js`: `node --test {files}`

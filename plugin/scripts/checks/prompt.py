@@ -2,10 +2,11 @@
 import os
 import re
 
+import approval
 import guard_state
 import plan_file
 from guard_context import words_in
-from hook_support import now, record_error
+from hook_support import record_error
 from open_points import folder, open_points, path_for
 from prompt_reminder import reminder
 
@@ -38,11 +39,6 @@ def prompt_text(ctx):
 # (attributes allowed) to its closing tag. It is the app's, not his words, so a bare yes is judged without it; an
 # unclosed tag is left in.
 APP_NOTE = re.compile(r"<system-reminder(?:\s[^>]*)?>.*?</system-reminder\s*>", re.DOTALL)
-# What one plan counts (agent runs, check runs, rounds, passes, misses, the review's times, the hooks' timings): a
-# plan that follows a delivered one starts them again.
-PLAN_COUNTS = ("agentStarts", "agentRuns", "checkRuns", "roleRuns", "rehearsalRuns", "pastTop", "rounds", "passed",
-               "passedFiles",
-               "misses", "lastEditAt", "reviewedAt", "comparedAt", "timings")
 
 
 def own_words(ctx):
@@ -60,26 +56,35 @@ def is_notification(ctx):
     return any(line.startswith(marker) for line in lines for marker in ctx.defaults.get("notificationMarkers", []))
 
 
-POLITE_MARKS = ".,!…،؛ \t\n"   # what may sit around a yes; a question mark may not (a question is no yes)
-
-
 def is_yes(ctx):
     """A bare yes (an entry of defaults "yes"), alone or with only courtesy words (defaults "courtesyWords", any
-    case) and plain punctuation around it: "yes please", "y, thanks!". Anything else, a second yes included, is
-    not a yes."""
-    text = normal(own_words(ctx))
-    for word in sorted(ctx.defaults.get("courtesyWords", []), key=len, reverse=True):
-        text = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)", " ", text, flags=re.IGNORECASE)
-    return text.strip(POLITE_MARKS) in ctx.defaults.get("yes", [])
+    case) and plain punctuation around it: "yes please", "y, thanks!" (approval.bare). Anything else, a second yes
+    included, is not a yes."""
+    return approval.bare(normal(own_words(ctx)), ctx.defaults.get("yes", []), ctx.defaults.get("courtesyWords", []))
+
+
+def is_go_ahead(ctx):
+    """A bare go-ahead word (defaults "goAhead"), by the same rule as a yes: it confirms a plan, never a y/N
+    question."""
+    return approval.bare(normal(own_words(ctx)), ctx.defaults.get("goAhead", []), ctx.defaults.get("courtesyWords", []))
+
+
+def open_lines(ctx):
+    """The chat's open points, or None when the list can't be read (then nothing is approved ahead)."""
+    try:
+        return open_points(ctx.session) if ctx.session else []
+    except OSError:
+        return None
 
 
 @check()
 def record_confirmation(ctx):
     """The work owner's own message confirms a planned plan: a bare yes (an entry of defaults "yes", with at most
-    courtesy words; see is_yes) when no question is pending, or when the pending question is the ready gate's (that
-    yes answers it by confirming the plan, and drops it); or, where the data lists any, a message with a
-    confirmation word and none of the negations (none by default). A background notification never confirms.
-    Nothing else sets "confirmed"."""
+    courtesy words; see is_yes) or a bare go-ahead word (defaults "goAhead", approval.bare) when no question is
+    pending, or when the pending question is the ready gate's (that yes answers it by confirming the plan, and drops
+    it); or, where the data lists any, a message with a confirmation word and none of the negations (none by
+    default). A background notification never confirms. Besides this, only the ready gates confirm, by the approval
+    he gave ahead (approval.confirm_ahead, decision 0029)."""
     plan = ctx.plan
     if not plan or plan.get("state") != "planned" or is_notification(ctx):
         return None
@@ -88,21 +93,16 @@ def record_confirmation(ctx):
     pending = ctx.state.get("pending")
     asked_ready = not pending or pending.get("check") in ctx.defaults.get("readyChecks", [])
     worded = words_in(text, settings.get("words", [])) and not words_in(text, settings.get("negations", []))
-    if not ((is_yes(ctx) and asked_ready) or worded):
+    if not (((is_yes(ctx) or is_go_ahead(ctx)) and asked_ready) or worded):
         return None
-    plan_file.record_confirmation(plan, ctx.event.get("prompt_id"))
-    if plan.pop("follows", None):   # new work, not a rewrite of work in hand: its own counts, once
-        start = guard_state.fresh()
-        ctx.state["previousPlan"] = {key: ctx.state.get(key, start[key]) for key in PLAN_COUNTS}
-        for key in PLAN_COUNTS:
-            ctx.state[key] = start[key]
-        ctx.state["startedAt"] = None
-    ctx.state["pastTop"] = {}   # a yes to go past the top was for the plan as it was; a confirmed rewrite starts again
-    ctx.state["confirmedAt"] = now()
-    ctx.state["startedAt"] = ctx.state.get("startedAt") or ctx.state["confirmedAt"]   # the sprint's first yes
+    # An unreadable list is taken as empty: any point open later then counts as new, so nothing starts unasked.
+    ahead = approval.confirm(ctx, ctx.event.get("prompt_id"), open_lines(ctx) or ())
     if asked_ready:
         ctx.state["pending"] = None
-    ctx.plan_dirty = True
+    if ahead:
+        return {"note": "Dovestar: the plan is recorded as confirmed by the work owner's message, and with it the work "
+                        f"it approves ahead: {approval.describe(ahead)}. Each starts with no question if it follows "
+                        "this delivered work, asks nothing and stays within those limits."}
     return {"note": "Dovestar: the plan is recorded as confirmed by the work owner's message."}
 
 
@@ -115,9 +115,15 @@ def record_yes_no(ctx):
     if is_notification(ctx):
         return None
     ctx.state["passes"] = []
+    withdrawn = None
+    if ctx.state.get("approvedAhead") and approval.bare(normal(own_words(ctx)), ctx.defaults.get("no", []),
+                                                         ctx.defaults.get("courtesyWords", [])):
+        ctx.state["approvedAhead"] = []   # his bare no takes back what he approved ahead (decision 0029)
+        withdrawn = {"note": "Dovestar: the user's no takes back the work approved ahead: the next plan waits for "
+                             "his yes."}
     pending = ctx.state.get("pending")
     if not pending:
-        return None
+        return withdrawn
     ctx.state["pending"] = None
     if is_yes(ctx):
         ctx.state["passes"].append({"check": pending["check"], "key": pending["key"]})

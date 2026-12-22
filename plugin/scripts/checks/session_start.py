@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from guard_context import guards_path
-from hook_support import data_folder, read_json, write_json
+from hook_support import data_folder, fixed_time, read_json, write_json
 from project_facts import git_hooks_installed
 
 from checks import check, everything
@@ -22,7 +22,7 @@ DEFAULTS_KEYS = ("allowance", "hookShare", "hookShareMinSeconds", "yes", "confir
                  "installCommands", "packageManagers", "recordsGlobs", "auditLabels", "auditTimeoutSeconds",
                  "auditMinSeconds", "quietWarningPatterns", "stageSeconds", "stageMarginSeconds",
                  "fingerprintFileLimit", "blockFromStart", "no", "notificationMarkers",
-                 "readyChecks", "readOnlyCommands", "commandAliases", "dataKeptByShell",
+                 "readyChecks", "readOnlyCommands", "goAhead", "commandAliases", "dataKeptByShell",
                  "parentDestroyingCommands", "pipeFedCommands", "textCommands")
 
 
@@ -134,6 +134,22 @@ def self_integrity(ctx):
         return None
     return ctx.warn_only("the guards' self-check found: " + "; ".join(warnings) + ".",
                          "fix what it names, then start a new session so it runs again")
+
+
+@check()
+def fixed_clock(ctx):
+    """The hooks' clock is fixed by DOVESTAR_NOW (hook_support.now): meant for tests, where it makes timings exact.
+    In real use every stored time is the same, so the stall rule, the sprint's minutes and the review guards (which
+    then block, comparing with >) stop measuring anything. No standard signal tells a test run from real use, so the
+    value is still honoured and the session is told (the guards say when they can't do their job)."""
+    fixed = fixed_time()
+    if fixed is None:   # unset, or not a number: the hooks read the real clock
+        return None
+    return {"finding": f"the hooks' clock is fixed at {fixed:.0f} by DOVESTAR_NOW, a setting for tests: every time "
+                       "the guards store is the same, so the stall rule and the sprint's minutes don't measure, and "
+                       "the review guards block.",
+            "fix": "unset DOVESTAR_NOW in the environment Claude Code starts with (its settings' env, or the launching "
+                   "shell), then start a new session"}
 
 
 @check()

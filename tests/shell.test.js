@@ -189,7 +189,7 @@ def simple_commands(command, cwd=None):
   assert.match(d.stderr, /RuntimeError.*errors\.log/s);
   const log = readFileSync(join(data, 'errors.log'), 'utf8');
   assert.match(log, /planted failure/);
-  assert.match(log, /guard shell release_guard/);
+  assert.match(log, /guard shell (release_guard|ready_gate_shell)/);   // the first fail-closed check the failure reaches
   assert.match(log, /guard delivery/);
   writeFileSync(join(data, 'errors.log'), '\n=== old report\nx\n'.repeat(5000));   // past the cap
   gate('ls', { scripts: broken, env });

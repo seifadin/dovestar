@@ -8,6 +8,7 @@ oldest reports are dropped first.
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -31,11 +32,17 @@ def now():
     The variable is read from the hooks' own environment: an agent's shell command can't set it, but the
     environment Claude Code starts with (its settings' env, the launching shell) can. The review guards compare
     with > so that a fixed clock, which gives an edit and a later review the same time, blocks instead of passing."""
-    fixed = os.environ.get("DOVESTAR_NOW", "")
+    fixed = fixed_time()
+    return time.time() if fixed is None else fixed
+
+
+def fixed_time():
+    """The time DOVESTAR_NOW fixes, in seconds, or None when it is unset or not a number (then the clock is real)."""
     try:
-        return float(fixed) if fixed else time.time()
+        value = float(os.environ.get("DOVESTAR_NOW", "").strip() or "nan")
     except ValueError:
-        return time.time()
+        return None
+    return value if math.isfinite(value) else None   # nan or infinite: none
 
 
 def data_folder():

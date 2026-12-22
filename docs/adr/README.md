@@ -33,3 +33,5 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0025 | [No Dovestar files in a project](0025-no-files-in-a-project.md) | plugin | 2026-12-19 | Accepted |
 | 0026 | [Estimates from the project's own history](0026-estimates-from-the-projects-own-history.md) | plugin | 2026-12-19 | Accepted |
 | 0027 | [Deviations decided by rule](0027-deviations-decided-by-rule.md) | plugin | 2026-12-19 | Accepted |
+| 0028 | [Test selection as ports and adapters](0028-test-selection-as-ports-and-adapters.md) | plugin | 2026-12-22 | Accepted |
+| 0029 | [Approval ahead and go-ahead words](0029-approval-ahead-and-go-ahead-words.md) | plugin | 2026-12-22 | Accepted |

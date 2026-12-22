@@ -163,11 +163,17 @@ class Ctx:
 
     # ----- paths
     def relpath(self, path):
-        """The project-relative path of a file inside the project, or None when it is outside."""
+        """The project-relative path of a file inside the project, or None when it is outside. A path through a
+        symbolic link is read where the link leads (the file the write changes): a link inside the project to
+        another folder of it names that folder's file, and a link from outside into the project names the
+        project's file."""
         if not isinstance(path, str) or not path:
             return None
         absolute = os.path.normpath(path if os.path.isabs(path) else os.path.join(self.cwd or self.project_dir, path))
         root = os.path.normpath(self.project_dir)
+        real, real_root = os.path.realpath(absolute), os.path.realpath(root)
+        if real != real_root and real.startswith(real_root + os.sep):
+            return os.path.relpath(real, real_root).replace(os.sep, "/")
         if absolute == root or not absolute.startswith(root + os.sep):
             return None
         return os.path.relpath(absolute, root).replace(os.sep, "/")

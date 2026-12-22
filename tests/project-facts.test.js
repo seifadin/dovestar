@@ -147,3 +147,29 @@ test('detect: python, make and markdown keep their rules beside packages; loose 
   const md = project({ '.markdownlint-cli2.jsonc': '{}', 'a.md': '' });
   assert.deepEqual(run('project_facts.py', md).fullCommands, ['npx markdownlint-cli2'], 'a markdownlint-cli2 config names its files: it joins the full set');
 });
+
+// The selection port's providers (decision 0028): a project's own affected-tests tool, where it tracks what a change
+// affects itself.
+test('detect: pytest-testmon declared narrows pytest on a change; Bazel with test rules runs its own graph', () => {
+  const py = '[tool.pytest.ini_options]\naddopts = "-q"\n';
+  const withTestmon = run('project_facts.py', project({ 'pyproject.toml': `${py}[project]\ndependencies = ["pytest-testmon>=2"]\n`, 'a.py': '' }));
+  assert.deepEqual(withTestmon.commandsByPath[0], { paths: ['/pyproject.toml', '**/conftest.py'], commands: ['python3 -m pytest'] }, "pytest's own settings and conftest: every test");
+  assert.deepEqual(withTestmon.commandsByPath[1], { paths: ['**/*.py'], commands: ['python3 -m pytest --testmon'] });
+  assert.deepEqual(withTestmon.fullCommands, ['python3 -m pytest'], 'the whole set runs every test');
+  for (const [name, text] of [['requirements-dev.txt', 'pytest\npytest-testmon==2.1\n'], ['requirements.txt', 'pytest_testmon\n']]) {
+    const f = run('project_facts.py', project({ 'pyproject.toml': py, [name]: text, 'a.py': '' }));
+    assert.deepEqual(f.commandsByPath[1].commands, ['python3 -m pytest --testmon'], text);
+  }
+  for (const text of ['pytest-testmonitor\n', '# pytest-testmon removed: flaky\npytest\n']) {
+    const f = run('project_facts.py', project({ 'pyproject.toml': py, 'requirements.txt': text, 'a.py': '' }));
+    assert.deepEqual(f.commandsByPath[0].commands, ['python3 -m pytest'], `${text}: not testmon`);
+  }
+  const bazel = run('project_facts.py', project({ 'MODULE.bazel': 'module(name = "x")\n', 'src/BUILD': 'py_test(name = "t", srcs = ["t.py"])\n' }));
+  assert.deepEqual(bazel.fullCommands, ['bazel test //...']);
+  assert.deepEqual(bazel.commandsByPath, [{ paths: ['**'], commands: ['bazel test //...'] }]);
+  assert.equal(bazel.factSources['bazel test //...'], 'MODULE.bazel');
+  const noTests = run('project_facts.py', project({ 'MODULE.bazel': '', 'src/BUILD': 'py_library(name = "l")\n# py_test(name = "old")\n' }));
+  assert.deepEqual(noTests.fullCommands, [], 'no test rule: bazel test would exit 4, so nothing is added');
+  const checked = run('project_facts.py', project({ 'MODULE.bazel': '', 'src/BUILD.bazel': 'go_test(name = "t")\n', 'package.json': JSON.stringify({ scripts: { check: 'make all' } }) }));
+  assert.deepEqual(checked.fullCommands, ['npm run check'], 'a root check script is the whole set');
+});

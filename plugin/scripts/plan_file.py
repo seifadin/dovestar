@@ -17,8 +17,8 @@ Skills call only this script:
                                              built-in row), with each three-point estimate's PERT mean
   python3 plan_file.py fit      --file F     the size the ladder gives the plan's scores
 
-Exit 0, or 2 with the reason on stderr. "confirmed" is never set here: only the prompt hook sets it,
-from the work owner's own message (record_confirmation).
+Exit 0, or 2 with the reason on stderr. "confirmed" is never set here: only the hooks set it, from the
+work owner's own message (record_confirmation) or his approval ahead at a ready gate (approval.py, decision 0029).
 """
 import json
 import os
@@ -134,6 +134,37 @@ def housekeeping_problems(plan):
     return problems_found
 
 
+def ahead_problems(plan):
+    """What is wrong with a plan's `then` list (the work it approves ahead, decision 0029), as plain sentences (none
+    when it is fine or absent): each entry a name, the largest size, a whole number for each count of the worst case,
+    and the files it may touch (globs, as a part lists them)."""
+    given = plan.get("then")
+    if given is None:
+        return []
+    if not isinstance(given, list):
+        return ["then must be a list of the work approved ahead"]
+    if len(given) > 1:
+        return ["then names one piece of work: only the plan that follows this one can start on its approval"]
+    found, names = [], set()
+    for i, item in enumerate(given):
+        label = f"then[{i}]"
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
+            found.append(f"{label} needs a name")
+            continue
+        if item["name"].strip() in names:
+            found.append(f"{label} repeats the name {item['name'].strip()!r}")
+        names.add(item["name"].strip())
+        if item.get("maxSize") not in SIZES:
+            found.append(f"{label}.maxSize must be one of {', '.join(SIZES)}")
+        worst = item.get("worst")
+        if not isinstance(worst, dict) or any(not whole(worst.get(k)) for k in ESTIMATE_COUNTS):
+            found.append(f"{label}.worst must give a whole number for each of {', '.join(ESTIMATE_COUNTS)}")
+        paths = item.get("paths")
+        if not isinstance(paths, list) or not paths or any(not isinstance(p, str) or not p.strip() for p in paths):
+            found.append(f"{label}.paths must list the files it may touch (globs, as a part lists them)")
+    return found
+
+
 def in_plan(plan, where):
     """Whether a finding's place is in the plan: a file (with or without a :line), or a folder whose files the plan
     holds."""
@@ -220,7 +251,18 @@ def problems(plan):
         found.append("mainModel must be the main session's model ID, as text")
     if "profile" in plan and not isinstance(plan["profile"], dict):
         found.append("profile must be an object")
-    return found + estimate_problems(plan) + housekeeping_problems(plan)
+    return found + named_problems(plan) + estimate_problems(plan) + housekeeping_problems(plan) + ahead_problems(plan)
+
+
+def named_problems(plan):
+    """A plan's name and questions, read by approval ahead (decision 0029): text, when present."""
+    found = []
+    if "questions" in plan and not (isinstance(plan["questions"], list) and
+                                    all(isinstance(q, str) and q.strip() for q in plan["questions"])):
+        found.append("questions must be a list of the plan's questions as text (empty when it asks nothing)")
+    if "name" in plan and not (isinstance(plan["name"], str) and plan["name"].strip()):
+        found.append("name must be text: the name an approval ahead gave this work")
+    return found
 
 
 def load(path):
@@ -280,7 +322,8 @@ def widened(plan, owner, rel):
 
 
 def record_confirmation(plan, prompt_id):
-    """Mark a planned plan confirmed by the work owner's own message (only the prompt hook calls this); from now
+    """Mark a planned plan confirmed by the work owner's own message (only the hooks call this, through
+    approval.confirm); from now
     on it is work in hand, through rewrites and snapshots, until it is delivered."""
     plan["state"] = "confirmed"
     plan["inHand"] = True

@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 
+import approval
 import context_cost
 import estimates
 import plan_file
@@ -15,6 +16,7 @@ from shell_commands import (
     PUNCTUATION,
     RESTORE,
     SHELLS,
+    SUB,
     Scanner,
     Unreadable,
     command_word,
@@ -23,6 +25,7 @@ from shell_commands import (
 )
 
 from checks import check
+from checks.write import ahead_note, not_ready, start_building
 
 QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
 PIPED = 2   # a pipeline has at least a command and one that reads its output
@@ -594,7 +597,7 @@ def program_writes(name, args, ctx):
 
     if name in defaults.get("writeCommands", []):
         return into_free_places(f"runs {name}")
-    if name == "sed" and any(a.startswith("-i") or a == "--in-place" for a in args):
+    if name == "sed" and sed_in_place(args):
         return into_free_places("runs sed -i")
     if name == "find" and any(a in FIND_WRITES for a in args):
         return find_writes(args, defaults) or (into_free_places("runs find -delete") if "-delete" in args else None)
@@ -625,6 +628,83 @@ def writes(ctx):
         if why:
             return why
     return None
+
+
+def shell_targets(ctx):
+    """The files a command line writes, as far as its words show them: the files it redirects output to, and the
+    files a write program (defaults' writeCommands, sed -i, and the programs that write through an option) names.
+    A path is read from the call's folder: a folder change or a variable inside the line is not followed."""
+    found = [(t, True) for t in redirect_targets(ctx.command) if t != "/dev/null"]   # raw text: quotes still on
+    try:
+        commands = simple_commands(ctx.command, ctx.cwd or None)
+    except Unreadable as reason:
+        commands = reason.commands
+    for words in commands:   # the reader's words: quotes already removed
+        program, args, _ = command_word(words)
+        name = os.path.basename(program or "")
+        if name in ctx.defaults.get("writeCommands", []) or (name == "sed" and sed_in_place(args)):
+            found += [(p, False) for p in written_paths(name, args) or [] if p]
+        elif name in OPTION_WRITERS:
+            written = OPTION_WRITERS[name](args)
+            found += [(p, False) for p in (written[1] if written else []) if p]
+    return found
+
+
+def sed_in_place(args):
+    """Whether sed edits in place: -i alone, with a suffix, or in a group of short options (-Ei, -ni), or
+    --in-place with or without a suffix."""
+    return any(re.match(r"^-[A-Za-z]*i", a) or a == "--in-place" or a.startswith("--in-place=") for a in args)
+
+
+@check(fail_closed=True)
+def ready_gate_shell(ctx):
+    """The write gates for a command line (decision 0029): a file in the project that the line writes, by a redirect
+    or a write program, waits for the plan's confirmation as an edit does, and a plan started on approval ahead
+    keeps to the files approved. Free places (the temporary folder, the scratchpad) are not the project. A target
+    whose name can't be read whole (a quoted name the reader cut at a space, a variable or a command's output) is
+    judged as a project file, and so is the project folder itself or a folder above it."""
+    if not ctx.is_bash:
+        return None
+    paths, unread, whole = [], [], []   # absolute, so each is read once from the call's folder
+    root = os.path.realpath(ctx.project_dir)
+    for target, raw in shell_targets(ctx):
+        word = target
+        if raw:   # a redirect's target as written: its quotes come off here
+            try:
+                words = shlex.split(target)
+            except ValueError:   # a quoted name cut at a space: what it names can't be told
+                words = []
+            word = words[0] if len(words) == 1 else None
+        if word is None or "\0" in word or any(m in word for m in ("$", "`", SUB)):   # unreadable, or a value
+            unread.append(target)
+            continue
+        path = os.path.normpath(os.path.join(ctx.cwd or ctx.project_dir, os.path.expanduser(word)))
+        real = os.path.realpath(path)
+        if real == root or root.startswith(real.rstrip(os.sep) + os.sep):   # the project folder, or one above it
+            whole.append(word)
+        elif not ctx.is_free_path(path) and ctx.relpath(path):
+            paths.append(path)
+    rels = [ctx.relpath(p) for p in paths] + [f"{t} (a name that can't be read whole)" for t in unread] + \
+        [f"{w} (the project folder, or a folder above it)" for w in whole]
+    if not rels:
+        return None
+    found = not_ready(ctx)
+    if found:
+        return {"finding": f"this command writes {rels[0]} before the work is ready: {found['finding']}",
+                "fix": found["fix"]}
+    approved = (ctx.plan.get("confirmedBy") or {}).get("approvedPaths")
+    outside = [ctx.relpath(p) for p in paths
+               if isinstance(approved, list) and not approval.inside(ctx.plan_path(p) or ctx.relpath(p), approved)]
+    if isinstance(approved, list):
+        outside += [f"{t} (a name that can't be read whole)" for t in unread]
+        outside += [f"{w} (the project folder, or a folder above it)" for w in whole]
+    if outside:
+        return {"finding": f"this command writes {outside[0]}, outside the files the work owner approved ahead for "
+                           f"this plan ({', '.join(approved)}).",
+                "fix": "keep to the files approved, or write the plan again with this file for the work owner's yes"}
+    if paths:
+        ctx.after_allow.append(lambda: start_building(ctx))
+    return ahead_note(ctx)
 
 
 @check()

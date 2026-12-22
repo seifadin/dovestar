@@ -2,10 +2,12 @@
 import os
 import re
 
+import approval
 import plan_file
 from hook_support import base_role
 
 from checks import check
+from checks.prompt import open_lines
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATTERNS_FILE = os.path.join(HERE, "secret-patterns.txt")
@@ -15,6 +17,11 @@ def not_ready(ctx):
     """The finding when no plan is confirmed yet (shared with the agent-start stage), else None."""
     if plan_file.is_confirmed(ctx.plan):
         return None
+    lines = open_lines(ctx) if ctx.plan and ctx.state.get("approvedAhead") else None
+    note = approval.confirm_ahead(ctx, lines) if lines is not None else None
+    if note:
+        ctx.cache["approvedAheadNote"] = note   # the gate that asked says it (ahead_note)
+        return None
     if not ctx.plan:
         return {"finding": "there is no plan file for this chat, so nothing is confirmed.",
                 "fix": "write the plan with the plan skill and ask the work owner to confirm it"}
@@ -22,8 +29,27 @@ def not_ready(ctx):
         return {"finding": "the plan was delivered, so it confirms no new work (a small follow-up included).",
                 "fix": "size the new work by the ladder, write its plan with the plan skill and ask the work owner "
                        "to confirm it"}
-    return {"finding": "the plan is not confirmed yet.",
+    if ctx.state.get("approvedAhead"):
+        why = approval.unmet(ctx.plan, ctx.state, lines) if lines is not None else \
+            ["the open-points list can't be read, so nothing is known to be settled"]
+        ahead = f" It can't start on the approval given ahead: {'; '.join(why)}."
+    else:
+        ahead = ""
+    return {"finding": f"the plan is not confirmed yet.{ahead}",
             "fix": "ask the work owner to confirm the plan, then try again"}
+
+
+def ahead_note(ctx, result=None):
+    """A gate's result with the note of a confirmation by approval ahead, when not_ready just made one."""
+    note = ctx.cache.pop("approvedAheadNote", None)
+    if not note:
+        return result
+    if result and result.get("finding"):   # the engine says it beside the finding (approvedAheadUsed)
+        return result
+    ctx.cache["approvedAheadShown"] = True
+    if not result:
+        return {"note": note}
+    return {**result, "note": f"{note} {result['note']}"} if result.get("note") else {**result, "note": note}
 
 
 def start_building(ctx):
@@ -56,7 +82,7 @@ def ready_gate(ctx):
         return {"finding": f"writing {ctx.relpath(path)} before the work is ready: {found['finding']}",
                 "fix": found["fix"]}
     ctx.after_allow.append(lambda: start_building(ctx))
-    return outside_plan(ctx, ctx.plan_path(path))
+    return ahead_note(ctx, outside_plan(ctx, ctx.plan_path(path)))
 
 
 def writer(ctx):
@@ -76,12 +102,18 @@ def grow(ctx, grown):
 
 
 def outside_plan(ctx, rel):
-    """A write to a file no part of the confirmed plan holds. While the plan keeps its size, the file joins the
+    """A write to a file no part of the confirmed plan holds. A plan started on approval ahead never goes past the
+    files approved. Otherwise, while the plan keeps its size, the file joins the
     writer's part and the write goes on, with a note; when it would move the plan up the ladder, the scope is the
     work owner's: under block he is asked (y lets this write through once and moves the plan to the new size);
     under deny, the default, the write is stopped and the plan is written again for his yes."""
     if plan_file.owner_for_path(ctx.plan, rel):
         return None
+    approved = (ctx.plan.get("confirmedBy") or {}).get("approvedPaths")
+    if isinstance(approved, list) and not approval.inside(rel, approved):   # started on approval ahead (decision 0029)
+        return {"finding": f"{rel} is outside the files the work owner approved ahead for this plan "
+                           f"({', '.join(approved)}).",
+                "fix": "keep to the files approved, or write the plan again with this file for the work owner's yes"}
     owner = writer(ctx)
     grown, size = plan_file.widened(ctx.plan, owner, rel) if owner else (None, None)
     if grown is None:

@@ -4,16 +4,19 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { rmSync, existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { makeWorld, run as runStage } from './guard-helpers.js';
+import { makeWorld, plan, run as runStage, seed } from './guard-helpers.js';
 
 // Its own data folder, so a safety net firing would show (and never write to the user's home).
 const made = [];
 const world = makeWorld(made);
+// A confirmed plan, so the write gates (ready_gate_shell) let a command that writes a note through: these cases
+// are about the release guard alone.
+seed(world, 'plans', `${world.session}.json`, plan({ state: 'confirmed' }));
 const DATA = world.data;
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 function run(command, { agent = false, env = {}, raw, shim = false } = {}) {
-  const event = { session_id: undefined, cwd: undefined, tool_name: 'Bash', tool_input: { command }, ...(agent ? { agent_id: 'a1' } : {}) };
+  const event = { cwd: undefined, tool_name: 'Bash', tool_input: { command }, ...(agent ? { agent_id: 'a1' } : {}) };
   return runStage(world, 'shell', event, { shell: shim, env, raw }).status;
 }
 
@@ -228,4 +231,18 @@ test('a syntax check runs nothing: bash -n on a script that pushes is not a push
     'bash -oe pipefail pre-push-hook.sh', 'bash -o noexec +o noexec pre-push-hook.sh']) {
     assert.equal(at(command), 2, command);
   }
+});
+
+// One judgment of "does this git verb write": every git verb the release guard keeps from agents is also a write
+// to the shell guards that judge read-only roles (defaults' gitWriteVerbs), so the two lists can't drift apart. The
+// release guard's own list stays in its code: it has no override, so no settings file can loosen it.
+test("every git verb the release guard keeps from agents is a git write verb in defaults.json", () => {
+  const code = readFileSync(join(import.meta.dirname, '..', 'plugin', 'scripts', 'release_guard.py'), 'utf8');
+  const listed = code.match(/AGENT_GIT = \{([^}]*)\}/);
+  assert.ok(listed, 'release_guard.py names its AGENT_GIT set');
+  const agentGit = [...listed[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
+  assert.ok(agentGit.length > 5, `AGENT_GIT read: ${agentGit.join(', ')}`);
+  const defaults = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'plugin', 'scripts', 'defaults.json'), 'utf8'));
+  const missing = agentGit.filter(v => !defaults.gitWriteVerbs.includes(v));
+  assert.deepEqual(missing, [], `release_guard's AGENT_GIT verbs missing from gitWriteVerbs: ${missing.join(', ')}`);
 });
