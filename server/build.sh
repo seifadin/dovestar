@@ -8,11 +8,10 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PLUGIN="${HERE}/../plugin"
 OUT=${1:-${HERE}/dist}
-rm -rf "${OUT}" && mkdir -p "${OUT}/practices" "${OUT}/selection"
+rm -rf "${OUT}" && mkdir -p "${OUT}/practices"
 cp "${HERE}"/{worker,protocol,tools}.py "${OUT}/"
 # What tools.py imports, and what those import in turn (a test keeps this list complete).
-cp "${PLUGIN}"/scripts/{plan_file,estimates,guard_state,hook_support,profile_snapshot,project_facts}.py "${PLUGIN}/scripts/defaults.json" "${OUT}/"
-cp "${PLUGIN}"/scripts/selection/*.py "${OUT}/selection/"
+cp "${PLUGIN}"/scripts/{plan_file,estimates,guard_state,hook_support}.py "${PLUGIN}/scripts/defaults.json" "${OUT}/"
 cp "${PLUGIN}/skills/plan/references/ladder.md" "${OUT}/"
 cp "${PLUGIN}"/skills/plan/references/practices/*.md "${OUT}/practices/"
 cp "${PLUGIN}/.claude-plugin/plugin.json" "${OUT}/version.json"

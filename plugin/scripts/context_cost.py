@@ -23,6 +23,7 @@ import os
 import sys
 
 import hosts
+import levels
 import profile_snapshot
 from hook_support import read_json
 
@@ -42,15 +43,6 @@ def measure(path):
     growth = sorted(recent)[len(recent) // 2] if recent else 0
     return {"first": seen[0][0], "now": seen[-1][0], "turns": len(seen), "model": seen[-1][1],
             "growth": max(0, growth)}
-
-
-def model_row(models, model):
-    """The profile's Models row for the model that ran the session (its ID, or an ID it starts with)."""
-    for row in (models or {}).values():
-        given = row.get("model") if isinstance(row, dict) else None
-        if given and model and (model == given or model.startswith(given)):
-            return row
-    return None
 
 
 def judge(measured, row, turns, costs):
@@ -102,7 +94,7 @@ def main(argv):
     measured = measure(argv[1])
     costs = read_json(os.path.join(os.path.dirname(os.path.abspath(__file__)), "defaults.json"), {}).get(
         "handoffCost", {})
-    row = model_row(models, measured["model"]) if measured else None
+    row = levels.row_of(models, measured["model"])[1] if measured else None
     print(json.dumps(judge(measured, row, turns, costs), indent=1))
     return 0
 

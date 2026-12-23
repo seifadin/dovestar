@@ -20,6 +20,7 @@ Skills call only this script:
 Exit 0, or 2 with the reason on stderr. "confirmed" is never set here: only the hooks set it, from the
 work owner's own message (record_confirmation) or his approval ahead at a ready gate (approval.py, decision 0029).
 """
+import importlib
 import json
 import os
 import re
@@ -27,7 +28,6 @@ import sys
 import time
 
 import estimates
-import profile_snapshot
 from hook_support import chat_file, data_folder, glob_match, locked, read_json, write_json
 
 STATES = ["planned", "confirmed", "building", "checking", "delivering", "delivered"]
@@ -451,6 +451,7 @@ def snapshot_command(path, plan, args):
     """The settings the guards will read for this plan, in layers (decision 0023): from --project, the project's
     folder (its detected facts and its overrides file, when it has one); or from --from, an overrides file's text,
     with the detected facts of --project when it is given too."""
+    profile_snapshot = importlib.import_module("profile_snapshot")   # late: the browser server has no settings
     project = option(args, "--project")
     if option(args, "--from"):
         plan["profile"] = profile_snapshot.layered(read_source(args), project, "snapshot")

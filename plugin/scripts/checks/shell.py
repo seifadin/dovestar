@@ -8,6 +8,7 @@ import shlex
 import approval
 import context_cost
 import estimates
+import levels
 import plan_file
 import powershell
 import release_guard as judge_module
@@ -837,7 +838,7 @@ def handoff_before_new_work(ctx):
     if not turns:
         return None
     measured = context_cost.measure(ctx.event.transcript)
-    row = context_cost.model_row(ctx.profile.get("models"), measured["model"]) if measured else None
+    row = levels.row_of(ctx.profile.get("models"), measured["model"])[1] if measured else None
     verdict = context_cost.judge(measured, row, turns, ctx.defaults.get("handoffCost", {}))
     if not verdict["handoff"]:
         return None
@@ -863,22 +864,11 @@ def housekeeping_in_plan(ctx):
     return None
 
 
-LEVEL_ORDER = ("lite", "entry", "middle", "top")
-
-
 def level_needed(plan):
     """The main session's level a plan calls for (decision 0024): middle for size M or L or any high-risk part,
     entry otherwise. Top is never called for: it runs only on the work owner's yes."""
     high = any(isinstance(p, dict) and p.get("risk") == "high" for p in plan.get("parts") or [])
     return "middle" if high or plan.get("size") in ("M", "L") else "entry"
-
-
-def level_of(models, model):
-    """The level whose model the session runs (its ID, or an ID it starts with), or None."""
-    matches = [(len(row["model"]), level) for level, row in (models or {}).items()
-               if isinstance(row, dict) and isinstance(row.get("model"), str) and row["model"]
-               and isinstance(model, str) and (model == row["model"] or model.startswith(row["model"]))]
-    return max(matches)[1] if matches else None   # the longest ID wins: claude-opus-5-5 before claude-opus-5
 
 
 @check()
@@ -893,8 +883,8 @@ def model_fits_work(ctx):
     measured = context_cost.measure(ctx.event.transcript)
     model = (measured or {}).get("model") or plan.get("mainModel")
     models = ctx.profile.get("models") or {}
-    running, needed = level_of(models, model), level_needed(plan)
-    if running not in LEVEL_ORDER or running == needed:   # unknown, or a level of the project's own naming
+    running, needed = levels.row_of(models, model)[0], level_needed(plan)
+    if running not in levels.ORDER or running == needed:   # unknown, or a level of the project's own naming
         return None
     named = (models.get(needed) or {}).get("model", needed)
     why = f"size {plan.get('size')}" + (", with a high-risk part" if needed == "middle" and plan.get("size") in
@@ -903,7 +893,7 @@ def model_fits_work(ctx):
         return ctx.warn_only(f"the session runs {model}, the top level, which runs only on the work owner's yes; this "
                              f"work ({why}) calls for {needed} ({named}).",
                              "ask the work owner, or start the work in a chat on the level it calls for")
-    if LEVEL_ORDER.index(running) > LEVEL_ORDER.index(needed):
+    if levels.ORDER.index(running) > levels.ORDER.index(needed):
         return ctx.warn_only(f"the session runs {model} ({running}); this work ({why}) calls for {needed} ({named}), "
                              "which costs less per token.",
                              f"start the work in a chat on {named}, before it begins (a switch mid-chat re-reads the "

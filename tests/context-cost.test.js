@@ -10,7 +10,7 @@ import { SCRIPTS } from './guard-helpers.js';
 const dir = mkdtempSync(join(tmpdir(), 'dovestar-cost-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 const py = (code) => {
-  const r = spawnSync('python3', ['-B', '-c', `import json, context_cost as c\n${code}`], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS } });
+  const r = spawnSync('python3', ['-B', '-c', `import json, context_cost as c, levels\n${code}`], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS } });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 };
@@ -26,10 +26,11 @@ test('measure: the main session\'s turns only, the context each carried, and the
   assert.equal(py(`print(json.dumps(c.measure(${JSON.stringify(file('t2.jsonl', ['{}', JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: true } } })]))})))`), null, 'no usable turn');
 });
 
-test('model_row: the row for the session\'s model, by its ID or an ID it starts with', () => {
-  assert.deepEqual(py(`print(json.dumps(c.model_row({"middle": ${JSON.stringify(ROW)}}, "claude-x-1")))`), ROW);
-  assert.equal(py(`print(json.dumps(c.model_row({"middle": ${JSON.stringify(ROW)}}, "other")))`), null);
-  assert.equal(py('print(json.dumps(c.model_row(None, "claude-x")))'), null);
+test('levels.row_of: the row for the session\'s model, by its ID or an ID it starts with', () => {
+  assert.deepEqual(py(`print(json.dumps(levels.row_of({"middle": ${JSON.stringify(ROW)}}, "claude-x-1")))`), ['middle', ROW]);
+  assert.deepEqual(py(`print(json.dumps(levels.row_of({"middle": ${JSON.stringify(ROW)}}, "other")))`), [null, null]);
+  assert.deepEqual(py('print(json.dumps(levels.row_of(None, "claude-x")))'), [null, null]);
+  assert.equal(py('print(json.dumps(levels.row_of({"a": {"model": "claude-x"}, "b": {"model": "claude-x-5"}}, "claude-x-5-1")[0]))'), 'b', 'the longest ID wins');
 });
 
 test('judge: stay against a handoff, the window, and what it cannot judge', () => {
