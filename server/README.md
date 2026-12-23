@@ -12,7 +12,9 @@ Sizes work, checks a plan and reads Dovestar's rules for chats where the plugin'
 
 ## Use it in a chat
 
-In Claude, open **Customize > Connectors**, add a custom connector, and give it the address `https://mcp.dovestar.workers.dev/mcp`. It asks for no sign-in.
+The plugin brings it ([decision 0035](../docs/adr/0035-the-server-comes-with-the-plugin.md)). In a claude.ai chat or in Cowork, open the plugin's **Connectors** tab and connect it there; it asks for no sign-in. Claude Code connects it by itself, and doesn't need it: the plugin's scripts do the same work there. To turn it off, use `/mcp`.
+
+Without the plugin, add a custom connector with the address `https://mcp.dovestar.workers.dev/mcp`.
 
 ## Deploy it (the maintainer)
 
@@ -26,7 +28,7 @@ npx wrangler@latest deploy
 
 Deploy from a clean copy of a reviewed commit: `deploy` sends the files as they are in the folder.
 
-`login --device` prints an address and a code to approve in the browser. Approve it for Dovestar's own Cloudflare account only, and check with `whoami` that it is the one shown before deploying. The account's workers.dev subdomain must be `dovestar`; the address `deploy` prints must be `https://mcp.dovestar.workers.dev`, since the plugin's skills name it.
+`login --device` prints an address and a code to approve in the browser. Approve it for Dovestar's own Cloudflare account only, and check with `whoami` that it is the one shown before deploying. The account's workers.dev subdomain must be `dovestar`; the address `deploy` prints must be `https://mcp.dovestar.workers.dev`, since the plugin's `.mcp.json` names it.
 
 ## What it may use
 
@@ -34,6 +36,6 @@ The free plan gives a request 10 ms of processing time, and the account 100,000 
 
 On the deployed server, on 2026-12-23, 39 calls, about half of them the heaviest, all succeeded, but over the limit: read from the dashboard, a median of about 28 ms of CPU time, 376 ms at the 90th percentile and 572 ms at most. About 15 of the calls had to start the server first, which alone took up to 392 ms. Cloudflare lets a Worker go over its limit now and then and stops one that does so steadily, with error `1102`, so on the free plan this server is a trial: a call may fail, and the plugin's skills work without it. The paid plan's limit is far above these times.
 
-Cloudflare also refuses to deploy a Worker that takes over a second to start (error `10021`). This one took 878 ms at its deployment, so what runs when it starts must stay small.
+Cloudflare also refuses to deploy a Worker that takes over a second to start (error `10021`). This one took 878 ms in 0.8.0 and 323 ms in 0.9.0, one deployment each, so what runs when it starts must stay small.
 
-In Pyodide under Node on a developer's machine, on 2026-12-23, loading this server's own files took 58 ms in 0.8.0 and 38 ms in 0.9.0, which no longer loads the parts that read a project's settings; Python's own start took about 1,540 ms there, and sizing a piece of work about 0.1 ms once started. Cloudflare starts Python its own way, from a snapshot taken at the deployment, so these shares don't carry over: the deployed times above are 0.8.0's, and 0.9.0 has not been measured there yet.
+In Pyodide under Node on a developer's machine, on 2026-12-23, loading this server's own files took 58 ms in 0.8.0 and 38 ms in 0.9.0, which no longer loads the parts that read a project's settings; Python's own start took about 1,540 ms there, and sizing a piece of work about 0.1 ms once started. Cloudflare starts Python its own way, from a snapshot taken at the deployment, so these shares don't carry over. The CPU times above are 0.8.0's; 0.9.0's have not been read from the dashboard yet.

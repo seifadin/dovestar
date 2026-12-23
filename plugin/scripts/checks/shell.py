@@ -12,14 +12,16 @@ import levels
 import limits
 import plan_file
 import powershell
+import program_code
 import release_guard as judge_module
 import team_sizing
-from data_guard import DataGuard
+from data_guard import DATA_VARIABLE, ENTRY_IN_CODE, HOOK_ENTRIES, DataGuard
+from guard_context import MAIN, PROTECTED
 from hook_support import base_role, data_folder
 from hosts.port import POWERSHELL
 from shell_commands import SUB, Unreadable, command_word, simple_commands
 from shell_pipelines import PIPED, pipelines, run_text
-from shell_writes import shell_targets, writes
+from shell_writes import DOUBT, RAW, shell_targets, writes
 
 from checks import check
 from checks.write import ahead_note, not_ready, start_building
@@ -31,6 +33,49 @@ def release_guard(ctx):
     return {"finding": reason, "fix": None} if reason else None
 
 
+CODE_WRITES = re.compile(r"\bopen\s*\([^)]*['\"][rb+]*[wax]|write_(?:text|bytes)|json\.dump\(|unlink|rmtree|shutil"
+                         r"|\bos\.(?:remove|rename|replace)|(?:write|append|copy|rename|rm)(?:File)?(?:Sync)?\(|\brm\b")
+
+
+def may_not_write(ctx):
+    """Whether this caller may not change the project now: a read-only role never, anyone else before the plan's yes."""
+    return reads_only(ctx) or not plan_file.is_confirmed(ctx.plan)
+
+
+def reads_only(ctx):
+    """The caller's role when it is one that only reads (defaults' readOnlyRoles), else None. The role is the hook
+    input's agent type, else the one recorded when the agent was started: an agent started with no Owner line has no
+    record. Such a role's check runs are its own exploration, counted apart from the sprint's (state roleRuns)."""
+    if not ctx.agent_id:
+        return None
+    name = base_role(ctx.event.agent_role or ctx.state["agents"].get(ctx.agent_id, {}).get("role"))
+    return name if name in ctx.defaults.get("readOnlyRoles", []) else None
+
+
+def program_touches(ctx, guard):
+    """Why a program on the line may not run: it starts a command the folder's guard stops (a hook's stage run by
+    hand, say), or its code names the records' own path and holds a call that writes. One that only reads passes."""
+    here = ctx.cwd or ctx.project_dir
+    try:
+        for where, line in program_code.lines_started(ctx.command, here):
+            why = guard.judge(line, here)
+            if why:
+                return f"{where} starts a command that may not run: {why}"
+        for code in program_code.codes(ctx.command, here):
+            if ENTRY_IN_CODE.search(code.text) and DATA_VARIABLE not in code.text + ctx.command:
+                return f"{code.where} runs the hooks' own entry, which could record an answer nobody gave"
+            named = next((p for p in protected_paths(ctx) if p in code.text), None)
+            if named and CODE_WRITES.search(code.text):
+                return f"{code.where} names {named} and writes"
+    except Unreadable:
+        return None   # the release guard stops a line that can't be read
+    return None
+
+
+def protected_paths(ctx):
+    return [os.path.join(base, name) for base in {ctx.data_dir, os.path.realpath(ctx.data_dir)} for name in PROTECTED]
+
+
 @check(fail_closed=True, override=False)
 def guard_data_protected_shell(ctx):
     """A command may not name the plugin's data folder, where the guards keep their own records, except to run
@@ -38,6 +83,11 @@ def guard_data_protected_shell(ctx):
     keep a named open-points or errors.log path: a redirect, rm, find, rsync or an interpreter could confirm a plan
     or answer a question. data_guard.py says what it reads and what it can't."""
     if ctx.event.kind == POWERSHELL:
+        entry = powershell.names_entry(ctx.command, HOOK_ENTRIES)
+        if entry:
+            return {"finding": f"this PowerShell command names the hooks' own entry ({entry}): a stage run by hand "
+                               "could record an answer nobody gave.",
+                    "fix": "the host runs the hooks; read the file with Bash"}
         named = powershell.names_folder(ctx.command, (ctx.data_dir, os.path.realpath(ctx.data_dir)))
         return {"finding": f"this PowerShell command names the plugin's data folder ({named}), which it may not touch.",
                 "fix": "run the plugin's own tools, or read the file, through the Bash tool"} if named else None
@@ -46,7 +96,7 @@ def guard_data_protected_shell(ctx):
     default = (os.path.normpath(ctx.data_dir) == os.path.normpath(data_folder())
                and not os.environ.get("CLAUDE_PLUGIN_DATA"))
     guard = DataGuard(ctx.data_dir, ctx.defaults, os.path.dirname(os.path.dirname(os.path.abspath(__file__))), default)
-    why = guard.judge(ctx.command, ctx.cwd or ctx.project_dir)
+    why = guard.judge(ctx.command, ctx.cwd or ctx.project_dir) or program_touches(ctx, guard)
     if not why:
         return None
     return {"finding": f"{why}; the guards' own records (the plans, the state files, the integrity file) are written "
@@ -131,17 +181,6 @@ def full_set_once(ctx):
     return None
 
 
-def exploring(ctx):
-    """Whether a read-only role (defaults' readOnlyRoles) runs this line: its check runs are its own exploration,
-    counted apart from the sprint's (state roleRuns). The role is the hook input's agent type, else the one recorded
-    when the agent was started (as read_only_roles reads it): an agent started with no Owner line has no record."""
-    if not ctx.agent_id:
-        return None
-    given = ctx.event.agent_role or ctx.state["agents"].get(ctx.agent_id, {}).get("role") or ""
-    role = base_role(given)
-    return role if role in ctx.defaults.get("readOnlyRoles", []) else None
-
-
 def count_run(ctx, run, role=None):
     if role:
         ctx.state["roleRuns"][role] = ctx.state["roleRuns"].get(role, 0) + 1
@@ -189,7 +228,7 @@ def check_run_budget(ctx):
     if rehearsal_line(ctx):
         ctx.after_allow.append(lambda: ctx.state.__setitem__("rehearsalRuns", ctx.state.get("rehearsalRuns", 0) + 1))
         return None
-    role = exploring(ctx)
+    role = reads_only(ctx)
     keys = []
     for run, matched in runs:
         key = one_check(matched) or run
@@ -212,30 +251,32 @@ def repeat_run_reused(ctx):
     stands, as a test cache reuses a result whose inputs haven't changed (decision 0026). The tree is the whole
     working tree as git sees it (guard_context.tree_fingerprint); the check is its words, environment assignments
     included. Where the profile's command takes files, each file is a sub-check: a run naming files already passed
-    is refused with the command for the rest. Not judged: a line that is more than a plain `&&` chain, what one
-    command runs inside (npm run check, the tests inside one file), files git ignores (installed packages) and the
-    environment beyond the line's own assignments; a run that must go again for those is the tester's, whose runs
-    aren't judged, or the delivery rehearsal's. Denied with no question: Claude reuses the result."""
+    is refused with the command for the rest; where the profile says exactly what a file's result depends on (inputs,
+    decision 0038), it stands until that file or one of those changes, whatever else did. Not judged: a line that is
+    more than a plain `&&` chain, what one command runs inside (npm run check, the tests inside one file), files git
+    ignores (installed packages) and the environment beyond the line's own assignments; a run that must go again for
+    those is the tester's, whose runs aren't judged, or the delivery rehearsal's. Denied with no question: Claude reuses
+    the result."""
     units = ctx.repeat_units() if ctx.is_bash else None
-    if not units or exploring(ctx) or (ctx.plan or {}).get("state") == "delivering" or rehearsal_line(ctx):
-        return None
-    tree = ctx.tree_fingerprint()
-    if tree is None:
+    if not units or reads_only(ctx) or (ctx.plan or {}).get("state") == "delivering" or rehearsal_line(ctx):
         return None
     for unit in units:
         shown = shlex.join(unit["words"])
         if not unit["files"]:
-            if ctx.state["passed"].get(unit["key"]) == tree:
+            tree = ctx.result_mark(unit)
+            if tree is not None and ctx.state["passed"].get(unit["key"]) == tree:
                 return {"finding": f"`{shown}` already passed here on this exact working tree, so its result stands.",
                         "fix": "reuse that result; run a check again only after something it checks changed"}
             continue
         done = ctx.state.setdefault("passedFiles", {}).get(unit["key"], {})
-        already = [f for f in unit["files"] if done.get(f) == tree]
+        marks = {f: ctx.result_mark(unit, f) for f in unit["files"]}
+        already = [f for f in unit["files"] if marks[f] is not None and done.get(f) == marks[f]]
         if already:
             rest = [f for f in unit["files"] if f not in already]
             command = shlex.join([*unit["prefix"], *rest, *unit["suffix"]])
+            same = "exact working tree" if unit["inputs"] is None else "same file and settings"
             return {"finding": f"`{shown}` names {', '.join(already)}, already passed by this check here on this "
-                               "exact working tree.",
+                               f"{same}.",
                     "fix": f"run only `{command}`" if rest else
                            "reuse those results; run a check again only after something it checks changed"}
     return None
@@ -247,14 +288,17 @@ def ready_gate_shell(ctx):
     or a write program, waits for the plan's confirmation as an edit does, and a plan started on approval ahead
     keeps to the files approved. Free places (the temporary folder, the scratchpad) are not the project. A target
     whose name can't be read whole (a quoted name the reader cut at a space, a variable or a command's output) is
-    judged as a project file, and so is the project folder itself or a folder above it."""
+    judged as a project file, and so is the project folder itself, a folder above it, or a target left in doubt by a
+    folder change, a link made on the same line, or xargs (shell_writes.shell_targets)."""
     if not ctx.is_bash:
         return None
+    targets = shell_targets(ctx)
+    doubts = [t for t, how in targets if how == DOUBT]
     paths, unread, whole = [], [], []   # absolute, so each is read once from the call's folder
     root = os.path.realpath(ctx.project_dir)
-    for target, raw in shell_targets(ctx):
+    for target, how in (t for t in targets if t[1] != DOUBT):
         word = target
-        if raw:   # a redirect's target as written: its quotes come off here
+        if how == RAW:   # a redirect's target as written: its quotes come off here
             try:
                 words = shlex.split(target)
             except ValueError:   # a quoted name cut at a space: what it names can't be told
@@ -270,7 +314,7 @@ def ready_gate_shell(ctx):
         elif not ctx.is_free_path(path) and ctx.relpath(path):
             paths.append(path)
     rels = [ctx.relpath(p) for p in paths] + [f"{t} (a name that can't be read whole)" for t in unread] + \
-        [f"{w} (the project folder, or a folder above it)" for w in whole]
+        [f"{w} (the project folder, or a folder above it)" for w in whole] + doubts
     if not rels:
         return None
     found = not_ready(ctx)
@@ -282,7 +326,7 @@ def ready_gate_shell(ctx):
                if isinstance(approved, list) and not approval.inside(ctx.plan_path(p) or ctx.relpath(p), approved)]
     if isinstance(approved, list):
         outside += [f"{t} (a name that can't be read whole)" for t in unread]
-        outside += [f"{w} (the project folder, or a folder above it)" for w in whole]
+        outside += [f"{w} (the project folder, or a folder above it)" for w in whole] + doubts
     if outside:
         return {"finding": f"this command writes {outside[0]}, outside the files the work owner approved ahead for "
                            f"this plan ({', '.join(approved)}).",
@@ -302,10 +346,8 @@ def read_only_roles(ctx):
                              "brief's link when there is one.")
         if not given and not ctx.state["agents"].get(ctx.agent_id):
             return note
-    name = base_role(given or ctx.state["agents"].get(ctx.agent_id, {}).get("role"))
-    if name not in ctx.defaults.get("readOnlyRoles", []):
-        return None
-    why = writes(ctx)
+    name = reads_only(ctx)
+    why = writes(ctx) if name else None
     if not why:
         return None
     return {"finding": f"the {name} may only read, and this command {why}.",
@@ -499,7 +541,11 @@ def team_fits_budget(ctx):
 
 
 def prefetch(ctx):
-    """Before the lock: the fingerprints and the file list a check command's judgment needs."""
+    """Before the lock: the fingerprints and the file list a check command's judgment needs; and, once per caller since
+    the work owner's last message, the project's tree before a command that may not change it (checks/tool_batch.py)."""
+    if (ctx.agent_id or MAIN) not in ctx.state["trees"] and may_not_write(ctx):
+        # one too large or slow to read is noted as unknown, so that it isn't tried again before every command
+        ctx.cache["treeBefore"] = ctx.tree_state() or {"head": None, "files": None, "named": {}}
     if ctx.is_bash:
         for _run, matched in ctx.check_runs():
             ctx.fingerprint([g for g, _ in matched])

@@ -26,6 +26,8 @@ the shell already exports, like HOME, TMPDIR or LESSOPEN, reaches any later prog
 of those variables is set once (redirects are judged with each variable's last value). Variables kept from one shell
 call to the next are out of its sight. A plan_file.py or guard_state.py run from any other folder (an old copy, a
 path from before the plugin was reinstalled) is named as such, with the folder expected.
+The hooks' own entry (guard.sh, guard_engine.py) is never run by a command, whatever folder it is in: a stage run by
+hand could record an answer the work owner never gave. A trial with a data folder of its own on the line passes.
 The plugin's own tool doesn't count on a line that sets or exports a PYTHON… variable. What it can't know: a path
 built from variables the line doesn't name, a loop that reads names from a pipe, and what an interpreter does with
 text.
@@ -37,10 +39,25 @@ import re
 from collections import Counter
 
 from guard_context import PROTECTED
-from shell_commands import SUB, Unreadable, command_word, simple_commands
+from shell_commands import SHELLS, SUB, Unreadable, command_word, simple_commands
 
 GLOB = re.compile(r"[*?\[\]{}]")
+HOOK_ENTRIES = ("guard.sh", "guard_engine.py")   # what the host runs for each stage
+DATA_VARIABLE = "CLAUDE_PLUGIN_DATA"
+FED_ENTRY = re.compile(r"\bpython[\d.]*\b[^;&|\n]*<\s*[^\s;&|<>]*guard_engine\.py\b")   # its code on standard input
+# A sed script that only prints, deletes from its output, counts or stops: addresses (a line, $, a pattern) and one of
+# p, d, q or =. A $ in a pattern that a shell could have filled in is not read as one.
+SED_ADDRESS = r"(?:\d+|\$|\+\d+|/(?:[^/\\$]|\\.|\$(?=/))*/)"
+SED_STEP = rf"(?:{SED_ADDRESS}(?:,{SED_ADDRESS})?)?\s{{0,9}}!?\s{{0,9}}[pdq=]\s{{0,9}}"
+SED_READS = re.compile(rf"^\s{{0,9}}{SED_STEP}(?:;\s{{0,9}}{SED_STEP})*$")
+SED_OPTIONS = re.compile(r"^-[nErsuz]+$")
 REDIRECT = re.compile(r"\d?>[>|]?(?!&)[ \t]*([^\s;&|<>()]+)")
+# A stage of the hooks run by hand in a way the words of one command don't show: a module, a link, a pattern of names.
+ENTRY_NAMED = re.compile(r"(?:(?<!\w)|^-[a-zA-Z]*m)guard_engine|(?<![\w-])guard\.sh")
+CAN_RUN = re.compile(rf"^(?:{'|'.join(map(re.escape, sorted(SHELLS)))}"
+                     r"|source|\.|python[\d.]*|pypy[\d.]*|uvx?|ln|cp|find)$")
+ENTRY_IN_CODE = re.compile(r"\bimport\s+guard_engine|run_(?:path|module)\([^)\n]*guard_engine"
+                           r"|(?:subprocess|os|sp)\.\w+\([^)\n]*(?:guard_engine|guard\.sh)|exec\(open\([^)\n]*guard_engine")
 OWN_TOOLS = ("plan_file.py", "guard_state.py")
 MOVES = ("cd", "pushd", "popd")
 LONGEST_WORD = 1024   # a longer word is text (code, a message), not a path
@@ -185,8 +202,14 @@ class DataGuard:
             return real
         return None
 
-    def reads_only(self, base, _args):
-        return base in self.read_only
+    def reads_only(self, base, args):
+        """A read-only command, or sed with only plain options and one script that writes nothing (its `$` is a line's
+        address, not a variable)."""
+        if base != "sed":
+            return base in self.read_only
+        script = next((i for i, a in enumerate(args) if not a.startswith("-")), None)
+        return (script is not None and all(SED_OPTIONS.match(a) for a in args if a.startswith("-"))
+                and bool(SED_READS.match(args[script])))
 
     def holds(self, path):
         """Whether a path is a folder that holds the data folder (deleting or moving it takes the records too)."""
@@ -240,6 +263,51 @@ class DataGuard:
             return True
         return bool(refs and not inside and not suspect and all(self.keeps(w, where) for w in refs))
 
+    @staticmethod
+    def started(program, args):
+        """The program file a command starts: itself, or the script (or module) an interpreter is given. None for a
+        shell that only checks a script's syntax (-n)."""
+        base = os.path.basename(program or "")
+        shell = base in SHELLS or base in ("source", ".")
+        if not shell and not base.startswith("python") and base not in ("uv", "uvx", "pypy3"):
+            return program or ""
+        rest = iter(args)
+        for arg in rest:
+            if shell and re.match(r"^-[A-Za-z]*n", arg):
+                return None
+            if base.startswith("python") and arg == "-m":
+                return next(rest, "") + ".py"
+            if arg in ("-o", "-O", "+o", "+O", "-W", "-X"):
+                next(rest, None)
+            elif not arg.startswith(("-", "+")) and arg != "run":
+                return arg
+        return ""
+
+    def runs_a_stage(self, step, known):
+        """Whether a simple command runs the hooks' own entry: a stage run by hand could record an answer the work owner
+        never gave. A trial with a data folder of its own, written out on the line, passes; so does --registry."""
+        words, program, args, _base, where, _inside, _refs = step
+        if "--registry" in args or os.path.basename(self.started(program, args) or "") not in HOOK_ENTRIES:
+            return False
+        own = strip_quotes(command_word(words)[2].get(DATA_VARIABLE, known.get(DATA_VARIABLE, "")))
+        return not (os.path.isabs(own) and not self.built(own) and not GLOB.search(own)
+                    and not self.inside(self.absolute(own, where)) and not self.holds(self.absolute(own, where)))
+
+    def hides_a_stage(self, command, steps_words):
+        """Whether a line runs the prompt stage in a roundabout way: among the commands that can run or link a file (a
+        shell, Python, uv, find -exec, ln, cp), one names the hooks' entry (as a module, a pattern of names, a file it
+        links) and one names the stage. A data folder of its own on the line makes it a trial."""
+        if DATA_VARIABLE + "=" in command or "--registry" in command:
+            return False
+        can_run = [words for words in steps_words if CAN_RUN.match(command_word(words)[0] or "")
+                   and (command_word(words)[0] != "find" or {"-exec", "-execdir"} & set(words))]
+        def names_entry(word):   # by its name, or by a pattern of names that takes it in
+            last = strip_quotes(word).split("/")[-1]
+            return bool(ENTRY_NAMED.search(word)) or (last[:1] == "g" and bool(GLOB.search(last))
+                                                      and any(fnmatch.fnmatch(e, last) for e in HOOK_ENTRIES))
+        return any(names_entry(w) for words in can_run for w in words if len(w) < LONGEST_WORD) \
+            and any("prompt" in words for words in can_run)
+
     def set_twice(self, word):
         return word.partition("=")[0] in self.repeated
 
@@ -283,6 +351,12 @@ class DataGuard:
         counts = Counter(w.partition("=")[0] for s in steps for w in s[0] if ASSIGNMENT.match(w))
         self.repeated = {n for n, c in counts.items() if c > 1}
         self.plain_assignment = not EXPORTS.search(command)
+        ran = next((s for s in steps if self.runs_a_stage(s, known)), None)
+        if ran or FED_ENTRY.search(command) or self.hides_a_stage(command, [s[0] for s in steps]):
+            self.fix = ("the host runs the hooks; to try one by hand, give it a data folder of its own on the same "
+                        f"line ({DATA_VARIABLE}=/tmp/...)")
+            shown = " ".join(ran[0]) if ran else command
+            return f"`{shown[:80]}` runs a hook stage by hand, which could record an answer nobody gave"
         for i, step in enumerate(steps):
             if not self.allowed(step, named, python_set, (steps, i + 1)):
                 return self.denied(step[0], step[1], step[2], step[4])

@@ -147,6 +147,10 @@ const CASES = [
   [`git commit -m x`, false, true],
   [`git tag v1`, false, true],
   [`git rebase main`, false, true],
+  [`git tag -l 'v*'`, false, false],
+  [`git stash list`, false, false],
+  [`git stash`, false, true],
+  [`git tag -d v1`, false, true],
   [`git cherry-pick abc`, false, true],
   [`git reset --hard HEAD~1`, false, true],
   [`git reset --soft HEAD~1`, false, false],
@@ -175,6 +179,68 @@ const CASES = [
   [`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x`, true, true],
   [`export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p`, true, true],
   [`GIT_CONFIG_PARAMETERS="'core.hooksPath=/dev/null'" git commit -m x`, true, true],
+  // Windows program names, and git's commands that push through another one or run a command themselves
+  [`git.exe push`, true, true],
+  [`GIT.EXE push`, true, true],
+  [`"C:/Program Files/Git/cmd/git.exe" push`, true, true],
+  [`git-push.exe`, true, true],
+  [`git subtree push -P a origin b`, true, true],
+  [`git-subtree push -P a origin b`, true, true],
+  [`git subtree pull -P a origin b`, false, false],
+  [`git lfs push origin main`, true, true],
+  [`git lfs ls-files`, false, false],
+  [`git svn dcommit`, true, true],
+  [`git submodule foreach ${PUSH}`, true, true],
+  [`git submodule foreach --recursive '${PUSH} origin main'`, true, true],
+  [`git submodule foreach 'git status'`, false, false],
+  [`git bisect run ${PUSH}`, true, true],
+  [`git rebase --exec '${PUSH}' main`, true, true],
+  [`git rebase -x '${PUSH}' main`, true, true],
+  [`git for-each-repo --config=x push`, true, true],
+  [`npm.cmd publish`, false, true],
+  [`npm run DeployProd`, false, true],
+  [`npm run deployProd`, false, true],
+  [`npm run DEPLOYprod`, false, true],
+  [`npm run redeployment-notes`, false, false],
+  [`npm rum release`, false, true],
+  [`npm publ`, false, true],
+  [`yarn DeployProd`, false, true],
+  [`pnpm deploy ../out`, false, false],
+  [`npx semantic-release`, false, true],
+  [`npx -y semantic-release@24 --no-ci`, false, true],
+  [`npm exec semantic-release`, false, true],
+  [`npm exec -- @vscode/vsce publish`, false, true],
+  [`npx @vscode/vsce publish`, false, true],
+  [`npx @vscode/vsce@3 publish`, false, true],
+  [`npx vsce package`, false, false],
+  [`bunx vsce publish`, false, true],
+  [`pnpm dlx vsce publish`, false, true],
+  [`python3 -m twine upload dist/x`, false, true],
+  [`python3 -m pytest`, false, false],
+  [`node /usr/lib/node_modules/npm/bin/npm-cli.js publish`, false, true],
+  [`node build.js publish`, false, false],
+  [`npm install semantic-release`, false, false],
+  [`uv publish`, false, true],
+  // a command built while it runs: stopped where the program or git's command can't be read
+  [`git $(echo push)`, true, true],
+  [`git \`echo push\``, true, true],
+  [`$(echo git) push`, true, true],
+  [`git $X`, true, true],
+  [`$TOOL push`, true, true],
+  [`$TOOL x.py`, false, false],
+  [`G=git; $G push`, true, true],
+  [`V=push; git $V origin`, true, true],
+  [`C="${PUSH}"; $C`, true, true],
+  [`{git,push}`, true, true],
+  [`/usr/bin/gi? push`, true, true],
+  [`G=git; $G status`, false, false],
+  [`git log $RANGE`, false, false],
+  [`git -C "$DIR" status`, false, false],
+  [`"$BIN/jest" --ci`, false, false],
+  [`$(npm bin)/jest`, false, false],
+  [`[ "$A" = b ] && echo ok`, false, false],
+  [`[[ $A == b* ]] && ls`, false, false],
+  [`for f in *.js; do echo "$f"; done`, false, false],
   // ordinary work
   [`git status && git diff --stat`, false, false],
   [`npm test`, false, false],
@@ -189,6 +255,17 @@ for (const [command, mainBlocked, agentBlocked] of CASES) {
     assert.equal(run(command, { agent: true }), agentBlocked ? 2 : 0);
   });
 }
+
+test('a script file: its own variables are common, so only a word that also names a push, a commit or a release is stopped', () => {
+  const dir = join(world.project, 'scripts-dir');
+  mkdirSync(dir, { recursive: true });
+  const at = (text) => {
+    writeFileSync(join(dir, 'x.sh'), `#!/bin/sh\n${text}\n`);
+    return runStage(world, 'shell', { tool_name: 'Bash', tool_input: { command: 'bash x.sh' }, cwd: dir }, {}).status;
+  };
+  for (const text of ['$CC -o a a.c', '"$@"', 'git "$@"']) assert.equal(at(text), 0, text);
+  for (const text of ['$TOOL push origin', `$TOOL ${NO_VERIFY}`, 'git push']) assert.equal(at(text), 2, text);
+});
 
 test('DOVESTAR_ALLOW_PUSH=1 lets the main session push', () => {
   assert.equal(run(PUSH, { env: { DOVESTAR_ALLOW_PUSH: '1' } }), 0);
@@ -320,6 +397,35 @@ const POWERSHELL = [
   ['cmd /cnpm publish', false, true],
   ['npm run DeployProd', false, true],
   ['gh api -X POST repos/a/b/RELEASES', false, true],
+  ['npx semantic-release', false, true],
+  ['npx @vscode/vsce publish', false, true],
+  ['npm install semantic-release --save-dev', false, false],
+  ['node "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js" publish', false, true],
+  ['Add-Content .git\\config.worktree "[alias] p = push"', true, true],
+  // a word built while it runs, where it decides what runs
+  ['& $x push', true, true],
+  ['& ("g" + "it") push', true, true],
+  ['iex ("git pu" + "sh")', true, true],
+  ['$c | iex', true, true],
+  ['git $verb', true, true],
+  ['git ("pu" + "sh")', true, true],
+  ['Start-Process $exe', false, false],
+  ['Write-Host "git $branch"', false, true],
+  ['Write-Host "using ($version)"', false, false],
+  ['if ($x) { git $verb }', true, true],
+  ['$o = git $verb 2>&1', true, true],
+  ['Start-Process $exe push', true, true],
+  ['saps $g push', true, true],
+  ['& $python -m pytest', false, false],
+  ['. $PROFILE', false, false],
+  ['Write-Host "a & $b"', false, false],
+  ['& $npm run deploy', false, true],
+  ['[scriptblock]::Create($t).Invoke()', true, true],
+  ['. $PSScriptRoot\\lib.ps1', false, false],
+  ['& "$env:TOOLS\\jest.cmd" --ci', false, false],
+  ['npm test && (Get-Date)', false, false],
+  ['Write-Output $x; Get-Content $y', false, false],
+  ['foreach ($i in 1..$n) { Write-Output $i }', false, false],
 ];
 for (const [command, mainBlocked, agentBlocked] of POWERSHELL) {
   test(`PowerShell: ${mainBlocked ? 'blocks' : agentBlocked ? 'blocks for agents' : 'allows'}: ${command.slice(0, 80).replace(/\n/g, '⏎')}`, () => {
@@ -360,16 +466,86 @@ test('a syntax check runs nothing: bash -n on a script that pushes is not a push
   }
 });
 
-// One judgment of "does this git verb write": every git verb the release guard keeps from agents is also a write
-// to the shell guards that judge read-only roles (defaults' gitWriteVerbs), so the two lists can't drift apart. The
-// release guard's own list stays in its code: it has no override, so no settings file can loosen it.
-test("every git verb the release guard keeps from agents is a git write verb in defaults.json", () => {
+// No git verb the release guard keeps from agents is on the read-only roles' list of reads (defaults' gitReadVerbs), so
+// the two can't drift apart. The release guard's own list stays in its code: it has no override, so no settings file can
+// loosen it.
+test("no git verb the release guard keeps from agents is a read in defaults.json", () => {
   const code = readFileSync(join(import.meta.dirname, '..', 'plugin', 'scripts', 'release_guard.py'), 'utf8');
   const listed = code.match(/AGENT_GIT = \{([^}]*)\}/);
   assert.ok(listed, 'release_guard.py names its AGENT_GIT set');
   const agentGit = [...listed[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
   assert.ok(agentGit.length > 5, `AGENT_GIT read: ${agentGit.join(', ')}`);
   const defaults = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'plugin', 'scripts', 'defaults.json'), 'utf8'));
-  const missing = agentGit.filter(v => !defaults.gitWriteVerbs.includes(v));
-  assert.deepEqual(missing, [], `release_guard's AGENT_GIT verbs missing from gitWriteVerbs: ${missing.join(', ')}`);
+  assert.ok(defaults.gitReadVerbs.length > 20);
+  assert.deepEqual(agentGit.filter(v => defaults.gitReadVerbs.includes(v)), []);
+});
+
+// ----- 0.9.1's review: what is no command, what stands in front of one, and one statement at a time
+
+test('a word built while it runs is stopped where a command stands, and only there', () => {
+  const harmless = ['case "$x" in a) echo a;; *) echo b;; esac', 'case $1 in\n  -*) echo o ;;\n  Linux*|*.js) echo l ;;\nesac', 'case "$x" in (a) case $y in *) true;; esac;; *) true;; esac',
+    'files=(*.md)', 'arr=($(ls)); echo "${arr[@]}"', 'arr+=("$x")', 'declare -a a=("$x" "$y")', 'a=(\n  "$x"\n  $y\n)\necho', '[[ -n "$a" && "$b" == push ]]', '[[ $x =~ ^(a|b)$ ]] || echo no', '[[ -z $a || $b == release ]] && echo y',
+    'if (( $# > 0 )); then echo; fi', 'for f in $(ls); do echo "$f"; done', '"$BIN/jest" --ci', 'x=$(git status) && echo "$x"', 'xargs -I{} echo {} push < f', 'while read -r l; do echo "$l"; done < f', "awk '{print $1}' f", 'test "$a" = push'];
+  for (const c of harmless) for (const agent of [false, true]) assert.equal(run(c, { agent }), 0, `${agent}: ${c}`);
+  for (const c of ['time $G push', 'sudo $G push', '$(which git) push', 'env $G push', 'nohup $CMD push &', 'if $G push; then echo; fi', 'while $CMD push; do true; done', '{ $G push; }', 'xargs -n1 $G push', "bash -c 'git $1 origin main' _ push", "V=push bash -c 'git $V origin main'", "eval 'git $V origin'", 'case x in a) $G push;; esac', 'a=(1); $G push', '[[ -n x ]] && $G push']) assert.equal(run(c), 2, c);
+});
+
+test('a message kept in a variable is one word; an option kept in one is still read', () => {
+  const skip = NO_VERIFY;
+  for (const c of ['MSG="docs: say what -n does"; git commit -m "$MSG"', `MSG="never ${skip}"; git commit -m "\${MSG}"`]) assert.equal(run(c), 0, c);
+  for (const c of [`A="${skip} -m x"; git commit $A`, 'C="git push"; $C', 'V=push; git "$V"']) assert.equal(run(c), 2, c);
+});
+
+test('PowerShell: an install spares only the tool it installs', () => {
+  const agent = (command) => run('', { raw: JSON.stringify({ tool_name: 'PowerShell', agent_id: 'a1', tool_input: { command } }) });
+  for (const c of ['npm ci; vercel --prod', 'npm install; npx semantic-release', 'npm i; fastlane beta', 'npm view x; release-it', 'npm install\nvercel']) assert.equal(agent(c), 2, c);
+  for (const c of ['npm i vercel', 'pnpm add -D semantic-release', 'pip install twine', 'npm view release-it; npm ls']) assert.equal(agent(c), 0, c);
+});
+
+test('read-only git: an option cut short still runs a program, and a listing option takes its word', () => {
+  const tagged = (c) => run(c, { agent: true });
+  assert.equal(tagged('git tag -l --sort -creatordate'), 0);
+  assert.equal(tagged('git tag -l --sort=-creatordate'), 0);
+  assert.equal(tagged('git tag -d x'), 2);
+});
+
+// ----- 0.9.1's tests by attack
+
+test('a program kept in a variable is everyday work, unless a word beside it says push', () => {
+  for (const c of ['$PYTHON -m pytest', '${PYTHON:-python3} -m pytest', 'PY=$(which python3); $PY -c "1"', '"$CHROME" --headless x', 'run() { "$@"; }; run ls', 'for c in status log; do git $c; done', 'G="git -C $PWD"; $G status', './test_*.sh', '$verbose && echo x', '$MAKE release', '$NPM run deploy', 'g() { git -C /tmp/x "$@"; }; g status; g log', 'git push --help']) assert.equal(run(c), 0, c);
+  for (const c of ['for g in git; do $g push; done', 'for v in status push; do git $v; done', 'run() { "$@"; }; run git push', 'g() { git "$@"; }; g push', `bash -c '"$@"' _ git push`, `sh -c '"$0" "$@"' git push`, 'a="git push"; eval "$a"', 'a="git push"; bash -c "$a"', 'echo push | xargs git']) assert.equal(run(c), 2, c);
+  assert.equal(run('$(which npm) publish', { agent: true }), 2);
+  assert.equal(run('a=xxxxxxxxxx;' + Array.from({ length: 9 }, () => 'a=$a$a$a$a$a$a$a$a$a$a;').join('') + ' echo $a'), 2, 'a variable that grows without end');
+});
+
+test('a command handed to another program to run is judged as that command', () => {
+  for (const c of ['npm exec -- git push', "npm exec -c 'git push'", 'pnpm exec git push', 'yarn exec git push', 'uv run git push', 'uv run --with x git push', 'poetry run git push', "trap 'git push' EXIT", 'flock f git push', "script -qc 'git push' /dev/null", "su -c 'git push'", 'strace git push', 'npx cross-env X=1 git push', 'npx concurrently "git push" "ls"', 'git config alias.p push', 'git subtree --prefix a push o b', 'git -c alias.a=b -c alias.b=push a', 'hub push', 'jj git push', 'gh repo create x --push', 'rm .git/hooks/pre-commit', 'chmod -x /r/.git/hooks/pre-push', 'LEFTHOOK=0 git commit -m x', 'git -c include.path=/tmp/x commit -m x']) assert.equal(run(c), 2, c);
+  for (const c of ['npm exec -- jest', 'uv run pytest', "trap 'rm -f x' EXIT", 'git config alias.st status', 'rm .git/hooks/pre-commit.sample', 'git subtree --prefix push add o b', 'cp scripts/pre-commit-hook.sh .git/hooks/pre-commit']) assert.equal(run(c), 0, c);
+  for (const c of ['make publish', 'make deploy-docs', 'cargo +nightly publish', 'docker buildx build --push .', 'docker image push x', 'docker compose push', 'podman push x', 'gh workflow run release.yml']) assert.deepEqual([run(c, { agent: true }), run(c)], [2, 0], c);
+  for (const c of ['make', 'make release', 'docker build -t push .', 'docker compose up', 'gh workflow run tests.yml', 'cargo +nightly build']) assert.equal(run(c, { agent: true }), 0, c);
+});
+
+test('a loop over what nobody can read is judged as written, and a loop inside another is a loop', () => {
+  for (const c of ['for b in $(cat list); do git push origin $b; done', 'for b in *; do git push origin $b; done', 'for b in $LIST; do git push o $b; done', `for f in $(ls); do git commit ${NO_VERIFY} $f; done`, 'for v in status $X; do git $v; done', 'for c in "push origin main"; do git $c; done', 'for r in; do :; done; git push $r', 'for r in a b; do for c in status push; do git -C $r $c; done; done', 'X=status; export X=push; git $X', 'C="push origin"; echo "$C"; git $C', 'g() { git "$@"; }; r() { "$@"; }; g push origin; r ls']) assert.equal(run(c), 2, c);
+  for (const c of ['for p in packages/*; do npm publish $p; done', 'for f in $(ls); do git commit -m x $f; done']) assert.deepEqual([run(c, { agent: true }), run(c)], [2, 0], c);
+  for (const c of ['for r in a b; do for c in status log; do git -C $r $c; done; done', 'for r in a b\ndo\n  for c in status log\n  do\n    git -C $r $c\n  done\ndone', 'if true; then for c in status log; do git $c; done; fi', 'for f in $(ls); do git add $f; done', 'g() { git -C "$1" "${@:2}"; }; g a status', 'g() { git -C "$d" "$@"; }; g status; grep push notes.txt; echo push', 'run() { "$@"; }; run ls; echo git push is for you', 'git() { command git "$@"; }; git status; echo push']) for (const agent of [false, true]) assert.equal(run(c, { agent }), 0, c);
+});
+
+test('a hook may be installed and not taken away; a dry run of a make target releases nothing', () => {
+  for (const c of ['cp scripts/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit', 'chmod 755 .git/hooks/pre-push', 'mv .git/hooks/pre-commit.sample .git/hooks/pre-commit', 'rm -rf /tmp/clone/.git/hooks']) assert.equal(run(c), 0, c);
+  for (const c of ['chmod 644 .git/hooks/pre-push', 'chmod a-x .git/hooks/pre-push', 'mv .git/hooks/pre-commit /tmp/x', 'rm -rf .git/hooks', "git config alias.lg '!git log'"]) assert.equal(run(c), 2, c);
+  for (const c of ['make -C deploy test', 'make -n deploy', 'task deploy --list', 'make deploy-check', 'make deploy_preview', 'gh workflow run release-notes.yml', 'g() { git "$@"; }; g status; /usr/local/bin/tool commit']) assert.equal(run(c, { agent: true }), 0, c);
+  assert.equal(run('make -C x deploy', { agent: true }), 2);
+});
+
+test('a long quoted text is read in time, and commands handed on without end are stopped', () => {
+  const sql = Array.from({ length: 900 }, (_, i) => `  sum(case when status in ('a', 'b') then 1 else 0 end) as c${i},`).join('\n');
+  assert.ok(sql.length > 45_000);
+  for (const c of [`psql -c "${sql}"`, `bash -c "${'case x in a) echo b;; esac\n'.repeat(1500)}"`]) assert.equal(run(c), 0);
+  const page = `cat > page.js <<'JS'\nclass Page {\n  render() {\n    const html = \`${Array.from({ length: 40 }, (_, i) => `<td>\${r.f${i}}</td>`).join('\n')}\`;\n    if (r) { for (const x of r.all) { this.add(x); } }\n  }\n}\nJS`;
+  assert.equal(run(page), 0, 'a method with a template string');
+  assert.equal(run('flock f '.repeat(2000) + 'ls'), 2);
+  const values = Array.from({ length: 40 }, (_, i) => `v${i}`).join(' ');
+  assert.equal(run(`for a in ${values}; do for b in ${values}; do for c in ${values}; do echo $a $b $c; done; done; done`), 2);
+  assert.equal(run('for x in "git push"; do $x; done'), 2);
 });

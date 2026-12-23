@@ -114,6 +114,11 @@
         "check": "release_guard",
         "stage": "shell",
         "mode": "block"
+      },
+      {
+        "check": "pushes_turned_off",
+        "stage": "session-start",
+        "mode": "warn"
       }
     ]
   },
@@ -316,6 +321,16 @@
         "check": "keep_instructions",
         "stage": "compaction",
         "mode": "warn"
+      },
+      {
+        "check": "change_before_yes",
+        "stage": "tool-batch",
+        "mode": "block"
+      },
+      {
+        "check": "yes_on_record",
+        "stage": "tool-batch",
+        "mode": "block"
       }
     ]
   },
@@ -472,6 +487,16 @@
         "check": "fixed_clock",
         "stage": "session-start",
         "mode": "warn"
+      },
+      {
+        "check": "session_settings",
+        "stage": "session-start",
+        "mode": "warn"
+      },
+      {
+        "check": "settings_not_loosened",
+        "stage": "config-change",
+        "mode": "block"
       }
     ]
   },

@@ -67,6 +67,10 @@ The sections the file can hold (each optional):
 <changes from the ladder's Defaults (its Caps rows), one "- Setting: value" line each, as the `settings` skill's Advanced settings lists them>
 ```
 
+## The sandbox
+
+When the user asks about the sandbox, or a session's start says it is off or not set up for Dovestar's tools, run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sandbox.py" show --project <the project's folder>` and show the user what it prints: how the sandbox is set, what is not installed, and the exact lines to add. Say what it does in a line: Claude Code then limits what every command, and every program a command starts, can write and which hosts it can reach, so it holds where reading a command's text can't; a command that needs more asks first. Write the lines to the project's `.claude/settings.local.json` only after the user's yes to them, joining each list with what the file already holds. Never turn it on, change it or turn it off without that yes. With it on, run `plan_file.py` and `guard_state.py` each as a command of its own (after `cd` or `&&` they stay inside and can't write), and keep the open-points list with the Edit and Write tools: the sandbox lets no other command write that folder. A plugin update moves its scripts, so the lines are shown again after one.
+
 ## Readiness check
 
 When the user asks "is this project ready", check the project against the practices (`${CLAUDE_PLUGIN_ROOT}/skills/plan/references/practices.md`, Using it):

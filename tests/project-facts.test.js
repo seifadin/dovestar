@@ -146,6 +146,13 @@ test('detect: python, make and markdown keep their rules beside packages; loose 
   assert.deepEqual(run('project_facts.py', init).fullCommands, ['npm run lint'], 'npm init\'s placeholder test is no check');
   const md = project({ '.markdownlint-cli2.jsonc': '{}', 'a.md': '' });
   assert.deepEqual(run('project_facts.py', md).fullCommands, ['npx markdownlint-cli2'], 'a markdownlint-cli2 config names its files: it joins the full set');
+  const inputs = (files) => run('project_facts.py', project({ 'a.md': '', 'a.sh': '', ...files })).commandsByPath.flatMap((r) => Object.entries(r.inputs ?? {}));
+  const known = inputs({ '.markdownlint-cli2.jsonc': '{"config":{"MD013":false}}' });
+  assert.deepEqual(known.map(([c]) => c), ['npx markdownlint-cli2 {files}', 'bash -n {file}'], 'what each result depends on is known');
+  assert.ok(known[0][1].includes('**/.markdownlint-cli2.jsonc') && known[0][1].includes('/package-lock.json'));
+  assert.deepEqual(known[1][1], []);
+  for (const text of ['{"customRules":["./r.js"]}', '{"config":{"extends":"x"}}'])
+    assert.deepEqual(inputs({ '.markdownlint-cli2.jsonc': text }).map(([c]) => c), ['bash -n {file}'], `${text}: what it depends on is not known`);
 });
 
 // The selection port's providers (decision 0028): a project's own affected-tests tool, where it tracks what a change
@@ -172,6 +179,120 @@ test('detect: pytest-testmon declared narrows pytest on a change; Bazel with tes
   assert.deepEqual(noTests.fullCommands, [], 'no test rule: bazel test would exit 4, so nothing is added');
   const checked = run('project_facts.py', project({ 'MODULE.bazel': '', 'src/BUILD.bazel': 'go_test(name = "t")\n', 'package.json': JSON.stringify({ scripts: { check: 'make all' } }) }));
   assert.deepEqual(checked.fullCommands, ['npm run check'], 'a root check script is the whole set');
+});
+
+// Nx and Turborepo (decision 0028): the tool runs its own affected tasks, dependents included. The commands themselves
+// were checked with real installs; these cases hold the detection to what those tools did.
+const json = (value) => JSON.stringify(value);
+const NX = 'NX_HEAD= npx nx affected -t lint test --base=HEAD --output-style=static';
+const TURBO = "npx turbo run lint test --filter='...[HEAD]'";
+const monorepo = (files, { head = true } = {}) => {
+  const root = project({
+    'packages/a/package.json': json({ name: 'a', scripts: { test: 't', lint: 'l', 'lint:css': 'c' } }), 'packages/a/i.js': '',
+    'packages/b/package.json': json({ name: 'b', scripts: { test: 't' }, dependencies: { a: '*' } }), 'README.md': '', ...files,
+  });
+  // A HEAD to compare with, borrowed from this repository's own history: nothing is committed.
+  if (head) {
+    const cloned = spawnSync('git', ['clone', '-q', '--bare', join(import.meta.dirname, '..'), join(root, '.git')], { encoding: 'utf8' });
+    assert.equal(cloned.status, 0, cloned.stderr);
+    spawnSync('git', ['-C', join(root, '.git'), 'config', 'core.bare', 'false']);
+    assert.equal(spawnSync('git', ['-C', root, 'read-tree', '--empty']).status, 0);
+  }
+  return run('project_facts.py', root);
+};
+const rootPackage = (tool, more = {}) => json({ name: 'root', workspaces: ['packages/*'], devDependencies: { [tool]: '*' }, ...more });
+const tool = (f) => f.commandsByPath.find((r) => r.paths.includes('**'))?.commands;
+const beside = (f) => f.commandsByPath.filter((r) => !r.paths.includes('**')).flatMap((r) => r.commands);
+
+test('detect: Nx and Turborepo run their own affected tasks in place of the scripts they run; the rest stays', () => {
+  const own = { scripts: { test: 'root', 'lint:docs': 'd' } };
+  const outside = { 'tools/x/package.json': json({ name: 'x', scripts: { test: 't' } }) };
+  const plain = monorepo({ 'package.json': rootPackage('other', own), ...outside });
+  for (const [name, config, command] of [['nx', { 'nx.json': '{}' }, NX], ['turbo', { 'turbo.json': json({ tasks: { lint: {}, test: {} } }) }, TURBO]]) {
+    const f = monorepo({ 'package.json': rootPackage(name, own), ...config, ...outside });
+    assert.deepEqual(f.commandsByPath.find((r) => r.commands[0] === command), { paths: ['**'], commands: [command] });
+    assert.deepEqual(beside(f), ['npm --prefix packages/a run lint:css', 'npm --prefix tools/x test', 'npm run lint:docs', 'npm test'],
+      `${name}: what the tool doesn't run keeps its rule`);
+    assert.deepEqual(f.fullCommands, plain.fullCommands, `${name}: the whole set is not narrowed`);
+    assert.equal(f.factSources[command], Object.keys(config)[0]);
+  }
+});
+
+test('detect: a tool that is not both configured and declared, or has no task to run, changes nothing', () => {
+  const facts = (files) => { const { commandsByPath, fullCommands } = monorepo(files, { head: false }); return { commandsByPath, fullCommands }; };
+  const packageRules = (f) => f.commandsByPath.filter((r) => r.commands[0].includes('--prefix'));
+  const plain = facts({ 'package.json': rootPackage('other') });
+  for (const files of [{ 'package.json': rootPackage('nx') }, { 'package.json': rootPackage('turbo') },
+    { 'package.json': rootPackage('other'), 'nx.json': '{}' }, { 'package.json': rootPackage('other'), 'turbo.json': json({ tasks: { test: {} } }) },
+    { 'package.json': rootPackage('turbo'), 'turbo.json': json({ tasks: { build: {}, typecheck: {} } }) },
+    { 'package.json': rootPackage('turbo'), 'turbo.json': '[broken' }]) {
+    const f = facts(files);
+    assert.equal(tool(f), undefined, json(files));
+    assert.deepEqual([packageRules(f), f.fullCommands], [plain.commandsByPath, plain.fullCommands], json(files));
+  }
+  const none = { 'packages/a/package.json': json({ name: 'a', scripts: { build: 'b' } }),
+    'packages/b/package.json': json({ name: 'b', scripts: { test: 'echo "Error: no test specified" && exit 1' } }) };
+  assert.deepEqual(facts({ 'package.json': rootPackage('nx'), 'nx.json': '{}', ...none }).commandsByPath, [], 'npm init\'s placeholder is no task');
+});
+
+test('detect: with no commit to compare with, the tool runs every package', () => {
+  const nx = monorepo({ 'package.json': rootPackage('nx'), 'nx.json': '{}' }, { head: false });
+  assert.deepEqual(tool(nx), ['npx nx run-many -t lint test --output-style=static']);
+  const turbo = monorepo({ 'package.json': rootPackage('turbo'), 'turbo.json': json({ tasks: { lint: {}, test: {} } }) }, { head: false });
+  assert.deepEqual(tool(turbo), ['npx turbo run lint test']);
+});
+
+test('detect: Turborepo tasks by name, by package, in a package\'s own file, with comments, and before version 2', () => {
+  const turbo = (config, files = {}, name = 'turbo.json', more = {}) => monorepo({ 'package.json': rootPackage('turbo', more), [name]: config, ...files }, { head: false });
+  assert.deepEqual(tool(turbo('{ // a note\n "tasks": { "test": { "outputs": ["x/**", "// no"] }, }, }', {}, 'turbo.jsonc')), ['npx turbo run test']);
+  assert.deepEqual(tool(turbo(json({ pipeline: { lint: {}, test: {} } }))), ['npx turbo run lint test']);
+  const one = turbo(json({ tasks: { 'a#test': {} } }));
+  assert.deepEqual([tool(one), beside(one)], [['npx turbo run test'], ['npm --prefix packages/a run lint', 'npm --prefix packages/a run lint:css', 'npm --prefix packages/b test']]);
+  const own = turbo(json({ tasks: { test: {} } }), { 'packages/a/turbo.json': json({ extends: ['//'], tasks: { lint: {}, test: { extends: false } } }) });
+  assert.deepEqual([tool(own), beside(own)], [['npx turbo run lint test'], ['npm --prefix packages/a run lint:css', 'npm --prefix packages/a test']], 'a package adds a task and opts out of another');
+  const root = { scripts: { test: 'r' } };
+  assert.ok(beside(turbo(json({ tasks: { test: {} } }), {}, 'turbo.json', root)).includes('npm test'), 'the root script needs its own entry');
+  assert.ok(!beside(turbo(json({ tasks: { test: {}, '//#test': {} } }), {}, 'turbo.json', root)).includes('npm test'));
+  const single = run('project_facts.py', project({ 'package.json': json({ scripts: { test: 'r' }, devDependencies: { turbo: '*' } }), 'turbo.json': json({ tasks: { test: {} } }) }));
+  assert.deepEqual(single.commandsByPath, [{ paths: ['**'], commands: ['npx turbo run test'] }], 'the only package is the root');
+  const nameless = turbo(json({ tasks: { test: {} } }), { 'packages/b/package.json': json({ scripts: { test: 't' } }) });
+  assert.ok(beside(nameless).includes('npm --prefix packages/b test'), 'Turborepo leaves out a package with no name');
+});
+
+test('detect: Nx targets from project.json, package.json and plugins; the whole set gains those no script holds', () => {
+  const nx = (files, config = '{}', more = {}) => monorepo({ 'package.json': rootPackage('nx', more), 'nx.json': config, ...files }, { head: false });
+  const target = nx({ 'libs/g/project.json': json({ name: 'g', targets: { typecheck: { command: 'x' } } }) });
+  assert.deepEqual(tool(target), ['npx nx run-many -t lint typecheck test --output-style=static']);
+  assert.ok(target.fullCommands.includes('npx nx run-many -t typecheck --output-style=static'));
+  const other = nx({ 'packages/b/project.json': json({ targets: { test: { executor: '@nx/jest:jest' } } }) });
+  assert.ok(beside(other).includes('npm --prefix packages/b test'), 'a target of its own takes the script\'s place in Nx, so the script stays');
+  const same = nx({ 'packages/b/project.json': json({ targets: { test: { executor: 'nx:run-script', options: { script: 'test' } } } }) });
+  assert.ok(!beside(same).includes('npm --prefix packages/b test'));
+  const some = nx({ 'packages/a/package.json': json({ name: 'a', nx: { includedScripts: ['test'] }, scripts: { test: 't', lint: 'l' } }) });
+  assert.deepEqual([tool(some), beside(some)], [['npx nx run-many -t test --output-style=static'], ['npm --prefix packages/a run lint']]);
+  assert.ok(!beside(nx({}, '{}', { nx: {}, scripts: { test: 'r' } })).includes('npm test'), 'an "nx" entry makes the root a project');
+  assert.ok(beside(nx({ '.nxignore': '# x\n/packages/b/\n' })).includes('npm --prefix packages/b test'), 'an ignored package is no project');
+  const plugin = (options, files) => tool(nx(files, json({ plugins: [{ plugin: '@nx/js/typescript', options }, '@nx/jest/plugin'] })));
+  const typed = ['npx nx run-many -t lint typecheck test --output-style=static'];
+  assert.deepEqual(plugin({}, { 'packages/a/tsconfig.json': '{}' }), typed);
+  assert.notDeepEqual(plugin({ typecheck: false }, { 'packages/a/tsconfig.json': '{}' }), typed);
+  assert.notDeepEqual(plugin({ typecheck: { targetName: 'tsc' } }, { 'packages/a/tsconfig.json': '{}' }), typed);
+  assert.notDeepEqual(plugin({}, {}), typed, 'no config file, no target');
+});
+
+test('detect: the workspace is read as npm, Yarn, pnpm and Lerna name it; a glob that can\'t be read never hides a package', () => {
+  const kept = (files) => beside(monorepo({ 'nx.json': '{}', ...files }, { head: false })).includes('npm --prefix packages/b test');
+  const bare = json({ devDependencies: { nx: '*' } });
+  const list = (workspaces) => ({ 'package.json': json({ devDependencies: { nx: '*' }, workspaces }) });
+  for (const files of [list(['./packages/*/']), list({ packages: ['packages/**'] }), list(['{apps,packages}/*']), list(['packages/a', 'packages/b']),
+    { 'package.json': bare, 'pnpm-workspace.yaml': 'packages: # all\n  - "packages/*"   # these\ncatalog:\n  x: 1\n' },
+    { 'package.json': bare, 'pnpm-workspace.yaml': "packages: ['packages/*', \"apps/*\"]" }, { 'package.json': bare, 'lerna.json': '{}' }]) {
+    assert.equal(kept(files), false, `in the workspace: ${json(files)}`);
+  }
+  for (const files of [list(['packages/a']), list(['packages/*', '!packages/b']), list(['packages/*', '!packages/[b]']), list('packages/*'),
+    { 'package.json': bare, 'pnpm-workspace.yaml': "packages:\n- packages/*\n\n- '!packages/b'\n" }]) {
+    assert.equal(kept(files), true, `outside it: ${json(files)}`);
+  }
 });
 
 test('reading a repository runs no program its own git settings name (core.fsmonitor)', () => {

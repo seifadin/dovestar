@@ -11,7 +11,28 @@ from checks import check
 
 HIDES_STATUS = re.compile(r"[;\n|]")   # `;`, a new line, `||` or a pipe
 
-WARNING_LINE = re.compile(r"\bwarn(?:ing)?s?\b|\u26a0", re.IGNORECASE)
+# What a tool prints for a warning, not a text that holds the word: a warning sign; a count of them ("3 warnings"); or a
+# label that opens the line, after at most a place, a time, a program's name or a bracketed note ("a.c:3:5: warning: x",
+# "(node:1) DeprecationWarning: x", "npm warn x", "[WARN] x", "  3:5  warning  x", "a.cs(5,13): warning CS1: x",
+# "12:00 - name - WARNING - x"), or a field of a log line ("level=warning"); or a
+# run that says it ended with some ("Compiled with warnings."). Another ordinary sentence is not seen.
+BEFORE_LABEL = (r"(?:(?:[^\s()]+\(\d+(?:,\d+)*\)\s*:|[\w./\\-]+\s+:|[\w.:-]+\s+-|CMake|"
+                r"\S*:\d+(?::\d+)?:?|\d+:\d+|\([^)]*\)|\[[^\]]*\]|[\w./\\@-]+:|\d[\d:.,TZ/+-]*|npm|pnpm|yarn|bun)"
+                r"\s+|[^\w\s]\s*){0,6}")
+LABEL = re.compile(rf"^\s*{BEFORE_LABEL}\[?\w*warn(?:ing)?s?(?:\[[^\]]*\]|\([^)]*\))?\]?(?::|\s+[^\s=(.,]|\s*$)",
+                   re.IGNORECASE)
+COUNTED = re.compile(r"\u26a0|\b(?:level|severity)=\"?warn(?:ing)?\b"
+                     r"|(?<![\d.])(?![0.]+\s)\d[\d.]*\s+(?:\w+\s+)?warnings?\b|\bwarnings?:\s*\d*[1-9]"
+                     r"|\b(?:compiled|built|build|succeeded|completed|finished|passed|ended|done)\b[^.]{0,40}"
+                     r"\bwith\s+(?:\w+\s+)?warnings?\b",
+                     re.IGNORECASE)
+LABEL_WITHIN = 300   # characters: a label stands at a line's start
+
+
+def warns(line):
+    return bool(COUNTED.search(line) or LABEL.match(line[:LABEL_WITHIN]))
+
+
 QUOTE = re.compile(r'"([^"]+)"|\u201c([^\u201d]+)\u201d')
 SHOWN = 5
 
@@ -38,7 +59,9 @@ def without(quiet, line):
 
 @check()
 def accepted_warnings_listed(ctx):
-    """Every warning line a check printed is accepted in the profile, or reported. A line that reports one test's
+    """Every warning line a check printed is accepted in the profile, or reported. A warning line has a warning sign, a
+    count, a label at its start, or says the run ended with warnings; one a tool words as any other sentence is not
+    seen, so that a sentence holding the word is no false alarm. A line that reports one test's
     result (defaults' testResultLinePatterns: a TAP test point or subtest, a spec reporter's mark, pytest's verbose
     result) names the test, so a test called "warns on ..." is not a warning; a warning the test prints is."""
     if not ctx.is_bash or not ctx.check_runs():
@@ -47,7 +70,7 @@ def accepted_warnings_listed(ctx):
     quiet = [re.compile(p, re.IGNORECASE) for p in ctx.defaults.get("quietWarningPatterns", [])]
     results = [re.compile(p) for p in ctx.defaults.get("testResultLinePatterns", [])]
     lines = [line.strip() for line in ctx.whole_output().splitlines()
-             if WARNING_LINE.search(without(quiet, line)) and not any(r.search(line) for r in results)]
+             if warns(without(quiet, line)) and not any(r.search(line) for r in results)]
     unlisted = [line for line in lines if not any(p.search(line) for p in accepted)]
     if not unlisted:
         return None
@@ -65,16 +88,13 @@ def record_passing_code(ctx):
     if not ctx.is_bash or ctx.event.failed or HIDES_STATUS.search(ctx.event.command or "") or \
             ctx.event.in_background:
         return None
-    units = ctx.repeat_units()
-    tree = ctx.tree_fingerprint() if units else None
-    if tree is None:
-        return None
-    for unit in units:
+    for unit in ctx.repeat_units() or []:
         if unit["files"]:
+            marks = {f: ctx.result_mark(unit, f) for f in unit["files"]}
             files = ctx.state.setdefault("passedFiles", {}).setdefault(unit["key"], {})
-            files.update(dict.fromkeys(unit["files"], tree))
-        else:
-            ctx.state["passed"][unit["key"]] = tree
+            files.update({f: mark for f, mark in marks.items() if mark is not None})
+        elif ctx.result_mark(unit) is not None:
+            ctx.state["passed"][unit["key"]] = ctx.result_mark(unit)
     return None
 
 

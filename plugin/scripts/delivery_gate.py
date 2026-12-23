@@ -8,9 +8,11 @@ by shell_commands.py, which says what it can and can't read.
 
 Every other tool passes untouched. A command it can't read passes too, with a note: a gate on every
 tool that failed closed would stop all work, and the release guard stays the hard stop for pushes,
-publishing and deploying.
+publishing and deploying. A request to this machine's own address passes: it can't tell a port that is forwarded to
+another machine (`ssh -L`, a tunnel) from a local server.
 """
 
+import os
 import re
 
 import hosts
@@ -127,6 +129,60 @@ def curl_sends(args):
     return data, upload, get
 
 
+# A request that stays on this machine hands nothing over: every address is written out as the machine's own, with no
+# option or variable that could send it elsewhere (a proxy, another address for the name, a config file named or kept at
+# home, a redirect).
+HERE_ONLY = re.compile(r"^(?:https?://)?(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#][^\s@\\]*)?$",
+                       re.IGNORECASE)
+CURL_ELSEWHERE = ("proxy", "preproxy", "socks", "resolve", "connect-to", "config", "location", "url", "next", "doh-url",
+                  "unix-socket", "abstract-unix-socket", "expand", "variable", "interface", "haproxy", "dns", "netrc")
+CURL_ELSEWHERE_LETTERS = set("xKL:")
+CURL_LONG_VALUES = {"--request", "--header", "--output", "--max-time", "--connect-timeout", "--retry", "--retry-delay",
+                    "--user", "--user-agent", "--write-out", "--cookie", "--cookie-jar", "--referer"}
+PROXIES = ("http_proxy", "https_proxy", "all_proxy")
+
+
+def proxied(assignments):
+    """Whether a proxy variable is set, on the line or around it, with no exception for this machine."""
+    given = {**os.environ, **assignments}
+    excepted = re.split(r"[\s,]+", f"{given.get('no_proxy', '')},{given.get('NO_PROXY', '')}")
+    return any(given.get(p) or given.get(p.upper()) for p in PROXIES) and \
+        not {"localhost", "127.0.0.1", "*"} & set(excepted)
+
+
+def configured(assignments):
+    """Whether curl reads a config file of the user's own, which can send a request elsewhere."""
+    given = {**os.environ, **assignments}
+    home = given.get("HOME") or os.path.expanduser("~")
+    folders = [(given.get("CURL_HOME"), ".curlrc"), (given.get("XDG_CONFIG_HOME") or f"{home}/.config", "curlrc"),
+               (home, ".curlrc"), (given.get("USERPROFILE"), "_curlrc")]
+    return any(folder and os.path.lexists(os.path.join(folder, name)) for folder, name in folders)
+
+
+def curl_stays_here(args, assignments):
+    if proxied(assignments) or configured(assignments):
+        return False
+    addresses, i = [], 0
+    while i < len(args):
+        arg, takes = args[i], False
+        if arg.startswith("--"):
+            name = arg[2:].partition("=")[0].removeprefix("no-")
+            if any(o.startswith(name) or name.startswith(o) for o in CURL_ELSEWHERE):
+                return False
+            takes = "=" not in arg and (arg in CURL_LONG_VALUES or curl_long_option(arg) is not None)
+        elif arg.startswith("-") and len(arg) > 1:
+            for k, letter in enumerate(arg[1:]):
+                if letter in CURL_ELSEWHERE_LETTERS:
+                    return False
+                if letter in CURL_VALUE_LETTERS:
+                    takes = k == len(arg) - 2   # the value is the next word
+                    break
+        else:
+            addresses.append(arg)
+        i += 2 if takes else 1
+    return bool(addresses) and all(HERE_ONLY.match(a) for a in addresses)
+
+
 def curl_reason(args):
     method = last_value(args, ("-X",), ("--request",))
     if method in WRITE_METHODS:
@@ -169,11 +225,13 @@ REASONS = {
 }
 
 
-def shell_reason(words):
+def shell_reason(words, set_before=None):
     """Why this simple command hands work over, or None: a hand-over tool, or a release (gh's own
     releases are among its write commands)."""
-    name, args, _ = command_word(words)
+    name, args, assignments = command_word(words)
     judge = REASONS.get(name)
+    if name == "curl" and curl_stays_here(args, {**(set_before or {}), **assignments}):
+        return None
     if judge:
         return judge(args)
     if "--dry-run" in args:   # a rehearsal of a release hands nothing over
@@ -188,10 +246,14 @@ def shell_delivery(command, cwd, profile, notes):
     except Unreadable as reason:   # judge what could be read; the rest goes through, with a note
         notes.append(f"{reason}; that part of the command was let through unread.")
         commands = reason.commands
+    set_before = {}   # what earlier commands of the line set, a proxy among them
     for words in commands:
-        reason = shell_reason(words)
+        reason = shell_reason(words, set_before)
         if reason:
             return reason
+        name, args, assignments = command_word(words)
+        if not name or name in ("export", "declare", "typeset"):
+            set_before |= assignments | dict(w.split("=", 1) for w in args if "=" in w)
     for pattern in profile.get("deliveryCommands") or []:
         try:
             if re.search(pattern, command):

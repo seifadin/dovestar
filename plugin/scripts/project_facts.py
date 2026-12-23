@@ -6,12 +6,14 @@ selection port's providers (selection/, decision 0028), with the readings they s
   package.json      every package (the root and any folder holding one): its "test", "lint", "lint:*" and
                     "typecheck" scripts for a change, with "build" in the full set only; the full set uses
                     "check" alone where a package has it.
-                    A changed file runs the scripts of the nearest package above it (Nx's and Turborepo's
-                    package-level "affected"); a file in no package runs the root's.
+                    A changed file runs the scripts of the nearest package above it; a file in no package
+                    runs the root's.
   pyproject.toml    pytest when it configures [tool.pytest…], ruff when it configures [tool.ruff…]
   Makefile          the targets test, lint and check, as `make <target>`
   markdownlint      a markdownlint config: markdownlint-cli2 on changed .md files
   shell scripts     `bash -n` on changed .sh files
+  Nx, Turborepo     nx.json or turbo.json(c), with the tool declared in the root package.json: its own affected
+                    lint, typecheck and test, dependent packages included, in place of the scripts it runs
   affected tests    pytest-testmon declared: `pytest --testmon` on a Python change; Bazel (MODULE.bazel or
                     WORKSPACE, with a test rule): `bazel test //...`, exact by its own cache
   interface         files of interface types (html, css, jsx, tsx, vue, svelte…), every file in a folder

@@ -28,7 +28,7 @@ import sys
 import time
 
 import estimates
-from hook_support import chat_file, data_folder, glob_match, locked, read_json, write_json
+from hook_support import chat_file, data_folder, glob_match, locked, read_json, why_unwritten, write_json
 
 STATES = ["planned", "confirmed", "building", "checking", "delivering", "delivered"]
 SIZES = ["XS", "S", "M", "L"]
@@ -511,7 +511,7 @@ def main(argv):
             else:
                 state_command(path, plan, option(args, "--to"))
     except (OSError, ValueError) as error:
-        fail(f"{error.__class__.__name__}: {error}")
+        fail(why_unwritten(error))
 
 
 if __name__ == "__main__":

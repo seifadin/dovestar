@@ -6,6 +6,7 @@ repository. errors.log holds the most recent full error reports, at most LOG_LIM
 oldest reports are dropped first.
 """
 import contextlib
+import errno
 import functools
 import hashlib
 import json
@@ -69,6 +70,15 @@ def record_error(hook):
     except OSError:
         return None
     return path
+
+
+def why_unwritten(error):
+    """An error's text for the command-line tools; where a sandbox may be the reason, how to run the tool outside it."""
+    text = f"{error.__class__.__name__}: {error}"
+    if getattr(error, "errno", None) in (errno.EROFS, errno.EPERM):
+        text += (" (in Claude Code's sandbox, run this tool as a command of its own, with nothing before or after it, "
+                 "once the setup skill's sandbox lines are in the settings)")
+    return text
 
 
 PLUGIN_PREFIX = "dovestar:"

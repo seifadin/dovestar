@@ -92,11 +92,20 @@ test('the card format in the plugin matches the fields the library checks', () =
   for (const s of KINDS.practices.sections) assert.match(text, new RegExp(`^## ${s}$`, 'm'));
 });
 
-test('the manifest declares the hosts the plugin reaches, and nothing else: the library and the vendors\' pages', () => {
+test('the manifest declares the hosts the plugin reaches, and nothing else: the library, the vendors\' pages and its server', () => {
   const text = read('skills', 'plan', 'references', 'practices.md');
   const vendors = Object.values(JSON.parse(read('scripts', 'vendors.json'))).flatMap((v) => [...v.docs, v.deprecations, v.pricing]).join(' ');
-  const hosts = [...new Set([...`${text} ${vendors}`.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map((m) => m[1]))];
+  const servers = Object.values(JSON.parse(read('.mcp.json')).mcpServers).map((s) => s.url).join(' ');
+  const hosts = [...new Set([...`${text} ${vendors} ${servers}`.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map((m) => m[1]))];
   assert.deepEqual(manifest.network?.hosts, hosts);
+});
+
+test('the plugin brings its server: one remote address, the Worker\'s own, with no key and nothing started here', () => {
+  const { mcpServers } = JSON.parse(read('.mcp.json'));
+  const worker = readFileSync(join(import.meta.dirname, '..', 'server', 'wrangler.jsonc'), 'utf8').match(/"name": "([^"]+)"/)[1];
+  const path = readFileSync(join(import.meta.dirname, '..', 'server', 'protocol.py'), 'utf8').match(/^PATH = "([^"]+)"/m)[1];
+  assert.deepEqual(mcpServers, { dovestar: { type: 'http', url: `https://${worker}.dovestar.workers.dev${path}` } });
+  assert.ok(!read('skills', 'plan', 'references', 'ladder.md').includes('workers.dev'), 'the address is written once');
 });
 
 test('the manifest names an icon that exists in the plugin', () => {

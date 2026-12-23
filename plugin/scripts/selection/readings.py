@@ -1,6 +1,7 @@
 """The readings of a project's own files that the selection adapters share (decision 0028): its package scripts and
-dependencies, its Python, make and markdownlint configuration, and which package folder holds a file. Nothing here
-runs a project file; it only reads them. project_facts.py reads the interface and shared paths with them too."""
+dependencies, a tool's JSON configuration, its Python, make and markdownlint configuration, and which package folder
+holds a file. Nothing here runs a project file; it only reads them. project_facts.py reads the interface and shared
+paths with them too."""
 import json
 import os
 import re
@@ -16,6 +17,11 @@ MAKE_TARGETS = ("test", "lint", "check")
 # A Makefile rule: "a b: deps" or "a::"; not an assignment (:= or ::=).
 MAKE_RULE = re.compile(r"^([A-Za-z][\w.\- \t]*?)\s*(?:::(?!=)|:(?![:=]))", re.MULTILINE)
 NPM_INIT_TEST = re.compile(r'^echo "Error: no test specified" && exit 1$')   # npm init's placeholder, always fails
+TURBO_CONFIGS = ("turbo.json", "turbo.jsonc")
+# A string is matched first and kept, so what looks like a comment or a comma inside one stays.
+JSON_STRING = r'("(?:[^"\\]|\\.)*")'
+JSON_COMMENT = re.compile(JSON_STRING + r"|//[^\n]*|/\*.*?\*/", re.DOTALL)
+TRAILING_COMMA = re.compile(JSON_STRING + r"|,(?=\s*[}\]])", re.DOTALL)
 
 
 def read_text(path):
@@ -29,26 +35,41 @@ def read_text(path):
         return None
 
 
-def scripts_of(root, folder):
-    """A package's scripts (name → command text), or {} when its package.json can't be read."""
-    text = read_text(os.path.join(root, folder, "package.json"))
+def parsed(text):
+    """The object a JSON text holds, or {} (no text, not JSON, not an object)."""
     try:
         data = json.loads(text) if text else {}
     except (ValueError, RecursionError):
         return {}
-    scripts = data.get("scripts") if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def read_json(path):
+    """A tool's JSON configuration, where comments and trailing commas are allowed, or {} when it can't be read."""
+    text = JSON_COMMENT.sub(lambda m: m[1] or " ", read_text(path) or "")
+    return parsed(TRAILING_COMMA.sub(lambda m: m[1] or "", text))
+
+
+def manifest_of(root, folder):
+    """A package's package.json, or {} when it can't be read."""
+    return parsed(read_text(os.path.join(root, folder, "package.json")))
+
+
+def scripts_of(root, folder):
+    """A package's scripts (name → command text), or {} when its package.json can't be read."""
+    scripts = manifest_of(root, folder).get("scripts")
     return {k: v for k, v in scripts.items() if isinstance(v, str) and v.strip()} if isinstance(scripts, dict) else {}
 
 
+def real_scripts(scripts):
+    """The scripts without npm init's placeholder test."""
+    return {k: v for k, v in scripts.items() if not (k == "test" and NPM_INIT_TEST.match(v.strip()))}
+
+
 def dependencies_of(root, folder):
-    text = read_text(os.path.join(root, folder, "package.json"))
-    try:
-        data = json.loads(text) if text else {}
-    except (ValueError, RecursionError):
-        return set()
-    found = set()
+    data, found = manifest_of(root, folder), set()
     for key in ("dependencies", "devDependencies", "peerDependencies"):
-        if isinstance(data, dict) and isinstance(data.get(key), dict):
+        if isinstance(data.get(key), dict):
             found.update(data[key])
     return found
 
@@ -59,13 +80,13 @@ def npm_run(folder, name):
 
 
 def path_commands(scripts, folder):
-    scripts = {k: v for k, v in scripts.items() if not (k == "test" and NPM_INIT_TEST.match(v.strip()))}
+    scripts = real_scripts(scripts)
     lints = [n for n in ("lint", *sorted(n for n in scripts if n.startswith("lint:"))) if n in scripts]
     return [npm_run(folder, n) for n in lints + [n for n in PATH_SCRIPTS if n != "lint" and n in scripts]]
 
 
 def full_commands(scripts, folder):
-    scripts = {k: v for k, v in scripts.items() if not (k == "test" and NPM_INIT_TEST.match(v.strip()))}
+    scripts = real_scripts(scripts)
     if "check" in scripts:
         return [npm_run(folder, "check")]
     return path_commands(scripts, folder) + [npm_run(folder, n) for n in FULL_ONLY if n in scripts]

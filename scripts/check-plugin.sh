@@ -54,14 +54,25 @@ UNKNOWN=$(printf '%s\n' "${OUT}" | R="${TOP}" awk '
   /^Provides:$/ { part = "provides"; next }
   /^About these checks:$/ { part = "about"; next }
   /^[^[:space:]]+ Advice \(does not change the verdict\):$/ { part = "advice"; next }
+  part == "provides" && /^  > mcpServers: [a-z0-9-]+ http https:\/\/[a-z0-9.-]+\/[a-z0-9\/-]*$/ {
+    host = $NF; sub(/^https:\/\//, "", host); sub(/\/.*$/, "", host); gsub(/\./, "[.]", host); served[host] = 1; next
+  }
   /^  > / {
-    if (part == "provides" && $0 ~ /^  > (hooks|skills|agents|commands|mcpServers|lspServers|outputStyles): /) next
+    if (part == "provides" && $0 ~ /^  > (hooks|skills|agents|commands|lspServers|outputStyles): /) next
     if (part == "about" && index($0, about) == 1 && substr($0, length(about) + 1) ~ /^( LICENSE was taken from it, because this plugin folder has none of its own\.)?( For a plugin submitted from a git repository, the repository root is the top folder of that repository, with only what is committed there, so check that the folder named above is that top folder\.)?$/) next
     if (part == "advice") next
     print; next
   }
   { part = "" }
-  /^Hosts: [a-z0-9.-]+ \(declared\)(, [a-z0-9.-]+ \(declared\))*$/ || /^Hosts not read for: [a-zA-Z]+ \([0-9]+\)(, [a-zA-Z]+ \([0-9]+\))*$/ { next }
+  # The host of a server the plugin brings carries no mark: it is known from the server'"'"'s own line above.
+  /^Hosts: / {
+    whole = $0
+    for (host in served) gsub("(^Hosts: |, )" host "(,|$)", "&\001", $0)
+    gsub(/,\001/, " (declared),", $0); gsub(/\001/, " (declared)", $0)
+    if ($0 ~ /^Hosts: [a-z0-9.-]+ \(declared\)(, [a-z0-9.-]+ \(declared\))*$/) next
+    print whole; next
+  }
+  /^Hosts not read for: [a-zA-Z]+ \([0-9]+\)(, [a-zA-Z]+ \([0-9]+\))*$/ { next }
   $0 == "Plugin directory checks for " R "/plugin. The plugin directory is the catalog that plugins are submitted to; this is a subset of what it runs." { next }
   /^[^[:space:]]+ These checks found nothing to report$/ || /^[^[:space:]]+ Validation passed$/ { next }
   /^The directory also runs a safety scan and a policy review that this command does not\.$/ { next }

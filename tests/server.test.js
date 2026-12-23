@@ -187,13 +187,8 @@ print(json.dumps([*r.found, asked]))`, [method, url, headers, body, allowed]);
   assert.deepEqual(run('GET', 'https://mcp.example.workers.dev/', {}, '').slice(0, 2), [404, null]);
 });
 
-test("the plugin names the server's address once in its skills, and the Worker's name matches it", () => {
-  const ladder = readFileSync(join(ROOT, 'plugin', 'skills', 'plan', 'references', 'ladder.md'), 'utf8');
-  const address = ladder.match(/https:\/\/([a-z0-9-]+)\.[a-z0-9-]+\.workers\.dev(\/\w+)/);
-  const config = readFileSync(join(ROOT, 'server', 'wrangler.jsonc'), 'utf8');
-  assert.equal(config.match(/"name": "([^"]+)"/)[1], address[1]);
-  assert.equal(py('print(json.dumps(protocol.PATH))'), address[2]);
-  assert.doesNotMatch(config, /kv_namespaces|d1_databases|r2_buckets|durable_objects/, 'no storage is bound');
+test('no storage is bound to the Worker', () => {
+  assert.doesNotMatch(readFileSync(join(ROOT, 'server', 'wrangler.jsonc'), 'utf8'), /kv_namespaces|d1_databases|r2_buckets|durable_objects/);
 });
 
 test('the Worker is set to start: `workers` comes from the runtime, since nothing here bundles it', () => {

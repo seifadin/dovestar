@@ -6,10 +6,11 @@
 #      files the generator reads: the indexes, the plugin's bundled Core cards, the guards file and the
 #      ladder's generated tables are written (scripts/records.js) and added to this commit; unstaged or
 #      untracked edits to records, cards or those files, or a record it can't read, stop it.
-#   3. A staged .md file: markdownlint over the hand-written Markdown, and the in-repo link check.
+#   3. A staged .md file: markdownlint over the hand-written Markdown, in-repo links included.
 #   4. A staged plugin/, tests/ or scripts/ file: the tests (npm test), so a broken plugin is never
 #      committed.
 # A failing check prints its failures in short and keeps its whole output in a file (practice 0012).
+# In a terminal, checks 3 and 4 show a progress line while they run (run_check in scripts/common.sh).
 
 set -euo pipefail
 # shellcheck source=scripts/common.sh
@@ -26,7 +27,7 @@ if [[ "${NAMES}" == *$'\n'* ]]; then
 fi
 STAGED=${NAMES//$'\001'/$'\n'}
 
-if [[ ! -x "${BIN}/markdownlint-cli2" ]] || [[ ! -x "${BIN}/markdown-link-check" ]]; then
+if [[ ! -x "${BIN}/markdownlint-cli2" ]]; then
   echo "✗ The checks' tools are missing: run npm ci, then commit again."
   exit 1
 fi
@@ -78,35 +79,26 @@ if printf '%s\n' "${STAGED}" | grep -qE "^(docs/adr/|practices/|plugin/skills/pl
   echo "✓ Indexes and bundled cards written and added."
 fi
 
+LOG=""
 if printf '%s\n' "${STAGED}" | grep -qE '\.md$'; then
-  echo "→ Markdown checks (markdownlint, links)..."
-  if ! LOG=$("${BIN}/markdownlint-cli2" 2>&1); then
+  announce_check "→ Markdown checks (markdownlint, links)..."
+  run_check LOG "Markdown checks" "${BIN}/markdownlint-cli2"
+  if [[ "${CHECK_STATUS}" -ne 0 ]]; then
     printf '%s\n' "${LOG}" | sed 's/^/    /'
     echo "✗ markdownlint found the above: commit stopped."
     exit 1
   fi
-  FAILED=false
-  DOCS=$(git ls-files '*.md')
-  while IFS= read -r DOC; do
-    if ! LOG=$("${BIN}/markdown-link-check" -q -c .markdown-link-check.json "${DOC}" 2>&1); then
-      printf '%s\n' "${LOG}" | sed 's/^/    /'
-      FAILED=true
-    fi
-  done <<< "${DOCS}"
-  if [[ "${FAILED}" = true ]]; then
-    echo "✗ Dead links above: commit stopped."
-    exit 1
-  fi
-  echo "✓ Markdown checks passed."
+  check_passed "Markdown checks passed."
 fi
 
 if printf '%s\n' "${STAGED}" | grep -qE '^(plugin|tests|scripts)/'; then
-  echo "→ Tests..."
-  if ! LOG=$(npm test --silent 2>&1); then
+  announce_check "→ Tests..."
+  run_check LOG "Tests" npm test --silent
+  if [[ "${CHECK_STATUS}" -ne 0 ]]; then
     FULL="$(git rev-parse --git-dir)/dovestar-tests.log"
     show_failure "${LOG}" "${FULL}"
     echo "✗ Tests failed (above: the totals and the failing tests; the whole run: ${FULL}): commit stopped."
     exit 1
   fi
-  echo "✓ Tests passed."
+  check_passed "Tests passed."
 fi

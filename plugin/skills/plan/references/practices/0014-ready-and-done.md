@@ -19,6 +19,8 @@
 - **Enforced by:** snapshot_restored (session-start, warn)
 - **Enforced by:** save_snapshot (compaction, warn)
 - **Enforced by:** keep_instructions (compaction, warn)
+- **Enforced by:** change_before_yes (tool-batch, block)
+- **Enforced by:** yes_on_record (tool-batch, block)
 
 ## Practice
 
@@ -30,4 +32,4 @@ Without explicit checklists, "ready" and "done" mean something different to each
 
 ## How to check
 
-Both checklists are known: the minimum below plus what the project's own rules add; an open-points list exists for the work in progress; work starts only with the DoR met, and is handed over only with the DoD met and the list empty; the project's tooling enforces it where it can. Checks guard each step: a plan's size must be the one its scores give; writes and agent starts wait for a confirmed plan that has not yet been delivered; a write outside the plan joins it while the size holds and otherwise asks the work owner; hand-over waits for an empty open-points list and a Misses entry, and the plan's confirmation is recorded from the work owner's own message. Whether the two checklists are the right ones stays judgment.
+Both checklists are known: the minimum below plus what the project's own rules add; an open-points list exists for the work in progress; work starts only with the DoR met, and is handed over only with the DoD met and the list empty; the project's tooling enforces it where it can. Checks guard each step: a plan's size must be the one its scores give; writes and agent starts wait for a confirmed plan that has not yet been delivered; a write outside the plan joins it while the size holds and otherwise asks the work owner; hand-over waits for an empty open-points list and a Misses entry, and the plan's confirmation is recorded from the work owner's own message, and compared with the chat's own record where the host keeps one the checks can read; a change to the project before that confirmation is reported after the command that made it, whatever the command's text said. Whether the two checklists are the right ones stays judgment.

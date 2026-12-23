@@ -13,16 +13,18 @@ It stops, in any letter case, quotes and PowerShell's escapes aside:
     be read in time;
   - agents: any text that names git; a program that publishes or deploys, with its verb;
   - anyone: a path to the plugin's data folder, into it, or to a folder above it below the home folder.
-What it can't see: a word built or decoded at run time ("pu" + "sh", a variable, a character code), a script file's
-contents, npm started through its own script (node …/npm-cli.js), an alias written into git's config.worktree, and
-the data folder reached from the current folder (a folder change, `.claude/..`), by a command on the home folder or
-one above it, by a name built at run time (Join-Path, cmd's !USERPROFILE!) or shortened by Windows (CLAUDE~1), or
-through a link. No other guard of the shell stage reads PowerShell."""
+  - anyone: a text built while it runs and run as code (`iex ("pu" + "sh")`, `… | iex`), git's command built that way
+    (`git $x`), and a program built that way (`& $x`) beside a word that says push (for agents: commit, publish or
+    release too): it can't be read, so it has to be written out. `& $python -m pytest` alone passes.
+What it can't see: another word built or decoded at run time (a variable, a character code), a script file's contents,
+and the data folder reached from the current folder (a folder change, `.claude/..`), by a command on the home folder
+or one above it, by a name built at run time (Join-Path) or shortened by Windows (CLAUDE~1), or through a link. No
+other guard of the shell stage reads PowerShell."""
 import fnmatch
 import os
 import re
 
-from releases import GH_RELEASE_ENDPOINT, PACKAGE_MANAGERS, RELEASE_COMMANDS
+from releases import GH_RELEASE_ENDPOINT, PACKAGE_MANAGERS, RELEASE_COMMANDS, SCRIPTS_OF
 
 QUOTES = re.compile("[\"'\u2018-\u201b\u201c-\u201e]")   # every character PowerShell takes as a quote
 DASHES = re.compile("[\u2010-\u2015\u2212]")
@@ -34,15 +36,28 @@ PUSH = re.compile(r"push(?!-location|d\b)|send-pack")
 PAST_HOOKS = re.compile(r"commit|--no-v|hookspath|husky")
 # An alias given to one command (git -c alias.x=…), and git told a setting (git config, --config-env, GIT_CONFIG_…).
 ONE_ALIAS = re.compile(r"(?<![\w-])-c[\s,]*alias\.")
-SETTING = re.compile(r"(?<![\w.-])config(?![\w./\\])|--config|git_?config")
+SETTING = re.compile(r"(?<![\w.-])config(?![\w./\\])|--config|git_?config|config\.worktree")
 SET_PAST_HOOKS = re.compile(r"alias|--rem|--ren|(?:remove|rename)-s")
 # -EncodedCommand, or a shorter form of it, also glued to the program's name (powershell/enc).
 ENCODED = re.compile(r"(?:(?<![\w.-])|(?<=powershell)|(?<=pwsh)|(?<=\.exe))(?:-+|/)e(?:nc(?!oding)|[nc]?(?![\w-]))")
 RELEASE_VERB = re.compile(r"release|publ(?!ic)|^pub$|deploy")   # npm takes a shortened publish
 RUNS = {"run", "run-script"}
+INSTALLS = {"install", "i", "ci", "add", "remove", "uninstall", "update", "view", "outdated"}
+INSTALLERS = PACKAGE_MANAGERS | {"pip", "pip3", "pipx", "winget", "choco", "scoop"}
+STATEMENTS = re.compile(r"[;|&\n{}()]+")
 # A path, a scoped package or a file: a script's name only after run.
 A_FILE = re.compile(r"[\\/]|\.(?:[cm]?[jt]sx?|json|md)$")
 LONGEST_COMMAND = 100_000
+# What runs a word built at run time: the call operators on a whole variable or an expression, the commands that run a
+# text, and git given its command that way. A path that ends in a plain name ("$dir/npm.cmd") is read by that name.
+WHOLE_VARIABLE = r"\$\{?[\w:]+\}?(?=[\s;|)}]|$)"
+BUILT_PROGRAM = re.compile(rf"(?:^|[\s;|{{(=])(?:(?<!&)&(?!&)|\.(?=\s))\s*(?:{WHOLE_VARIABLE}|\$?\()"
+                           rf"|\b(?:start-process|saps|start)\s+(?:-filepath\s+)?(?:{WHOLE_VARIABLE}|\()")
+BESIDE = re.compile(r"push(?!-location|d\b)|send-pack|--no-v")   # what makes such a program a stop, for anyone
+BESIDE_FOR_AGENTS = re.compile(rf"{BESIDE.pattern}|commit|release|publish|deploy")
+RUNS_BUILT = re.compile(r"\b(?:iex|invoke-expression)\b[^\n;|]*[$(+]|\|\s*(?:iex|invoke-expression)\b"
+                        r"|\[(?:\w+\.)*scriptblock\]\s*::\s*create|\.invokescript\s*\("
+                        rf"|(?:^|[;|&({{=\n])\s*(?:[\w:./\\-]*[/\\])?git(?:\.exe)?\s+(?:{WHOLE_VARIABLE}|\$?\()")
 BASH = "run it through the Bash tool, where it is read word by word, if it is harmless"
 
 
@@ -59,18 +74,30 @@ def words_of(text):
     found = set()
     for word in BETWEEN.split(text):
         found |= {word, re.sub(r"^(?:/[a-z])*/[ck]", "", word), PROGRAM_ENDING.sub("", re.split(r"[\\/]", word)[-1])}
+    found |= {SCRIPTS_OF[w] for w in found & set(SCRIPTS_OF)}   # node …/npm-cli.js is npm
     return found - {""}
 
 
 def releases(texts):
     """The program that publishes or deploys, or None."""
-    words = set().union(*map(words_of, texts))
+    words = set()
+    for part in (p for text in texts for p in STATEMENTS.split(text)):
+        found = words_of(part)
+        words |= {w for w in found if RELEASE_COMMANDS.get(w) != ()} if installs(part) else found
     if "gh" in words and (words & {"release", "merge"} or any(map(GH_RELEASE_ENDPOINT.search, texts))):
         return "gh"
     if words & PACKAGE_MANAGERS and any(RELEASE_VERB.search(w) for w in words if words & RUNS or not A_FILE.search(w)):
         return min(words & PACKAGE_MANAGERS)
     return next((name for name, verbs in RELEASE_COMMANDS.items()
                  if name in words and (not verbs or words & set(verbs))), None)
+
+
+def installs(part):
+    """Whether one statement has a package manager install, list or remove tools: one it names is not run. Judged one
+    statement at a time: an install beside a release spares only its own words."""
+    words = [w for w in BETWEEN.split(part) if w]
+    program = PROGRAM_ENDING.sub("", re.split(r"[\\/]", words[0])[-1]) if words else ""
+    return program in INSTALLERS and bool(INSTALLS & set(words)) and not RUNS & set(words)
 
 
 def git_reason(texts, agent, may_push):
@@ -100,6 +127,10 @@ def judge(command, agent, may_push):
     texts = readings(command)
     if any(("powershell" in t or "pwsh" in t) and ENCODED.search(t) for t in texts):
         return "a PowerShell command given encoded can't be read, so it was blocked to be safe; give it as plain text."
+    beside = BESIDE_FOR_AGENTS if agent else BESIDE
+    if RUNS_BUILT.search(texts[0]) or (BUILT_PROGRAM.search(texts[0]) and any(map(beside.search, texts))):
+        return ("this PowerShell command runs a program, or a git command, that is built while it runs, so it can't be "
+                "read; write its name out.")
     reason = git_reason(texts, agent, may_push)
     found = releases(texts) if agent and not reason else None
     if found:
@@ -107,11 +138,13 @@ def judge(command, agent, may_push):
     return reason
 
 
-# The home folder by its names: ~, $HOME, ${env:HOME}, $($HOME), $env:USERPROFILE, $env:HOMEPATH, %USERPROFILE%.
-HOME = re.compile(r"(?:~|\$\(?\$?\{?(?:\w+:)?(?:home|userprofile|homepath)\}?\)?|%(?:home|userprofile|homepath)%)(?=/)")
+# The home folder by its names: ~, $HOME, ${env:HOME}, $($HOME), $env:USERPROFILE, $env:HOMEPATH, %USERPROFILE%,
+# and cmd's !USERPROFILE!.
+HOME = re.compile(r"(?:~|\$\(?\$?\{?(?:\w+:)?(?:home|userprofile|homepath)\}?\)?|%(?:home|userprofile|homepath)%"
+                  r"|!(?:home|userprofile|homepath)!)(?=/)")
 THIS_PROJECT = re.compile(r"\$\{?(?:pwd|psscriptroot)\}?(?=/)")   # variables that never stand for the home folder
 LONGEST_NAME = 255   # characters a file system takes in one name
-A_VARIABLE = re.compile(r"[$~%]")
+A_VARIABLE = re.compile(r"[$~%]|!\w+!")
 GAP = "\0"   # stands for a space inside the home folder's own path, so the path stays one word
 
 
@@ -153,6 +186,12 @@ def reaches(path, parts, home):
         if len(word) - i >= least and re.search(r"\w", word[i]) and meets(word[i:i + len(below)], below):
             return True
     return False
+
+
+def names_entry(command, names):
+    """The first of these file names the command holds, or None."""
+    texts = readings(command) if len(command) <= LONGEST_COMMAND else ()   # judge blocks a longer one
+    return next((n for n in names if any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", t) for t in texts)), None)
 
 
 def names_folder(command, folders, home=None):

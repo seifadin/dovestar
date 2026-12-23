@@ -13,7 +13,8 @@ redirections, inner commands included:
     command each becomes one placeholder word, SUB, since what it prints can't be known);
   - `bash -c "…"`, `bash -s`, `eval` and `source` (read in place, since they run in the current
     shell), here-strings and here-documents fed to a shell (directly, behind a wrapper or through a
-    pipe), `echo`/`printf`/`cat` output piped into a shell, `find -exec`, `env -S`, `npx -c`; the
+    pipe), `echo`/`printf`/`cat` output piped into a shell, `find -exec`, `env -S`, `npx -c`, and what git runs
+    itself (`submodule foreach`, `bisect run`, `rebase --exec`, `for-each-repo`); the
     assignments in front of a command carry into the shells it starts;
   - script files that exist when the hook runs: `bash x.sh`, `bash < x.sh`, `source x.sh`,
     `cat x.sh | sh`, and a text file run by its path (with a shell on its `#!` line, or none); a
@@ -31,6 +32,7 @@ here-document piped on a later line (`cat <<EOF |` with the shell after the body
 fed to a group (`{ …; } <<EOF`), and programs it doesn't know that run other commands
 (`python -c`, `ssh host …`).
 """
+import functools
 import os
 import re
 import shlex
@@ -65,6 +67,13 @@ WRAPPERS = {
     "xargs": ({"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "--max-args", "--max-procs", "--delimiter",
                "--arg-file", "--max-lines", "--max-chars", "--eof"}, 0),
     "npx": ({"-p", "--package"}, 0),
+    "cross-env": (set(), 0),
+    "dotenv": ({"-e", "-c", "-v", "-p"}, 0),
+    "strace": ({"-e", "-o", "-p", "-s", "-u"}, 0),
+    "unbuffer": (set(), 0),
+    "busybox": (set(), 0),
+    "chroot": ({"--userspec", "--groups"}, 1),
+    "bunx": ({"-p", "--package"}, 0),
     "parallel": ({"-j", "--jobs", "-S", "--sshlogin", "--joblog", "--results"}, 0),
 }
 # Wrapper options whose value is itself a command line.
@@ -80,6 +89,7 @@ HEAD_CHARS = 400   # how much of a simple command is read to find its program
 MARKER_CHARS = 300   # how far a here-document marker is read (its delimiter is short)
 INLINE_DEPTH = 20   # eval/source nesting read in place; deeper ones are queued
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=", re.ASCII)
+PROGRAM_ENDING = re.compile(r"\.(?:exe|cmd|bat|com)$", re.IGNORECASE)   # git.exe is git
 HEREDOC_AT = re.compile(r"<<(-?)[ \t]*\\?(['\"]?)([A-Za-z_][\w.-]*)\2")
 SEPARATOR_CHARS = ";&|()\n"   # where a new simple command may start (a case pattern ends with ")")
 
@@ -230,10 +240,11 @@ class Scanner:
         if nesting > NESTING_LIMIT:
             raise TooLarge
         self.text, self.out, self.inner, self.pending = text, [], [], []
+        self.documents = []   # (the command before the marker, the rest of its line, the body) of each here-document
         self.i, self.quote, self.word_start, self.segment = start, None, True, 0
         self.closing, self.nesting, self.parens, self.end, self.cases = closing, nesting, 0, -1, 0
-        self.judged = (-1, False)
-        self.piped = (-1, False)
+        self.judged = (-1, False, "")
+        self.piped = (-1, False, "")
 
     def run(self):
         text = self.text
@@ -347,12 +358,13 @@ class Scanner:
             return False
         if self.judged[0] != self.segment:   # once per simple command: is it a shell?
             head = "".join(self.out[self.segment:self.segment + HEAD_CHARS])
-            self.judged = (self.segment, runs_a_shell(head.translate(RESTORE)))
+            self.judged = (self.segment, runs_a_shell(head.translate(RESTORE)), head.translate(RESTORE))
         after = where[m.end()]
         if after >= self.piped[0]:   # once per logical line: does the rest of it pipe into a shell?
             rest, rest_where = logical(self.text, after, stop_at_newline=True)
-            self.piped = (rest_where[-1], piped_into_shell(rest))
-        self.pending.append((m.group(3), m.group(1) == "-", bool(m.group(2)), self.judged[1] or self.piped[1]))
+            self.piped = (rest_where[-1], piped_into_shell(rest), rest)
+        self.pending.append((m.group(3), m.group(1) == "-", bool(m.group(2)), self.judged[1] or self.piped[1],
+                             (self.judged[2], self.piped[2])))
         self.emit(self.text[self.i:after])
         self.i = after
         return True
@@ -360,7 +372,7 @@ class Scanner:
     def heredoc_bodies(self):
         """The bodies of this line's here-documents, in order, from self.i."""
         text = self.text
-        for delimiter, strip, quoted, fed in self.pending:
+        for delimiter, strip, quoted, fed, line_around in self.pending:
             start, body_end = self.i, None
             while self.i < len(text):
                 line_start = self.i
@@ -378,12 +390,21 @@ class Scanner:
                     break
             closed = body_end is not None
             body = text[start:body_end if closed else len(text)]
+            self.documents.append((*line_around, re.sub(r"(?m)^\t+", "", body) if strip else body))
             if fed or not closed:   # fed to a shell, or never closed: read as commands
                 self.inner.append(body)
             elif not quoted:
                 self.inner.extend(substitutions_in(body))
         self.pending = []
         self.i = min(self.i, len(text))
+
+
+@functools.lru_cache(maxsize=32)   # each check of a stage reads the same few texts, a large script among them
+def scan(text):
+    """(the outer text, the texts run inside it, its here-documents) of a whole text (Scanner)."""
+    scanner = Scanner(text.replace("\0", ""))
+    outer, inner = scanner.run()
+    return outer, tuple(inner), tuple(scanner.documents)
 
 
 def odd_backslashes(text, start, end):
@@ -452,7 +473,28 @@ def split(text):
     return [entry for entry in found if entry[0]]
 
 
+# What stands where a command could and is none: a comparison, the patterns of a case, the items of an array.
+COMMAND_START = r"(?:^|[;&|({!\n]|\b(?:if|then|elif|else|while|until|do|time)\b)[ \t]*"
+# [[ a > b ]], and (( a > b )) when its parentheses close together.
+COMPARISON = re.compile(rf"({COMMAND_START})(?:\[\[\s(?:(?!\]\]).)*\s\]\]|\(\((?:[^()]|\([^()]*\))*\)\))", re.DOTALL)
+# Punctuation in quotes ends a pattern too, so that a long quoted text is not searched over and over.
+IN_A_PATTERN = rf"[^()\n;{''.join(map(chr, RESTORE))}]"
+CASE_PATTERN = re.compile(rf"(\bcase\b{IN_A_PATTERN}{{1,200}}?\sin\s|;;&?|;&)(\s{{0,200}})(?!\s|esac\b)"
+                          rf"\(?{IN_A_PATTERN}{{0,500}}\)")
+ARRAY = re.compile(r"(\b[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=)\((?:[^()]|\([^()]*\))*\)")
+
+
+def commands_only(outer):
+    """A scanned text without what stands where a command could and is none (COMPARISON, CASE_PATTERN, ARRAY)."""
+    return ARRAY.sub(r"\1", CASE_PATTERN.sub(r"\1\2;", COMPARISON.sub(r"\1 : ", outer)))
+
+
 # --- Which program a simple command runs -------------------------------------------------------
+
+def program_name(word):
+    """A program's name from the word that starts it: no folder, and no Windows ending (git.exe)."""
+    return PROGRAM_ENDING.sub("", re.split(r"[\\/]", word)[-1]) or os.path.basename(word)
+
 
 def command_word(words):
     """(program base name, its arguments, the assignments made in front of it)."""
@@ -474,12 +516,12 @@ def locate(words):
             i += 2 if i + 2 < len(words) and words[i + 2] == "{" else 1
         elif word == SUB or word in KEYWORDS:
             i += 2 if word == "function" else 1
-        elif os.path.basename(word) in WRAPPERS:
+        elif program_name(word) in WRAPPERS:
             i, command_at = past_wrapper(words, i, assignments)
             if command_at is not None:   # env -S 'command', npx -c 'command': its words put in place
                 words, i = split_string(words, command_at), 0
         else:
-            return os.path.basename(word), words[i + 1:], assignments, word
+            return program_name(word), words[i + 1:], assignments, word
     return "", [], assignments, ""
 
 
@@ -494,7 +536,7 @@ def takes_value(option, with_value):
 def past_wrapper(words, i, assignments):
     """(index of the first word after a wrapper and its options, or the index of an option value
     that is itself a command line); the wrapper's own assignments (env A=1) are recorded."""
-    name = os.path.basename(words[i])
+    name = program_name(words[i])
     with_value, plain = WRAPPERS[name]
     i += 1
     while i < len(words) and ((words[i].startswith("-") and words[i] != "-") or ASSIGNMENT.match(words[i])):
@@ -658,24 +700,28 @@ def shell_inner(args, inputs, cwd):
     return [w[3:] for w in args if w.startswith("<<<")] + files(inputs, cwd)   # its input: here-strings, files
 
 
+def head_of(word, cwd):
+    """The first bytes of a file run by its path, or None when it isn't one that can be read (or run)."""
+    if "/" not in word or not os.path.isfile(resolve(word, cwd)):
+        return None
+    try:
+        with open(resolve(word, cwd), "rb") as f:
+            return f.read(FIRST_LINE)
+    except OSError:
+        return None
+
+
 def script_by_path(word, cwd):
     """A text file run by its path (./deploy.sh): a script when its #! line names a shell, or when it
     has none (bash then runs it itself). Any other program run by its path (/usr/bin/git) isn't
     read beyond its first bytes."""
-    if "/" not in word:
+    head = head_of(word, cwd)
+    if head is None:
         return None
-    full = resolve(word, cwd)
-    if not os.path.isfile(full):
-        return None
-    try:
-        with open(full, "rb") as f:
-            head = f.read(FIRST_LINE)
-    except OSError:
-        return None   # not readable: it can't be run either
     first = head.split(b"\n", 1)[0].decode("utf-8", "replace")
     if first.startswith("#!"):
         return read_file(word, cwd) if re.search(r"\b(?:" + "|".join(SHELLS) + r")\b", first) else None
-    if b"\0" in head or not os.access(full, os.X_OK):
+    if b"\0" in head or not os.access(resolve(word, cwd), os.X_OK):
         return None   # a binary program, or a file that can't be run
     return read_file(word, cwd)
 
@@ -707,6 +753,30 @@ def find_exec(args):
     return found
 
 
+def git_runs(args):
+    """The command lines git itself runs: for each submodule, in a bisect or a rebase, for each repository."""
+    plain = [a for a in args if a not in ("--recursive", "--quiet", "-q")]
+    quoted = " ".join
+    for start in (["submodule", "foreach"], ["bisect", "run"]):
+        at = next((i for i in range(len(plain)) if plain[i:i + 2] == start), None)
+        if at is not None and plain[at + 2:]:
+            rest = plain[at + 2:]
+            return [rest[0] if len(rest) == 1 else quoted(shlex.quote(w) for w in rest)]
+    found = []
+    if "rebase" in args:
+        for i, a in enumerate(args):
+            if a in ("-x", "--exec") and i + 1 < len(args):
+                found.append(args[i + 1])
+            elif a.startswith("--exec="):
+                found.append(a.partition("=")[2])
+            elif a.startswith("-x") and len(a) > len("-x"):
+                found.append(a[2:])
+    if "for-each-repo" in args:
+        rest = [a for a in args[args.index("for-each-repo") + 1:] if not a.startswith("--")]
+        found.append("git " + quoted(shlex.quote(w) for w in rest))
+    return found
+
+
 def inner_texts(words, inputs, piped, cwd):
     """(texts run in the current shell, read in place; texts run in a new one, queued). piped is
     (the command piping into this one, its input files), or None."""
@@ -721,8 +791,8 @@ def inner_texts(words, inputs, piped, cwd):
             text = read_file(args[0], cwd)
             return ([text] if text is not None else []), []
         return [w[3:] for w in args if w.startswith("<<<")] + files(inputs, cwd) + fed, []
-    if name == "find":
-        return [], find_exec(args)
+    if name in ("find", "git"):
+        return [], find_exec(args) if name == "find" else git_runs(args)
     text = script_by_path(program, cwd)
     return [], [text] if text is not None else []
 
@@ -730,7 +800,7 @@ def inner_texts(words, inputs, piped, cwd):
 def changed_directory(words, cwd):
     """The directory a `cd` moves to, for finding the scripts run after it."""
     name, args, _ = command_word(words)
-    if name != "cd" or not args or args[0].startswith("-") or SUB in args[0]:
+    if name not in ("cd", "pushd") or not args or args[0].startswith("-") or SUB in args[0]:
         return cwd
     return os.path.normpath(resolve(args[0], cwd))
 
@@ -768,7 +838,7 @@ class Reader:
             return
         self.seen.add((text, cwd))
         self.budget.spend(text)
-        outer, inner = Scanner(text.replace("\0", "")).run()
+        outer, inner, _ = scan(text)
         if len(outer) > 2 * max(len(text), COMMAND_LIMIT):   # placeholders can grow a text: keep it bounded
             raise TooLarge
         self.queue.extend((t, cwd) for t in inner)

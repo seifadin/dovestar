@@ -3,9 +3,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, copyFileSync, readFileSync, readdirSync, existsSync, symlinkSync, utimesSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, copyFileSync, cpSync, readFileSync, readdirSync, existsSync, symlinkSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { problem } from '../scripts/relative-links.js';
 
 const made = [];
 after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
@@ -144,6 +145,16 @@ test('plugin validation: a line the validator is not known to print stops the pu
   assert.equal(judge(CLEAN.replace('√ Validation passed', '√ Validation passed\n  > a note after the verdict')), 1, 'any other line ends the advice block');
 });
 
+test('plugin validation: the host of a server the plugin brings needs no mark; any other one does', () => {
+  const served = CLEAN.replace('Hosts: raw', 'Provides:\n  > mcpServers: x http https://mcp.a.test/mcp\n\nHosts: mcp.a.test, raw');
+  assert.equal(judge(served), 0);
+  assert.equal(judge(served.replace('Hosts: mcp.a.test, raw.githubusercontent.com (declared)', 'Hosts: raw.githubusercontent.com (declared), mcp.a.test')), 0);
+  assert.equal(judge(served.replace('Hosts: mcp.a.test,', 'Hosts: evil.test, mcp.a.test,')), 1);
+  assert.equal(judge(served.replace('Hosts: mcp.a.test,', 'Hosts: mcpxa.test,')), 1, 'the whole name counts');
+  assert.equal(judge(CLEAN.replace('Hosts: raw', 'Hosts: mcp.a.test, raw')), 1, 'no server names it');
+  for (const line of ['x http http://mcp.a.test/mcp', 'x stdio node server.js', 'x http https://mcp.a.test/mcp and more']) assert.equal(judge(served.replace('x http https://mcp.a.test/mcp', line)), 1, line);
+});
+
 test('plugin validation: the verdict mark may differ by terminal, and advice may say "error"', () => {
   assert.equal(judge(CLEAN.replace('√ Validation passed', '✔ Validation passed')), 0);
   const known = CLEAN.replace('Hosts not read', 'Provides:\n  > skills: dovestar:plan\n\nHosts not read');
@@ -187,7 +198,7 @@ test('commit hook: unstaged or untracked record and card edits stop the commit b
   writeFileSync(join(dir, 'scripts', 'records.js'), standIn);
   writeFileSync(join(dir, 'package.json'), '{"type":"commonjs"}\n');
   mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
-  for (const tool of ['markdownlint-cli2', 'markdown-link-check']) writeFileSync(join(dir, 'node_modules', '.bin', tool), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(dir, 'node_modules', '.bin', 'markdownlint-cli2'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   for (const f of ['docs/adr/README.md', 'practices/README.md', 'practices/index.json', 'practices/0001-a.md']) {
     mkdirSync(join(dir, f, '..'), { recursive: true });
     writeFileSync(join(dir, f), 'staged\n');
@@ -335,7 +346,7 @@ test('commit hook: the ladder and the guards file are generated files too (regen
   writeFileSync(join(dir, 'scripts', 'records.js'), standIn);
   writeFileSync(join(dir, 'package.json'), '{"type":"commonjs","scripts":{"test":"true"}}\n');
   mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
-  for (const tool of ['markdownlint-cli2', 'markdown-link-check']) writeFileSync(join(dir, 'node_modules', '.bin', tool), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(dir, 'node_modules', '.bin', 'markdownlint-cli2'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   const files = { 'plugin/scripts/guards.json': 'old\n', 'plugin/skills/plan/references/ladder.md': 'ladder\n', 'plugin/scripts/defaults.json': '{}\n', 'README.md': 'x\n',
     'docs/adr/README.md': 'a\n', 'practices/README.md': 'b\n', 'practices/index.json': 'c\n' };
   for (const [f, text] of Object.entries(files)) {
@@ -388,4 +399,295 @@ test('commit hook: the ladder and the guards file are generated files too (regen
     git('checkout', '-q', '--', f);
     git('reset', '-q', '--hard');
   }
+});
+
+
+test('links: a link to a file that is not there is found in every form; the web, code and comments are left alone', () => {
+  const dir = tempDir('dovestar-links-');
+  cpSync(join(REPO, 'scripts'), join(dir, 'scripts'), { recursive: true });
+  writeFileSync(join(dir, '.markdownlint-cli2.jsonc'), JSON.stringify({ config: { default: false, 'relative-links': true }, customRules: ['./scripts/relative-links.js'], globs: ['a.md', 'sub/*.md'] }));
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}\n');
+  mkdirSync(join(dir, 'sub'));
+  writeFileSync(join(dir, 'my file.md'), 'x\n');
+  const lint = (text, name = 'a.md') => {
+    writeFileSync(join(dir, name), text);
+    const r = spawnSync(join(REPO, 'node_modules', '.bin', 'markdownlint-cli2'), [], { cwd: dir, encoding: 'utf8' });
+    rmSync(join(dir, name));
+    return (r.stderr.match(/relative-links/g) ?? []).length;
+  };
+  for (const bad of ['[a](no.md)', '![a](no.png)', '[a][d]\n\n[d]: no.md', '<a href="no.md">x</a>', "<img src='no.svg'>", '[a](no.md#part)', '[a](../out.md)', '[a](/no.md)', '[a](my%20files.md)', '[a](<no file.md>)']) assert.equal(lint(`${bad}\n`), 1, bad);
+  for (const good of ['[a](package.json)', '[a](package.json?x#y)', '[a](#part)', '[a](https://a.test/no.md)', '[a](mailto:a@b.test)', '[a](my%20file.md)', '[a](<my file.md>)', '[a](/package.json)', '`[a](no.md)`', '```\n[a](no.md)\n```',
+    '<!-- <a href="no.md">x</a> -->', '[a](scripts)', '[a]( )']) assert.equal(lint(`${good}\n`), 0, good);
+  assert.equal(lint('[a](../package.json) [b](no.md)\n', 'sub/b.md'), 1, 'read from the file that names it');
+});
+
+test('links: every link of the generated Markdown, which markdownlint leaves out, names a file that is there', () => {
+  const files = spawnSync('git', ['ls-files', '*.md'], { cwd: REPO, encoding: 'utf8' }).stdout.split('\n')
+    .filter((f) => ['docs/adr/README.md', 'practices/README.md'].includes(f) || f.startsWith('plugin/skills/plan/references/practices/'));
+  assert.ok(files.length > 10, files.join());
+  for (const file of files) {
+    const text = readFileSync(join(REPO, file), 'utf8').replace(/`[^`]*`/g, '');
+    for (const [, address] of text.matchAll(/\]\(([^)\s]+)\)/g)) assert.equal(problem(address, join(REPO, file)), null, file);
+  }
+});
+
+// --- The progress line (run_check in scripts/common.sh) ---
+
+// Runs a command in a pseudo-terminal of a given width, types KEYS once the file WAIT exists (after 0.3 s more,
+// so that everything the check starts is running), and prints the whole output and the exit status.
+const IN_TERMINAL = `
+import fcntl, json, os, pty, select, signal, struct, sys, termios, time
+width, wait, keys, command = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
+pid, fd = pty.fork()
+if pid == 0:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, width, 0, 0))
+    os.execvp(command[0], command)
+out, end = b"", time.time() + 40
+while time.time() < end:
+    if select.select([fd], [], [], 0.05)[0]:
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            break
+        if not data:
+            break
+        out += data
+    if keys and os.path.exists(wait):
+        time.sleep(0.3)
+        if keys == "close":
+            os.close(fd)
+            break
+        os.write(fd, keys.encode())
+        keys = ""
+else:
+    os.kill(pid, signal.SIGKILL)
+code = os.waitpid(pid, 0)[1]
+status = os.WEXITSTATUS(code) if os.WIFEXITED(code) else 128 + os.WTERMSIG(code)
+print(json.dumps({"out": out.decode("utf-8", "replace"), "status": status}))
+`;
+function inTerminal(cwd, command, { width = 80, wait = '', keys = '', env = {} } = {}) {
+  const r = spawnSync('python3', ['-c', IN_TERMINAL, String(width), wait, keys, ...command],
+    { cwd, encoding: 'utf8', env: { ...process.env, TERM: 'xterm', ...env } });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout);
+}
+// What a terminal shows at the end: each return to the line's start overwrites, and \x1b[K clears to the line's end.
+function screen(out) {
+  return out.split('\n').map((line) => {
+    let cells = [], at = 0;
+    for (const part of line.match(/\r|\x1b\[K|[^\r\x1b]/gu) ?? []) {
+      if (part === '\r') at = 0;
+      else if (part === '\x1b[K') cells = cells.slice(0, at);
+      else cells[at++] = part;
+    }
+    return cells.join('');
+  }).join('\n');
+}
+const COMMON = join(REPO, 'scripts', 'common.sh');
+// A caller as the hooks are: strict mode, the announcement, the check, then its result.
+const caller = (check) => ['bash', '-c', `set -euo pipefail; source "${COMMON}"; LOG=""; announce_check "→ Tests..."
+  run_check LOG "Tests" bash -c '${check}'
+  if [[ "\${CHECK_STATUS}" -ne 0 ]]; then printf '%s\\n' "[\${LOG}]"; exit "\${CHECK_STATUS}"; fi; check_passed "Tests passed."`];
+const FRAME = /\r([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏][^\x1b]*)\x1b\[K\r/gu;
+const frames = (out) => [...out.matchAll(FRAME)].map((m) => m[1]);
+// Processes whose command line holds TEXT, waiting a little for ones that are just ending.
+function running(text) {
+  let found;
+  for (let i = 0; i < 40; i++) {
+    found = spawnSync('ps', ['-A', '-o', 'stat=', '-o', 'args='], { encoding: 'utf8' }).stdout.split('\n')
+      .filter((line) => line.includes(text) && !line.startsWith('Z'));
+    if (found.length === 0) break;
+    spawnSync('sleep', ['0.1']);
+  }
+  return found;
+}
+
+test('progress line: in a terminal it turns, tells the time, and the result takes its place', () => {
+  const r = inTerminal(REPO, caller('echo noise; echo more >&2; printf "a\\0b"; sleep 1.5'));
+  assert.equal(r.status, 0, r.out);
+  const drawn = frames(r.out);
+  assert.ok(new Set(drawn.map((f) => f[0])).size >= 5, r.out);
+  for (const f of drawn) assert.match(f, /^. Tests… \ds$/u);
+  assert.ok(drawn.some((f) => f.endsWith('1s')), 'the time moves on');
+  assert.match(screen(r.out), /^✓ Tests passed\. \([12]s\)\n$/);
+  assert.doesNotMatch(r.out, /noise|more|null byte|→/, 'only the line is shown');
+  assert.doesNotMatch(r.out, /\x1b\[\?25l/, 'the cursor is never hidden');
+});
+
+test('progress line: when the check fails the line is cleared, and its status and whole output are kept', () => {
+  const r = inTerminal(REPO, caller('echo one; echo; echo two >&2; sleep 0.3; exit 7'));
+  assert.equal(r.status, 7, r.out);
+  assert.equal(screen(r.out), '[one\n\ntwo]\n');
+});
+
+test('progress line: a pipe, an empty TERM and TERM=dumb get plain lines, byte for byte', () => {
+  const [bash, ...args] = caller('echo noise; sleep 0.3');
+  const plain = '→ Tests...\n✓ Tests passed.\n';
+  const piped = spawnSync(bash, args, { encoding: 'utf8', env: { ...process.env, TERM: 'xterm' } });
+  assert.deepEqual([piped.stdout, piped.stderr, piped.status], [plain, '', 0]);
+  for (const TERM of ['', 'dumb']) {
+    assert.equal(inTerminal(REPO, [bash, ...args], { env: { TERM } }).out, plain.replaceAll('\n', '\r\n'), `TERM=${TERM}`);
+  }
+  // the output of something the check leaves running is waited for, as $( ) does
+  const late = spawnSync(bash, caller('(sleep 0.5; echo late) & exit 3').slice(1), { encoding: 'utf8' });
+  assert.deepEqual([late.stdout, late.status], ['→ Tests...\n[late]\n', 3]);
+});
+
+test('progress line: it never wraps, whatever the width and the locale', () => {
+  for (const LC_ALL of ['C', 'C.UTF-8']) {
+    for (const width of [1, 2, 4, 6, 8, 10, 24, 25]) {
+      const { out, status } = inTerminal(REPO, caller('sleep 0.3'), { width, env: { LC_ALL } });
+      assert.equal(status, 0, out);
+      assert.ok(frames(out).length > 0 || width === 1, `${width}: ${out}`);
+      assert.doesNotMatch(out, /\ufffd/, `${width}: a character cut in two`);
+      for (const f of frames(out)) assert.ok([...f].length < width, `${width}: ${f}`);
+      const last = screen(out).trimEnd();
+      assert.ok([...last].length < Math.max(width, 4), `${width}: ${last}`);
+    }
+  }
+  assert.match(frames(inTerminal(REPO, caller('sleep 0.3'), { width: 10 }).out)[0], /^. Tes… \ds$/u);
+  assert.match(inTerminal(REPO, caller('sleep 0.3'), { width: 0 }).out, /Tests… \ds/, 'a terminal of unknown size');
+});
+
+test('progress line: the time is written 14s, then 2m 14s', () => {
+  const r = spawnSync('bash', ['-c', `source "${COMMON}"; for s in 0 14 59 60 134 303 4503; do elapsed_time $s; echo; done`], { encoding: 'utf8' });
+  assert.equal(r.stdout, '0s\n14s\n59s\n1m 00s\n2m 14s\n5m 03s\n75m 03s\n');
+});
+
+// What is hard to stop: a process that ignores the polite signals, one in a session of its own, one whose parent
+// has ended, one that did both, and one whose parent has ended with its environment cleared.
+let marks = 0;
+function hardToStop() {
+  const nap = `3600.${process.pid}${++marks}`;
+  const file = join(tempDir('dovestar-stop-'), 'check.sh');
+  writeFileSync(file, `trap "" INT TERM HUP
+( sleep ${nap} ) &
+python3 -c 'import os, time; os.setsid(); time.sleep(3600)' ${nap} &
+( python3 -c 'import os, time; os.setsid(); time.sleep(3600)' ${nap} & )
+( env -i "$(command -v sleep)" ${nap} & )
+echo > "${file}.ready"
+sleep ${nap}
+`);
+  return { nap, file, ready: `${file}.ready` };
+}
+
+test('progress line: Ctrl+C stops the check and all it started, clears the line and ends with 130', () => {
+  const { nap, file, ready } = hardToStop();
+  const temp = tempDir('dovestar-tmp-');
+  const r = inTerminal(REPO, caller(`bash ${file}`), { wait: ready, keys: '\x03', env: { TMPDIR: temp } });
+  assert.ok(existsSync(ready), 'the check was running');
+  assert.equal(r.status, 130, r.out);
+  assert.equal(screen(r.out), '');
+  assert.deepEqual(running(nap), []);
+  assert.deepEqual(readdirSync(temp), [], 'no temporary file is left');
+});
+
+test('progress line: a closed terminal, and an interrupt or a stop outside a terminal, end the check too', () => {
+  const closed = hardToStop();
+  const r = inTerminal(REPO, caller(`bash ${closed.file}`), { wait: closed.ready, keys: 'close' });
+  assert.ok(existsSync(closed.ready));
+  assert.equal(r.status, 129, r.out);
+  assert.deepEqual(running(closed.nap), []);
+  for (const [signal, status] of [['INT', 130], ['TERM', 143]]) {
+    const { nap, file, ready } = hardToStop();
+    // python3 starts the caller, since a shell would make a background command ignore the interrupt
+    const send = `import os, signal, subprocess, sys, time
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+p = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE)
+while not os.path.exists("${ready}"): time.sleep(0.05)
+p.send_signal(signal.SIG${signal})
+sys.stdout.write(p.communicate()[0].decode()); sys.exit(p.returncode)`;
+    const s = spawnSync('python3', ['-c', send, '', ...caller(`bash ${file}`)], { encoding: 'utf8' });
+    assert.deepEqual([s.stdout, s.stderr, s.status], ['→ Tests...\n', '', status], signal);
+    assert.deepEqual(running(nap), [], signal);
+  }
+});
+
+// A repository whose hooks are the real ones and whose tools are stand-ins.
+function hookedRepo() {
+  const dir = tempDir('dovestar-hooks-');
+  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, encoding: 'utf8' });
+  git('init', '-q');
+  mkdirSync(join(dir, 'scripts'));
+  mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
+  for (const file of ['pre-commit-hook.sh', 'pre-push-hook.sh', 'check-names.sh', 'common.sh']) copyFileSync(join(REPO, 'scripts', file), join(dir, 'scripts', file));
+  for (const hook of ['pre-commit', 'pre-push']) writeFileSync(join(dir, '.git', 'hooks', hook), `#!/bin/sh\nexec bash scripts/${hook}-hook.sh\n`, { mode: 0o755 });
+  const tool = (name, body) => writeFileSync(join(dir, 'node_modules', '.bin', name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const scripts = (test, check = 'true') => writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test, check } }));
+  tool('markdownlint-cli2', 'exit 0');
+  scripts('true');
+  for (const f of ['a.md', 'b.md']) writeFileSync(join(dir, f), 'x\n');
+  git('add', 'a.md', 'b.md', 'scripts');
+  return { dir, git, tool, scripts };
+}
+const NAMES_NOTE = '  (No names to block: .git/info/dovestar-blocked-names is empty or missing.)\n';
+const TOTALS = 'ℹ tests 2\nℹ fail 1';
+
+test('hooks outside a terminal: the output, statuses and log files are what they were', () => {
+  const { dir, tool, scripts } = hookedRepo();
+  const commit = () => { const r = sh(dir, 'scripts/pre-commit-hook.sh'); return [r.stdout, r.stderr, r.status]; };
+  const push = () => { const r = sh(dir, 'scripts/pre-push-hook.sh'); return [r.stdout, r.stderr, r.status]; };
+  const MD = `${NAMES_NOTE}→ Markdown checks (markdownlint, links)...\n`;
+  const MD_OK = `${MD}✓ Markdown checks passed.\n→ Tests...\n`;
+  assert.deepEqual(commit(), [`${MD_OK}✓ Tests passed.\n`, '', 0]);
+
+  scripts(`printf 'dots\\n${TOTALS.replace('\n', '\\n')}\\n'; exit 4`);
+  assert.deepEqual(commit(), [`${MD_OK}    ℹ tests 2\n    ℹ fail 1\n✗ Tests failed (above: the totals and the failing tests; the whole run: .git/dovestar-tests.log): commit stopped.\n`, '', 1]);
+  assert.equal(readFileSync(join(dir, '.git', 'dovestar-tests.log'), 'utf8'), `dots\n${TOTALS}\n`);
+
+  tool('markdownlint-cli2', 'echo "a.md:1 bad"; echo "Summary" >&2; exit 2');
+  assert.deepEqual(commit(), [`${MD}    a.md:1 bad\n    Summary\n✗ markdownlint found the above: commit stopped.\n`, '', 1]);
+
+  const PUSH = '→ Full check before the push...\n';
+  scripts('true', "printf 'noise\\n✓ Style clean.\\n  (No names.)\\n'");
+  assert.deepEqual(push(), [`${PUSH}✓ Style clean.\n  (No names.)\n✓ All checks passed.\n`, '', 0]);
+  scripts('true', 'echo broken; exit 3');
+  assert.deepEqual(push(), [`${PUSH}    broken\n✗ The check failed (above: what failed; the whole run: .git/dovestar-check.log): push stopped, nothing was pushed.\n`, '', 1]);
+  assert.equal(readFileSync(join(dir, '.git', 'dovestar-check.log'), 'utf8'), 'broken\n');
+  rmSync(join(dir, 'node_modules', '.bin', 'markdownlint-cli2'));
+  assert.deepEqual(push(), [`${PUSH}✗ The checks' tools are missing: run npm ci, then push again.\n`, '', 1]);
+});
+
+test('hooks in a terminal, run by git: a line for each long check, and Ctrl+C commits and pushes nothing', () => {
+  const { dir, git, tool, scripts } = hookedRepo();
+  const COMMIT = ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x'];
+  tool('markdownlint-cli2', 'sleep 0.3');
+  const { nap, file, ready } = hardToStop();
+  scripts(`bash ${file}`);
+  let r = inTerminal(dir, COMMIT, { wait: ready, keys: '\x03' });
+  assert.ok(existsSync(ready), r.out);
+  assert.equal(r.status, 130, r.out);
+  assert.deepEqual(running(nap), []);
+  assert.notEqual(git('rev-parse', '--verify', '-q', 'HEAD').status, 0, 'nothing was committed');
+
+  scripts('sleep 0.3', 'echo "✓ Style clean."; sleep 0.3');
+  r = inTerminal(dir, COMMIT);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /⠋ Markdown checks… \ds/);
+  assert.match(screen(r.out), /missing\.\)\n✓ Markdown checks passed\. \(\ds\)\n✓ Tests passed\. \(\ds\)\n$/);
+
+  const remote = tempDir('dovestar-remote-');
+  git('init', '-q', '--bare', remote);
+  const PUSH = ['git', '-c', 'push.negotiate=false', 'push', '-q', remote, 'HEAD:refs/heads/main'];
+  const pushed = () => git('ls-remote', remote).stdout !== '';
+  const stop = hardToStop();
+  scripts('true', `bash ${stop.file}`);
+  r = inTerminal(dir, PUSH, { wait: stop.ready, keys: '\x03' });
+  assert.ok(existsSync(stop.ready), r.out);
+  assert.equal(r.status, 130, r.out);
+  assert.deepEqual(running(stop.nap), []);
+  assert.equal(pushed(), false, 'nothing was pushed');
+
+  scripts('true', 'echo broken; sleep 0.3; exit 1');
+  r = inTerminal(dir, PUSH);
+  assert.notEqual(r.status, 0);
+  assert.match(screen(r.out), /^ {4}broken\n✗ The check failed \(above/);
+  assert.equal(pushed(), false);
+
+  scripts('true', 'echo "✓ Style clean."; sleep 0.3');
+  r = inTerminal(dir, PUSH);
+  assert.equal(r.status, 0, r.out);
+  assert.match(screen(r.out), /^✓ Style clean\.\n✓ All checks passed\. \(\ds\)\n$/);
+  assert.equal(pushed(), true);
 });

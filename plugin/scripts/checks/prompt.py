@@ -6,7 +6,7 @@ import approval
 import guard_state
 import plan_file
 from guard_context import words_in
-from hook_support import record_error
+from hook_support import now, record_error
 from open_points import folder, open_points, path_for
 from prompt_reminder import reminder
 
@@ -27,6 +27,9 @@ def working_reminder(ctx):
     return {"note": reminder(where, still_open, plan_path, state_path)}
 
 
+ANSWERS_KEPT = 500   # message ids whose yeses are counted
+
+
 def normal(text):
     return text.replace("\u2019", "'").strip()
 
@@ -41,10 +44,11 @@ def prompt_text(ctx):
 APP_NOTE = re.compile(r"<system-reminder(?:\s[^>]*)?>.*?</system-reminder\s*>", re.DOTALL)
 
 
-def own_words(ctx):
-    """The work owner's own words: the message without the notes the app attaches. Only answers (yes, no) are
-    judged on them; whether the message is a notification is judged on the whole text."""
-    return APP_NOTE.sub("", prompt_text(ctx))
+def own_words(ctx, text=None):
+    """The work owner's own words: the message (or a text of his from the chat's record) without the notes the app
+    attaches. Only answers (yes, no) are judged on them; whether the message is a notification is judged on the whole
+    text."""
+    return APP_NOTE.sub("", prompt_text(ctx) if text is None else text)
 
 
 def is_notification(ctx):
@@ -56,17 +60,36 @@ def is_notification(ctx):
     return any(line.startswith(marker) for line in lines for marker in ctx.defaults.get("notificationMarkers", []))
 
 
-def is_yes(ctx):
+def answer_number(ctx):
+    """Which yes under this message's id this is: a message sent during a turn carries that turn's id, so an id can hold
+    several. The chat's record must hold as many (checks/tool_batch.py): one more is an old id used again."""
+    if "answerNumber" not in ctx.cache:
+        given = str(ctx.event.prompt_id)
+        counted = ctx.state["answers"].pop(given, 0) + 1
+        ctx.state["answers"] = dict([*ctx.state["answers"].items(), (given, counted)][-ANSWERS_KEPT:])
+        ctx.cache["answerNumber"] = counted
+    return ctx.cache["answerNumber"]
+
+
+def is_yes(ctx, text=None):
     """A bare yes (an entry of defaults "yes"), alone or with only courtesy words (defaults "courtesyWords", any
     case) and plain punctuation around it: "yes please", "y, thanks!" (approval.bare). Anything else, a second yes
     included, is not a yes."""
-    return approval.bare(normal(own_words(ctx)), ctx.defaults.get("yes", []), ctx.defaults.get("courtesyWords", []))
+    return approval.bare(normal(own_words(ctx, text)), ctx.defaults.get("yes", []),
+                         ctx.defaults.get("courtesyWords", []))
 
 
-def is_go_ahead(ctx):
+def is_go_ahead(ctx, text=None):
     """A bare go-ahead word (defaults "goAhead"), by the same rule as a yes: it confirms a plan, never a y/N
     question."""
-    return approval.bare(normal(own_words(ctx)), ctx.defaults.get("goAhead", []), ctx.defaults.get("courtesyWords", []))
+    return approval.bare(normal(own_words(ctx, text)), ctx.defaults.get("goAhead", []),
+                         ctx.defaults.get("courtesyWords", []))
+
+
+def is_worded(ctx, text=None):
+    """A message with a confirmation word and none of the negations, where the data lists any (none by default)."""
+    said, settings = normal(own_words(ctx, text)), ctx.defaults.get("confirmation", {})
+    return words_in(said, settings.get("words", [])) and not words_in(said, settings.get("negations", []))
 
 
 def open_lines(ctx):
@@ -88,15 +111,13 @@ def record_confirmation(ctx):
     plan = ctx.plan
     if not plan or plan.get("state") != "planned" or is_notification(ctx):
         return None
-    text = normal(own_words(ctx))
-    settings = ctx.defaults.get("confirmation", {})
     pending = ctx.state.get("pending")
     asked_ready = not pending or pending.get("check") in ctx.defaults.get("readyChecks", [])
-    worded = words_in(text, settings.get("words", [])) and not words_in(text, settings.get("negations", []))
-    if not (((is_yes(ctx) or is_go_ahead(ctx)) and asked_ready) or worded):
+    if not (((is_yes(ctx) or is_go_ahead(ctx)) and asked_ready) or is_worded(ctx)):
         return None
     # An unreadable list is taken as empty: any point open later then counts as new, so nothing starts unasked.
     ahead = approval.confirm(ctx, ctx.event.prompt_id, open_lines(ctx) or ())
+    plan["confirmedBy"]["number"] = answer_number(ctx)
     if asked_ready:
         ctx.state["pending"] = None
     if ahead:
@@ -106,16 +127,32 @@ def record_confirmation(ctx):
     return {"note": "Dovestar: the plan is recorded as confirmed by the work owner's message."}
 
 
-def opened(ctx, pending):
-    """Open what a yes to the pending question covers, and say it."""
+def same_call(pending, earlier, spent):
+    """The yeses already given for the call a question stops, by another guard: they stay open beside the new one, or
+    that guard would ask again, and the two would use up each other's yes without end. A yes still open counts when it
+    was for the same call, or the same tool and target; one already used, only when this very call used it (its other
+    stage). Each is kept for that one call: a yes that covers a whole hand-over is not made longer."""
+    def place(entry):
+        return str(entry.get("key")).partition("|")[2]
+    kept = [p for p in earlier if place(p) == place(pending) or (p.get("what") and p["what"] == pending.get("what"))]
+    kept += [p for p in spent if pending.get("call") and p.get("call") == pending["call"]]
+    once = {(str(p.get("check")), str(p.get("key"))): p for p in kept if p.get("check") != pending.get("check")}
+    return [{k: v for k, v in p.items() if k not in ("tool", "call")} for p in once.values()]
+
+
+def opened(ctx, pending, earlier=()):
+    """Open what a yes to the pending question covers, and say it (earlier: the yeses this call already had)."""
     holds = pending.get("holds") or {}
     if "plan" in holds and holds["plan"] != plan_file.identity(ctx.plan):
         return (f"answered yes to the question about {pending.get('check')}, but the plan was written again since, so "
                 "the yes opens nothing: a guard that still applies asks again.")
+    ctx.state["passes"] += earlier
     if holds.get("budget"):
         ctx.state["pastTop"] = {"plan": holds["plan"]}
         return "agreed to go past the top for the rest of this plan: agent runs, check runs and rounds."
-    ctx.state["passes"].append({"check": pending.get("check"), "key": pending.get("key"), **holds})
+    ctx.state["passes"].append({"check": pending.get("check"), "key": pending.get("key"), "what": pending.get("what"),
+                                "prompt": ctx.event.prompt_id, "number": answer_number(ctx), "at": now(),
+                                **holds})
     if holds.get("tool"):
         return ("agreed to this hand-over: calls of the same tool go through until his next message, unless another "
                 "point is opened.")
@@ -131,7 +168,9 @@ def record_yes_no(ctx):
     expire at the work owner's next message."""
     if is_notification(ctx):
         return None
-    ctx.state["passes"] = []
+    earlier, spent = ctx.state["passes"], ctx.state["spent"]
+    ctx.state["passes"], ctx.state["spent"] = [], []
+    ctx.state["trees"] = {}   # what changes between his messages is his own (checks/tool_batch.py)
     withdrawn = None
     if ctx.state.get("approvedAhead") and approval.bare(normal(own_words(ctx)), ctx.defaults.get("no", []),
                                                          ctx.defaults.get("courtesyWords", [])):
@@ -143,7 +182,7 @@ def record_yes_no(ctx):
         return withdrawn
     ctx.state["pending"] = None
     if is_yes(ctx):
-        return {"note": f"Dovestar: the user {opened(ctx, pending)}"}
+        return {"note": f"Dovestar: the user {opened(ctx, pending, same_call(pending, earlier, spent))}"}
     said = "no" if normal(own_words(ctx)) in ctx.defaults.get("no", []) else "something other than yes"
     return {"note": f"Dovestar: the user answered {said} to the question about {pending['check']}, which counts as no: "
                     "it is cleared and the action stays blocked."}

@@ -47,12 +47,27 @@ def make(project):
     return Found(rules=[{"paths": loose, "commands": [c for c, _ in commands]}] if loose else [], full=commands)
 
 
+# What can make a lint of one file depend on something else than the config files and the installed version: a config
+# that is a program, or one that names rules, plugins or other configs.
+ELSEWHERE = re.compile(r"\b(?:customRules|extends|markdownItPlugins|markdownItFactory|modulePaths|outputFormatters"
+                       r"|require|import)\b")
+LOCK_FILES = ["/package-lock.json", "/yarn.lock", "/pnpm-lock.yaml", "/bun.lock", "/package.json"]
+
+
+def plain_config(text):
+    return text is not None and not ELSEWHERE.search(text)
+
+
 def markdownlint(project):
     files = project.files
     if not any(os.path.basename(f) in facts.MARKDOWNLINT_CONFIGS for f in files):
         return Found()
-    found = Found(rules=[{"paths": ["**/*.md"], "commands": ["npx markdownlint-cli2 {files}"],
-                          "source": "markdownlint config"}])
+    command = "npx markdownlint-cli2 {files}"
+    rule = {"paths": ["**/*.md"], "commands": [command], "source": "markdownlint config"}
+    configs = [f for f in files if os.path.basename(f) in facts.MARKDOWNLINT_CONFIGS]
+    if all(plain_config(facts.read_text(os.path.join(project.root, f))) for f in configs):
+        rule["inputs"] = {command: [f"**/{c}" for c in facts.MARKDOWNLINT_CONFIGS] + LOCK_FILES}
+    found = Found(rules=[rule])
     if any(os.path.basename(f).startswith(".markdownlint-cli2.") for f in files) and \
             "check" not in facts.scripts_of(project.root, ""):   # a root "check" script is the whole full set
         found.full.append(("npx markdownlint-cli2", "markdownlint config"))   # its config names the files to lint
@@ -62,8 +77,9 @@ def markdownlint(project):
 def shell_scripts(project):
     if not any(f.endswith(".sh") for f in project.files):
         return Found()
-    # bash checks one script per run: {file}
-    return Found(rules=[{"paths": ["**/*.sh"], "commands": ["bash -n {file}"], "source": "shell scripts"}])
+    # bash checks one script per run: {file}; -n reads that script alone
+    return Found(rules=[{"paths": ["**/*.sh"], "commands": ["bash -n {file}"], "source": "shell scripts",
+                         "inputs": {"bash -n {file}": []}}])
 
 
 def bazel(project):

@@ -5,6 +5,7 @@ import functools
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -18,6 +19,7 @@ WRITE_TOOLS = ("Edit", "Write", "NotebookEdit")  # one family for a pass's key
 AGENT_TOOLS = ("Agent", "Task")
 ASYNC_STATUS = ("async_launched", "running", "started")
 CALL_EVENTS = ("PreToolUse", "PostToolUse")
+CONTEXT_EVENTS = (*CALL_EVENTS, "PostToolBatch")   # those whose notes go to the model as additionalContext
 VERSION_TIMEOUT = 5   # seconds `claude --version` may take
 
 # Tool names as Claude sees them; the server part may carry a prefix in other environments
@@ -62,6 +64,10 @@ class ClaudeEvent(port.Event):
         self.effort = text_or_none(effort.get("level")) if isinstance(effort, dict) else None
         self.agent_transcript = text_or_none(data.get("agent_transcript_path"))
         self.limited = data.get("error") == "rate_limit"
+        given = data.get("tool_calls")
+        self.calls = [ClaudeEvent({**{k: v for k, v in data.items() if k != "tool_calls"}, **c})
+                      for c in (given if isinstance(given, list) else []) if isinstance(c, dict)]
+        self.changed_file = text_or_none(data.get("file_path"))
 
     @staticmethod
     def kind_of(tool):
@@ -163,7 +169,7 @@ def reply(entry, denial, text):
     text for the others."""
     if denial:
         return port.Reply("", f"{denial}\n{text}\n" if text else f"{denial}\n", 2)
-    if text and judges_call(entry):
+    if text and entry["event"] in CONTEXT_EVENTS:
         text = json.dumps({"hookSpecificOutput": {"hookEventName": entry["event"], "additionalContext": text}},
                           ensure_ascii=False)
     return port.Reply(f"{text}\n" if text else "", "", 0)
@@ -290,6 +296,145 @@ def policy(folder=None):
             merged["maxEffortLevel"] = given["maxEffortLevel"]
     return {"models": merged.get("availableModels"), "denied": merged.get("deniedModels"),
             "effort": merged.get("maxEffortLevel")}
+
+
+def typed(path, prompt_id):
+    """[the texts of the user's messages under this id], None when no line names it, False when the transcript can't
+    tell. A message sent while Claude works carries the id of the turn it was sent in, and is kept as a queued command
+    after that turn's own message, so an id can stand for several."""
+    if not isinstance(path, str):
+        return False
+    texts, named, carries, turn = [], False, False, None
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"promptId"' not in line and '"queued_command"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(entry, dict) or entry.get("isMeta") or entry.get("isSidechain"):
+                    continue   # the host's own note, or an agent's brief
+                given = entry.get("promptId")
+                carries = carries or given is not None
+                named = named or (given is not None and given == prompt_id)
+                text = own_text(entry)
+                turn = given if text and given is not None else turn
+                if text and prompt_id and (given or turn) == prompt_id:
+                    texts.append(text)
+    except OSError:
+        return False
+    return texts if named else None if carries else False
+
+
+def own_text(entry):
+    """The text of a line that holds a message of the user's, sent between turns or while Claude worked, or ""."""
+    message, attached = entry.get("message"), entry.get("attachment")
+    if entry.get("type") == "user" and isinstance(message, dict) and message.get("role") == "user":
+        return message_text(message.get("content"))
+    if isinstance(attached, dict) and attached.get("type") == "queued_command":
+        return message_text(attached.get("prompt"))
+    return ""
+
+
+def message_text(content):
+    """A user message's own text: a tool's result is none."""
+    if isinstance(content, str):
+        return content
+    parts = content if isinstance(content, list) else []
+    return "\n".join(p["text"] for p in parts if isinstance(p, dict) and p.get("type") == "text"
+                     and isinstance(p.get("text"), str))
+
+
+def variables_file():
+    return os.environ.get("CLAUDE_ENV_FILE") or None
+
+
+def settings_files(project):
+    home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    return [os.path.join(home, "settings.json"), os.path.join(project, ".claude", "settings.json"),
+            os.path.join(project, ".claude", "settings.local.json")]
+
+
+def settings_of(path):
+    """A settings file's object, {} when it is missing, damaged or something else."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+# Variables that change what the guards do, where they keep their records or what git does behind them.
+GUARD_VARIABLES = re.compile(r"^(?:DOVESTAR_\w+|CLAUDE_PLUGIN_(?:DATA|ROOT)|GIT_CONFIG_\w+|HUSKY)$")
+
+
+def loosened(path):
+    data, found = settings_of(path), []
+    if data.get("disableAllHooks") is True:
+        found.append("disableAllHooks turns every hook off, the guards included")
+    plugins = data.get("enabledPlugins")
+    found += [f"enabledPlugins turns {name} off" for name, on in (plugins if isinstance(plugins, dict) else {}).items()
+              if on is False and name.split("@")[0] == "dovestar"]
+    env = data.get("env")
+    found += [f"env sets {name}" for name in (env if isinstance(env, dict) else {}) if GUARD_VARIABLES.match(name)]
+    return found + opened(part(data, "sandbox"))
+
+
+# Programs that run whatever they are given: one of them excluded with any arguments lets every command out.
+RUNS_ANYTHING = re.compile(r"^(?:\S*/)?(?:\*|(?:ba|z|da|k|fi|c|tc)?sh|env|sudo|xargs|nohup|time|timeout|find|make|git|"
+                           r"ssh|python[\d.]*|node|deno|perl|ruby|php|npm|npx|pnpm|yarn|bunx?|uvx?|pwsh|powershell|"
+                           r"osascript|awk)(?:\s+-\S+)*(?:\s*:?\*+)?$")
+EVERY_FOLDER = re.compile(r"^(?:~|\$HOME)?/*(?:\*+/*)*$")   # "/", "//", "~", "~/", "/**"
+EVERY_HOST = re.compile(r"^\*(?:\.\*)*$")
+
+
+def opened(limits):
+    """What the sandbox's settings open so far that it holds nothing back."""
+    found = ["sandbox.enabled is false"] if limits.get("enabled") is False else []
+    found += ["sandbox.allowUnsandboxedCommands lets a command ask to run outside the sandbox"] \
+        if limits.get("allowUnsandboxedCommands") is True else []
+    found += [f"sandbox.excludedCommands lets {c} run outside the sandbox"
+              for c in texts(limits, "excludedCommands") if RUNS_ANYTHING.match(c.strip())]
+    found += [f"sandbox.filesystem.allowWrite opens {p}"
+              for p in texts(part(limits, "filesystem"), "allowWrite") if p.strip() and EVERY_FOLDER.match(p.strip())]
+    return found + [f"sandbox.network.allowedDomains opens {d}"
+                    for d in texts(part(limits, "network"), "allowedDomains") if EVERY_HOST.match(d.strip())]
+
+
+def part(data, key):
+    value = data.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def protects(path):
+    data, found = settings_of(path), []
+    limits, plugins = part(data, "sandbox"), data.get("enabledPlugins")
+    if limits.get("enabled") is True:
+        found.append("sandbox.enabled")
+    if limits.get("allowUnsandboxedCommands") is False:
+        found.append("sandbox.allowUnsandboxedCommands")
+    return found + [f"enabledPlugins.{name}" for name, on in (plugins if isinstance(plugins, dict) else {}).items()
+                    if on is True and name.split("@")[0] == "dovestar"]
+
+
+def texts(data, key):
+    value = data.get(key)
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def sandbox(project):
+    """The sandbox settings as the files combine them: a later file's single value wins, lists are joined."""
+    on, excluded = False, []
+    for path in settings_files(project):
+        given = settings_of(path).get("sandbox")
+        if not isinstance(given, dict):
+            continue
+        on = given["enabled"] if isinstance(given.get("enabled"), bool) else on
+        excluded += texts(given, "excludedCommands")
+    return {"on": on, "excluded": excluded}
 
 
 def forced_effort():

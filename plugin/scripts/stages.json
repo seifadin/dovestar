@@ -5,8 +5,10 @@
  {"name":"agent-start","event":"PreToolUse","matcher":"Agent|Task","failClosed":false,"canBlock":true},
  {"name":"shell","event":"PreToolUse","matcher":"Bash|Monitor|PowerShell","failClosed":true,"canBlock":true},
  {"name":"after-check","event":"PostToolUse","matcher":"Bash|Agent|Task","failClosed":false,"canBlock":false},
+ {"name":"tool-batch","event":"PostToolBatch","matcher":null,"failClosed":false,"canBlock":true,"asks":false},
  {"name":"agent-stop","event":"SubagentStop","matcher":null,"failClosed":false,"canBlock":false},
  {"name":"delivery","event":"PreToolUse","matcher":"*","failClosed":false,"canBlock":true},
  {"name":"compaction","event":"PreCompact","matcher":"manual|auto","failClosed":false,"canBlock":false},
+ {"name":"config-change","event":"ConfigChange","matcher":"user_settings|project_settings|local_settings","failClosed":false,"canBlock":true,"asks":false},
  {"name":"turn-failed","event":"StopFailure","matcher":"rate_limit","failClosed":false,"canBlock":false}
 ]}

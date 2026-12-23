@@ -137,6 +137,26 @@ test('file names with Arabic letters, or spaces, come through git as they are', 
   assert.equal(r.err, '');
 });
 
+test('Jest or Vitest alone: a change runs its related tests first, then the whole script; nothing is narrowed', () => {
+  const at = (pkg, files, extra = {}) => {
+    const root = mkdtempSync(join(tmpdir(), 'dovestar-related-'));
+    made.push(root);
+    for (const [name, text] of Object.entries({ 'package.json': JSON.stringify(pkg), 'src/a.ts': '', 'README.md': '', ...extra })) {
+      mkdirSync(join(root, name, '..'), { recursive: true });
+      writeFileSync(join(root, name), text);
+    }
+    const r = spawnSync('python3', [join(SCRIPTS, 'check_selector.py'), '--files', ...files], { cwd: root, encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS, CLAUDE_PROJECT_DIR: root } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim().split('\n');
+  };
+  assert.deepEqual(at({ scripts: { test: 'vitest run' } }, ['src/a.ts', 'README.md']), ['npx vitest related --run --passWithNoTests src/a.ts', 'npm test']);
+  assert.deepEqual(at({ scripts: { test: 'jest' } }, ['src/a.ts']), ['npx jest --passWithNoTests --findRelatedTests src/a.ts', 'npm test']);
+  assert.deepEqual(at({ scripts: { test: 'jest' } }, ['README.md']), ['npm test'], 'no module changed');
+  for (const test of ['jest --ci', 'tsc && vitest run', 'vitest run --config x', 'node --test', 'myjest'])
+    assert.deepEqual(at({ scripts: { test } }, ['src/a.ts']), ['npm test'], `${test}: the whole script, as before`);
+  assert.ok(!at({ scripts: { test: 'jest' } }, ['src/a.ts'], { 'packages/b/package.json': '{"scripts":{"test":"jest"}}' }).some((c) => /related/i.test(c)), 'nested packages');
+});
+
 test('{file} prints the command once per changed file: bash -n checks one script per run', () => {
   const p = profileFile('## Checks by path\n\n- `**/*.sh`: `bash -n {file}`, `shellcheck {files}`\n');
   const r = select(['--profile', p, '--files', 'scripts/a.sh', 'b c.sh', '-x.sh', 'scripts/a.sh', 'readme.md']);

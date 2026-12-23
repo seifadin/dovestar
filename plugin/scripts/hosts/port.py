@@ -12,6 +12,15 @@ An adapter is a module with these names:
                              the highest effort allowed (None: no cap), as far as the host's own files say
   forced_effort()            the effort the host gives every agent whatever a call asks, or None
   version()                  the host program's version, or None when it can't be read
+  typed(path, prompt_id)     the texts of the work owner's messages under this id in the transcript (several, where a
+                             message sent during a turn carries that turn's id); None when no line has the id, or none
+                             was given; False when the transcript can't tell (it can't be read, or has no such ids)
+  variables_file()           the file whose lines the host runs before each later shell command, or None
+  settings_files(project)    the settings files whose content the guards depend on
+  loosened(path)             what a settings file says that turns the guards, or a limit they count on, off: plain
+                             phrases; an empty list for none
+  protects(path)             what a settings file says that keeps them on: plain phrases, whose loss loosens them too
+  sandbox(project)           {on, excluded}: how the host's own sandbox for shell commands is set
   SHELL_TOOLS                the names of its tools that run a shell command
   MAIN_SHELL                 the one of them a project's own delivery tools never name
   HANDOVER_TOOLS             patterns for the names of its tools that hand work over
@@ -46,6 +55,8 @@ class Event(abc.ABC):
     model = effort = None             # what the session (or the subagent that makes the call) really runs on
     agent_transcript = None           # a stopped subagent's own record
     limited = False                   # whether the turn ended because the plan's usage limit was reached
+    calls = ()                        # the calls of a finished batch, an Event each
+    changed_file = None               # the settings file that changed
 
     # ----- the tool call
     tool = kind = call_id = None

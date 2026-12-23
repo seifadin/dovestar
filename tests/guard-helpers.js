@@ -13,7 +13,7 @@ export const SCRIPTS = join(import.meta.dirname, '..', 'plugin', 'scripts');
 export const TABLE = [
   ['session-start', 'hooks_wired', '0001', 'warn', 'Core'], ['session-start', 'profile_health', '0014', 'warn', 'Core'],
   ['session-start', 'snapshot_restored', '0014', 'warn', 'Core'], ['session-start', 'self_integrity', '0018', 'warn', 'Core'],
-  ['session-start', 'fixed_clock', '0018', 'warn', 'Core'],
+  ['session-start', 'fixed_clock', '0018', 'warn', 'Core'], ['session-start', 'pushes_turned_off', '0006', 'warn', 'Core'], ['session-start', 'session_settings', '0018', 'warn', 'Core'],
   ['prompt', 'working_reminder', '0013', 'warn', 'Core'], ['prompt', 'record_confirmation', '0014', 'warn', 'Core'],
   ['prompt', 'record_yes_no', '0017', 'warn', 'Core'],
   ['write', 'secrets_in_write', '0005', 'block', 'Core'], ['write', 'ready_gate', '0014', 'block', 'Core'], ['shell', 'ready_gate_shell', '0014', 'block', 'Core'],
@@ -29,6 +29,8 @@ export const TABLE = [
   ['after-check', 'record_passing_code', '0015', 'warn', 'Core'], ['after-check', 'record_agent_owner', '0016', 'warn', 'Core'],
   ['shell', 'team_fits_budget', '0015', 'warn', 'Core'],
   ['after-check', 'record_level_given', '0015', 'warn', 'Core'],
+  ['tool-batch', 'change_before_yes', '0014', 'block', 'Core'], ['tool-batch', 'yes_on_record', '0014', 'block', 'Core'],
+  ['config-change', 'settings_not_loosened', '0018', 'block', 'Core'],
   ['agent-stop', 'record_review_done', '0004', 'warn', 'Core'], ['agent-stop', 'record_agent_usage', '0015', 'warn', 'Core'],
   ['turn-failed', 'record_usage_limit', '0015', 'warn', 'Core'],
   ['delivery', 'guards_not_loosened', '0002', 'block', 'Core'], ['delivery', 'review_after_last_edit', '0004', 'block', 'Core'],

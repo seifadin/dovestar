@@ -22,7 +22,7 @@ import json
 import os
 import sys
 
-from hook_support import base_role, chat_file, data_folder, locked, now, read_json, write_json
+from hook_support import base_role, chat_file, data_folder, locked, now, read_json, why_unwritten, write_json
 
 DEFAULT = {
     "version": 1,
@@ -40,7 +40,12 @@ DEFAULT = {
     "passed": {},
     "pending": None,
     "passes": [],
+    "spent": [],          # yeses used since the work owner's last message, each with the call that used it
     "timings": {},
+    "trees": {},          # per caller, the project's tree at its first command since the work owner's last message
+    "answers": {},        # how many yeses were taken under each message's id (checks/prompt.py, answer_number)
+    "notices": [],        # what a stage without a reader found: said at the next message or batch
+    "settings": {},       # what each settings file already loosened when the session started (config_change)
     "misses": [],
     "agents": {},
     "pendingAgents": {},
@@ -106,13 +111,17 @@ def cleaned(state):
             state[key] = count(state[key])
         elif isinstance(empty, (dict, list)) and not isinstance(state[key], type(empty)):
             state[key] = type(empty)()
-    for key in ("agentStarts", "checkRuns", "roleRuns"):
+    for key in ("agentStarts", "checkRuns", "roleRuns", "answers"):
         state[key] = {name: count(runs) for name, runs in state[key].items()}
     state["timings"] = {stage: t for stage, t in state["timings"].items() if isinstance(t, dict)
                         and all(isinstance(t.get(k), (int, float)) for k in ("runs", "totalMs", "maxMs"))}
-    for key in ("agents", "pendingAgents", "passedFiles"):
+    state["trees"] = {who: {**t, "named": t["named"] if isinstance(t.get("named"), dict) else {}}
+                      for who, t in state["trees"].items() if isinstance(t, dict)}
+    state["notices"] = [n for n in state["notices"] if isinstance(n, str)]
+    for key in ("agents", "pendingAgents", "passedFiles", "settings"):
         state[key] = {name: held for name, held in state[key].items() if isinstance(held, dict)}
-    state["passes"] = [p for p in state["passes"] if isinstance(p, dict)]
+    for key in ("passes", "spent"):
+        state[key] = [p for p in state[key] if isinstance(p, dict)]
     asked = state["pending"]
     if not (isinstance(asked, dict) and "check" in asked and isinstance(asked.get("holds") or {}, dict)):
         state["pending"] = None
@@ -238,7 +247,7 @@ def main(argv):
                     fail("miss needs --text TEXT, or --none (not both)")
             save(path, state)
     except (OSError, ValueError) as error:
-        fail(f"{error.__class__.__name__}: {error}")
+        fail(why_unwritten(error))
 
 
 if __name__ == "__main__":

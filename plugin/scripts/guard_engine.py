@@ -38,6 +38,7 @@ import guard_context
 import guard_state
 import hosts
 import plan_file
+from guard_context import MAIN
 from hook_support import base_role, locked, now, read_json, record_error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -89,7 +90,8 @@ def effective_mode(ctx, guard, entry):
     """The mode a guard runs at (decisions 0024 and 0025, after Anthropic's advice against approval fatigue: set
     the boundaries up front and enforce them, ask rarely). "deny" stops the call with no question (Claude fixes it
     itself); "block" asks the human y/N; "warn" lets it through with the message. At a stage whose event can't
-    deny: warn. A check that can't be overridden: deny. A Guard modes line, which the owner asked for, wins. With
+    deny: warn. A stage that can ask nothing (stages.json: asks false) denies where a line says block. A check that
+    can't be overridden: deny. A Guard modes line, which the owner asked for, wins. With
     no line: deny for a check in defaults' denyFromStart (the boundaries), the card's mode for one in
     blockFromStart (the hand-over gate and the two budgets, the only questions), and warn for every other."""
     if not ctx.can_block:
@@ -97,6 +99,8 @@ def effective_mode(ctx, guard, entry):
     if not entry.override:
         return "deny"
     chosen = (ctx.profile.get("guardModes") or {}).get(guard["check"], {}).get("mode")
+    if chosen == "block" and not ctx.asks:
+        return "deny"
     if chosen in ("block", "warn", "deny"):
         return chosen
     if guard["check"] in ctx.defaults.get("denyFromStart", []):
@@ -132,18 +136,26 @@ def ask(ctx, guard, finding, fix, result):
     covers = f"A yes covers {result['covers']}. " if result.get("covers") else ""
     if not (waiting and ctx.agent_id):   # an agent's repeat of the call doesn't change the question he is reading
         ctx.state["pending"] = {"check": guard["check"], "key": ctx.key(), "message": finding,
-                                "holds": result.get("holds")}   # what a yes covers beyond this call (record_yes_no)
+                                "holds": result.get("holds"),   # what a yes covers beyond this call (record_yes_no)
+                                "call": ctx.event.call_id, "what": ctx.what()}
     return QUESTION.format(check=guard["check"], finding=sentence(finding),
                            fix=(f"Suggested fix: {fix.rstrip('.')}. " if fix else "") + covers)
 
 
+def spend(ctx, used):
+    """Use up a yes, once its stage let the call through. Another stage of the same call may still ask, so it is kept
+    as spent by this call until the work owner's next message (checks/prompt.py, same_call)."""
+    ctx.state["passes"] = [p for p in ctx.state["passes"] if p is not used]
+    ctx.state["spent"].append({**used, "call": ctx.event.call_id})
+
+
 def stopped(ctx, guard, entry, result):
     """What a finding at block or deny does to the call: (the denial, None), or (None, a note) when the work owner's
-    yes lets it through."""
+    yes lets it through. A yes is used up only when the call goes through: another guard may still stop it."""
     name, finding, fix = guard["check"], result["finding"], result.get("fix")
     pass_ = next((p for p in ctx.state["passes"] if (p.get("check"), p.get("key")) == (name, ctx.key())), None)
     if entry.override and pass_:
-        ctx.state["passes"].remove(pass_)
+        ctx.after_allow.append(lambda: spend(ctx, pass_))
         return None, f"Dovestar: {name} let this one through, as the user answered yes."
     if entry.override and ctx.mode == "block":
         return ask(ctx, guard, finding, fix, result), None
@@ -206,6 +218,8 @@ def bookkeep(ctx):
         owner = OWNER.search(ctx.event.brief)
         if ctx.event.call_id and owner:
             state["pendingAgents"][ctx.event.call_id] = {"owner": owner.group(1), "role": role}
+    elif ctx.stage == "shell" and ctx.cache.get("treeBefore"):
+        state["trees"].setdefault(ctx.agent_id or MAIN, {**ctx.cache["treeBefore"], "at": now()})   # the first one
     elif ctx.stage == "write":
         path = ctx.written_path()
         if path and not ctx.is_free_path(path) and ctx.relpath(path) is not None:
@@ -253,7 +267,7 @@ def make_context(entry, event, plan, state, started):
     ctx = guard_context.Ctx(entry["name"], event, plan, state, guard_context.read_defaults())
     ctx.guarded = guarded
     ctx.started = started
-    ctx.can_block = entry.get("canBlock", True)
+    ctx.can_block, ctx.asks = entry.get("canBlock", True), entry.get("asks", True)
     for given in (os.environ.get("DOVESTAR_GUARD_SECONDS"), ctx.defaults.get("stageSeconds")):
         try:
             ctx.budget_seconds = float(given)
@@ -294,6 +308,9 @@ def execute(entry, event, warnings):
         plan, state = load_plan_and_state(session, warnings)
         ctx = make_context(entry, event, plan, state, started)
         ctx.cache.update(early)
+        if stage in ("prompt", "tool-batch"):   # what a stage nobody sees the answer of had to say
+            warnings += state["notices"]
+            state["notices"] = []
         if isinstance(event.transcript, str) and event.transcript and not event.agent_id:   # the chat's, not an agent's
             state["transcript"] = event.transcript
         denial = run_stage(ctx, guards, warnings, notes)

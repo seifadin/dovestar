@@ -22,6 +22,7 @@ const FULL_STAGES = [...STAGE_LIST,
   { name: 'after-check', event: 'PostToolUse', matcher: 'Bash|Agent|Task', failClosed: false },
   { name: 'agent-stop', event: 'SubagentStop', matcher: null, failClosed: false },
   { name: 'compaction', event: 'PreCompact', matcher: 'manual|auto', failClosed: false },
+  { name: 'tool-batch', event: 'PostToolBatch', matcher: null, failClosed: false }, { name: 'config-change', event: 'ConfigChange', matcher: 'user_settings', failClosed: false },
   { name: 'turn-failed', event: 'StopFailure', matcher: 'rate_limit', failClosed: false }];
 const DEFAULT_DATA = {
   version: 1,

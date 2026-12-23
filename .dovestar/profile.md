@@ -10,10 +10,17 @@ Only the settings Dovestar can't detect in this repository (decision 0025): ever
 
 - `practices/**`: `node scripts/records.js --check`, `node --test tests/records.test.js`
 - `scripts/records.js`: `node scripts/records.js --check`, `node --test tests/records.test.js`
-- `plugin/scripts/**`: `node --test tests/guards.test.js tests/hooks.test.js tests/shell.test.js tests/release-guard.test.js tests/audit.test.js tests/plan-file.test.js tests/check-selector.test.js tests/context-cost.test.js tests/project-facts.test.js tests/hook-estimates.test.js tests/hosts.test.js`, `bash scripts/check-style.sh`
+- `plugin/scripts/**`: `node --test tests/limits-of-reading.test.js tests/guards.test.js tests/hooks.test.js tests/shell.test.js tests/release-guard.test.js tests/audit.test.js tests/plan-file.test.js tests/check-selector.test.js tests/context-cost.test.js tests/project-facts.test.js tests/hook-estimates.test.js tests/hosts.test.js`, `bash scripts/check-style.sh`
 - `server/**`: `node --test tests/server.test.js`, `bash scripts/check-style.sh`
 - `plugin/skills/**`: `node --test tests/plugin.test.js tests/model-levels.test.js`
 - `plugin/agents/**`: `node --test tests/plugin.test.js tests/model-levels.test.js`
+- `plugin/hooks/**`: `node --test tests/hosts.test.js tests/hook-estimates.test.js tests/limits-of-reading.test.js`, `bash scripts/check-plugin.sh`
+- `plugin/.claude-plugin/**`: `node --test tests/plugin.test.js`, `bash scripts/check-plugin.sh`
+- `plugin/.mcp.json`: `node --test tests/plugin.test.js`, `bash scripts/check-plugin.sh`
+- `scripts/*.sh`: `node --test tests/repo-scripts.test.js`, `bash scripts/check-style.sh`
+- `scripts/relative-links.js`: `node --test tests/repo-scripts.test.js`
+- `tests/guard-helpers.js`: `node --test tests/guards.test.js tests/hooks.test.js tests/limits-of-reading.test.js`
+- `tests/hook-estimates.js`: `node --test tests/hook-estimates.test.js`
 - `tests/*.test.js`: `node --test {files}`
 - `**/*.md`: `npx markdownlint-cli2 {files}`
 

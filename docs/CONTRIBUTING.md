@@ -14,7 +14,7 @@ printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts
 printf '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/scripts/pre-push-hook.sh" "$@"\n' > .git/hooks/pre-push && chmod +x .git/hooks/pre-push
 ```
 
-`package.json`'s `overrides` pin two packages deep inside the docs tools to versions with security fixes: `css-what` (inside markdown-link-check) and `katex` (inside markdownlint-cli2). Remove an override once its tool depends on a fixed version itself (`npm ls css-what katex` shows what each tool asks for).
+`package.json`'s `overrides` pin one package deep inside the docs tools to a version with a security fix: `katex` (inside markdownlint-cli2). Remove it once the tool depends on a fixed version itself (`npm ls katex` shows what it asks for).
 
 If you work on other projects, list their names in `.git/info/dovestar-blocked-names`, one per line: the commit hook then stops any line naming them ([0010](adr/0010-projects-stay-self-contained.md)). The list stays inside `.git`, so it is never committed.
 
@@ -22,7 +22,7 @@ If you work on other projects, list their names in `.git/info/dovestar-blocked-n
 |---|---|
 | `npm test` | The indexes' check and every test |
 | `npm run indexes` | Writes the generated indexes, the plugin's bundled Core cards, the guards file and the ladder's three tables (the commit hook does this too) |
-| `npm run lint:docs` | markdownlint over the hand-written Markdown |
+| `npm run lint:docs` | markdownlint over the hand-written Markdown, with a rule of its own for links to files that are not there (`scripts/relative-links.js`) |
 | `npm run lint:style` | ruff over the plugin's and the server's Python (`ruff.toml`) and shellcheck at its strictest over every shell script |
 | `npm run check` | Everything the push hook runs: the tests, markdownlint, the style check, the names check over every file and the plugin's validation |
 | `npm run package` | Builds `dist/dovestar.plugin` |
@@ -36,7 +36,7 @@ Every check runs from the git hooks; a failure prints the totals and what failed
 | Hook | Runs |
 |---|---|
 | commit-msg | commitlint: `type(scope): subject`, with the types, scopes and header length in `.commitlintrc.json` |
-| pre-commit | The names check; for any staged file under docs/adr, practices or the bundled cards, or the ladder or the guards' data files (deletions and moves included), the indexes, bundled cards, guards file and ladder tables (written and added; unstaged or untracked record or card edits stop the commit); a staged name with a line break stops the commit; for staged Markdown, markdownlint and the in-repo link check; for staged plugin, scripts or tests files, the tests |
+| pre-commit | The names check; for any staged file under docs/adr, practices or the bundled cards, or the ladder or the guards' data files (deletions and moves included), the indexes, bundled cards, guards file and ladder tables (written and added; unstaged or untracked record or card edits stop the commit); a staged name with a line break stops the commit; for staged Markdown, markdownlint, which checks the links to files here too; for staged plugin, scripts or tests files, the tests |
 | pre-push | `npm run check`: the tests, markdownlint, ruff and shellcheck (`scripts/check-style.sh`, tools pinned in `requirements-dev.txt`), and the names check over every file; `claude plugin validate` on the plugin and the marketplace when `claude` is installed, read in full: any warning or undeclared host stops the push (`scripts/check-plugin.sh`) |
 
 Guards follow cards [0002](../practices/0002-guards-never-loosened.md) (never loosened to pass) and [0003](../practices/0003-planted-case-per-guard.md) (a planted case each).

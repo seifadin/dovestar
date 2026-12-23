@@ -7,6 +7,7 @@ place (set ctx.plan_dirty when it does) and may add functions to ctx.after_allow
 when the stage did not deny.
 """
 import contextlib
+import functools
 import hashlib
 import importlib
 import json
@@ -50,12 +51,22 @@ def content_digests(path, budget):
 
 
 def file_digest(path):
+    """A file's content as a digest; for one over CONTENT_LIMIT its size and time, since reading it would cost the
+    stage its seconds."""
     try:
+        found = os.stat(path)
+        if found.st_size > CONTENT_LIMIT:
+            return f"{found.st_size} {found.st_mtime_ns}"
         with open(path, "rb") as f:
             return hashlib.sha256(f.read()).hexdigest()
     except OSError:
         return "gone"
 SKIPPED_FOLDERS = {".git", "node_modules", ".venv", "__pycache__"}
+CONTENT_LIMIT = 16 * 1024 * 1024   # bytes read of one file for a digest
+MAIN = "main"   # the main session, where a record is kept per caller
+GIT_MOST, GIT_LEAST = 5, 1   # seconds one git call may take, and the least left to go on reading the tree
+NO_GIT = "no repository"
+TREE_NAMED = 200   # changed files a tree's record names one by one
 # Inside the data folder: written only by the hooks and the CLIs.
 PROTECTED = ("plans", "state", "integrity.json", "limits.json")
 
@@ -71,6 +82,7 @@ class Ctx:
         self.started = time.perf_counter()   # when the stage began (the engine sets it), for the time left
         self.budget_seconds = 0.0   # what the stage may use in all (the engine sets it from defaults)
         self.can_block = True   # whether this stage's event can deny a call (stages.json: canBlock)
+        self.asks = True   # whether its denial can be a question (stages.json: asks)
         self.stage, self.event, self.plan, self.state, self.defaults = stage, event, plan, state, defaults
         self.plan_dirty = False
         self.after_allow = []
@@ -123,6 +135,11 @@ class Ctx:
         """A pass's key: the check, the tool (Edit, Write and NotebookEdit are one) and the target."""
         tool = "write" if self.event.kind == WRITE else self.event.tool
         return f"{self.check_name}|{tool}|{self.target() if target is None else target}"
+
+    def what(self):
+        """The call itself, whichever stage or check looks at it: a digest of its tool, input and folder."""
+        given = json.dumps([self.event.tool, self.event.raw_input, self.cwd], sort_keys=True, default=str)
+        return hashlib.sha256(given.encode(errors="replace")).hexdigest()
 
     def seconds_left(self):
         """What the stage may still use: its budget less what it has used and the safety margin."""
@@ -322,7 +339,18 @@ class Ctx:
 
     def matched_known(self, run):
         """The (glob, command) pairs of the profile that a run of `run` is an instance of."""
+        if "\0" not in run and not self.may_be_known(run):
+            return []
         return [(glob, command) for glob, command in self.known_commands() if self.instance_of(run, command)]
+
+    def may_be_known(self, run):
+        """Whether a run's words start with the first word of any known command, a quick look first."""
+        if "firstWords" not in self.cache:
+            aliases = self.defaults.get("commandAliases") or {}
+            known = [command_words(c, aliases)[:1] for _, c in self.known_commands()]
+            self.cache["firstWords"] = {w for words in known for w in words}
+        found = command_words(run, self.defaults.get("commandAliases"))[:1]
+        return bool(found) and found[0] in self.cache["firstWords"]
 
     def instance_of(self, run, command):
         return instance_of(run, command, self.defaults.get("commandAliases"))
@@ -381,10 +409,30 @@ class Ctx:
                 prefix, files, suffix = self.file_place(run, matched, here)
                 shape = [*prefix, "{files}", *suffix] if files else run
                 units.append({"key": folder + "\0" + shlex.join([*env, *shape]), "files": files, "prefix": prefix,
-                              "suffix": suffix, "words": run})
+                              "suffix": suffix, "words": run,
+                              "inputs": self.inputs_of([c for _, c in matched]) if files else None})
             here = changed_directory(words, here)
         self.cache["units"] = units
         return units
+
+    def inputs_of(self, commands):
+        """What a file's result depends on beside the file, as globs, where the profile's rules say so for each of these
+        commands (selection/port.py); None: not known, so the whole working tree."""
+        named = [(r.get("inputs") or {}).get(c) for r in self.profile.get("commandsByPath") or []
+                 for c in r.get("commands", []) if c in commands and ("{files}" in c or "{file}" in c)]
+        if not named or any(not isinstance(n, list) for n in named):
+            return None
+        return sorted({glob for globs in named for glob in globs})
+
+    def result_mark(self, unit, file=None):
+        """What a passed result stands on: the whole working tree (tree_fingerprint), or, for a file of a check whose
+        inputs are known, that file and those inputs. None when it can't be told."""
+        if file is None or unit["inputs"] is None:
+            return self.tree_fingerprint()
+        inputs = self.fingerprint(unit["inputs"]) if unit["inputs"] else ""
+        if self.cache.get("files_truncated"):
+            return None
+        return f"{file_digest(os.path.join(self.project_dir, file))}:{inputs}"
 
     def file_place(self, run, matched, here):
         """(words before, project files, words after) when a matched command of the profile takes files and the run
@@ -421,19 +469,50 @@ class Ctx:
         Same command, same folder, same tree: same inputs, so the same result (a test cache's rule). Ignored files
         (installed packages, build output) and the environment are not in it. Outside a git repository, every
         project file's content; None when there are too many to read (nothing is then proved)."""
-        if "tree" in self.cache:
-            return self.cache["tree"]
+        if "tree" not in self.cache:
+            read = self.git_state()
+            if read == NO_GIT:
+                whole = self.fingerprint(["**"])
+                self.cache["tree"] = None if self.cache.get("files_truncated") else whole
+            else:
+                self.cache["tree"] = read and hashlib.sha256(f"{read['head']}\n{read['files']}".encode()).hexdigest()
+        return self.cache["tree"]
+
+    def tree_state(self):
+        """The working tree in parts, to tell whether it changed: git_state(), or outside a git repository every file's
+        name, size and time (its content would take seconds to read in a large folder)."""
+        read = self.git_state()
+        if read != NO_GIT:
+            return read
+        named = {}
+        for rel in self.project_files():
+            path = os.path.join(self.project_dir, rel)
+            if not self.is_free_path(path):
+                with contextlib.suppress(OSError):   # gone meanwhile: then it is not there
+                    found = os.lstat(path)
+                    named[rel] = f"{found.st_size} {found.st_mtime_ns}"
+        if self.cache.get("files_truncated"):
+            return None
+        digest = hashlib.sha256(json.dumps(named, sort_keys=True).encode(errors="replace")).hexdigest()
+        return {"head": "", "files": digest, "named": named if len(named) <= TREE_NAMED else {}}
+
+    def git_state(self):
+        """{head: the current commit, files: a digest of what differs from it, named: each such path with a digest of
+        its content, at most TREE_NAMED of them}; None when it can't be read whole, NO_GIT outside a repository. Files
+        in the free places inside the project (the scratchpad, the data folder) are not in it. It gives up (None) once
+        the stage has less than GIT_LEAST seconds left."""
+        patience = max(GIT_LEAST, min(GIT_MOST, self.seconds_left() / 3)) if self.budget_seconds else GIT_MOST
         try:
             top = subprocess.run([*GIT, "-C", self.project_dir, "rev-parse", "--show-toplevel"],
-                                 capture_output=True, timeout=5, check=True).stdout.strip()
+                                 capture_output=True, timeout=patience, check=True).stdout.strip()
             head = subprocess.run([*GIT, "-C", top, "rev-parse", "--verify", "-q", "HEAD"], capture_output=True,
-                                  timeout=5, check=False).stdout.strip() or b"no commit"
+                                  timeout=patience, check=False).stdout.strip() or b"no commit"
             status = subprocess.run([*GIT, "-C", top, "status", "--porcelain=v1", "-z", "--untracked-files=all"],
-                                    capture_output=True, timeout=5, check=True).stdout
+                                    capture_output=True, timeout=patience, check=True).stdout
+        except subprocess.TimeoutExpired:
+            return None
         except (OSError, subprocess.SubprocessError):
-            whole = self.fingerprint(["**"])
-            self.cache["tree"] = None if self.cache.get("files_truncated") else whole
-            return self.cache["tree"]
+            return NO_GIT
         root = os.fsdecode(top)
         paths = []
         tokens, i = status.split(b"\0"), 0
@@ -445,18 +524,18 @@ class Ctx:
                     paths.append(os.fsdecode(tokens[i + 1]))   # a rename or copy names its source next: both count
                     i += 1
             i += 1
-        digest = hashlib.sha256(head + b"\n")
+        digest, named = hashlib.sha256(), {}
         budget = self.defaults.get("fingerprintFileLimit", 0)
-        for rel in sorted(set(paths)):
+        for rel in sorted(p for p in set(paths) if not self.is_free_path(os.path.join(root, p))):
             found = content_digests(os.path.join(root, rel), budget)
-            if found is None:
-                self.cache["tree"] = None
+            if found is None or (self.budget_seconds and self.seconds_left() < GIT_LEAST):
                 return None
             budget -= len(found)
             for name, content in found:
                 digest.update(os.fsencode(f"{rel}{name}") + f"\0{content}\n".encode())
-        self.cache["tree"] = digest.hexdigest()
-        return self.cache["tree"]
+                if len(named) < TREE_NAMED:
+                    named[os.fsencode(f"{rel}{name}").decode("utf-8", "replace")] = content
+        return {"head": head.decode("ascii", "replace"), "files": digest.hexdigest(), "named": named}
 
     def project_files(self):
         if "files" not in self.cache:
@@ -490,6 +569,12 @@ class Ctx:
 
 
 def command_words(text, aliases):
+    """words_compared, kept: a long script's lines are each compared with every check of the profile."""
+    return words_compared(text, tuple((aliases or {}).items()))
+
+
+@functools.lru_cache(maxsize=50_000)
+def words_compared(text, aliases):
     """The words of a command as compared: wrappers (env, npx, …) and assignments dropped, the {files} and {file}
     placeholders dropped, and a leading alias (defaults' commandAliases) replaced by its target."""
     try:
@@ -498,7 +583,7 @@ def command_words(text, aliases):
         words = text.split()
     program, args, _ = command_word(words)
     found = [w for w in ([program, *args] if program else []) if w not in ("{files}", "{file}")]
-    for alias, target in (aliases or {}).items():
+    for alias, target in aliases:
         said = alias.split()
         if said and found[:len(said)] == said:
             return target.split() + found[len(said):]

@@ -13,6 +13,8 @@
 - **Enforced by:** guard_data_protected_shell (shell, block)
 - **Enforced by:** self_integrity (session-start, warn)
 - **Enforced by:** fixed_clock (session-start, warn)
+- **Enforced by:** session_settings (session-start, warn)
+- **Enforced by:** settings_not_loosened (config-change, block)
 
 ## Practice
 
@@ -24,4 +26,4 @@ Guards sit between a mistake and its cost, and they depend on things the project
 
 ## How to check
 
-The session start reports a missing hook or value as a warning; the fingerprint is saved and read again at the next start, and the check does not repeat while it is unchanged. Which guards fail closed and which fail open is named where the guards are registered. The protection sees edit-tool writes and shell commands that name the folder, by path, variable, link or pattern; a path built up from other variables, a loop that reads names from a pipe, or an interpreter's own code, is not seen. A change to a guard's own wiring that no check can see stays judgment, for the reviewer.
+The session start reports a missing hook or value as a warning; the fingerprint is saved and read again at the next start, and the check does not repeat while it is unchanged. Which guards fail closed and which fail open is named where the guards are registered. The protection sees edit-tool writes and shell commands that name the folder, by path, variable, link or pattern; an interpreter's code is read where the command gives it or names its file; a path built up from other variables, a loop that reads names from a pipe, or code loaded by that code, is not seen. A settings file that starts to loosen the guards during a session is reported, or its reload stopped. A change to a guard's own wiring that no check can see stays judgment, for the reviewer.

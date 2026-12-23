@@ -40,7 +40,8 @@ const profile = (extra = {}) => ({ source: 'snapshot', commandsByPath: [], fullC
 const write = (w, path, content = 'x', extra = {}) => run(w, 'write', { tool_name: 'Write', tool_input: { file_path: join(w.project, path), content }, ...extra });
 const bash = (w, command, extra = {}, env = {}) => run(w, 'shell', { tool_name: 'Bash', tool_input: { command }, ...extra }, { env });
 const agent = (w, tool_input, extra = {}) => run(w, 'agent-start', { tool_name: 'Agent', tool_use_id: 'tu1', tool_input, ...extra });
-const prompt = (w, text, extra = {}) => run(w, 'prompt', { prompt: text, prompt_id: 'p1', ...extra });
+let messages = 0;   // the host gives each message an id of its own
+const prompt = (w, text, extra = {}) => run(w, 'prompt', { prompt: text, prompt_id: `p${messages += 1}`, ...extra });
 const handover = (w, extra = {}, options = {}) => run(w, 'delivery', { tool_name: 'SendUserFile', tool_input: {}, ...extra }, options);
 
 // ---------------------------------------------------------------- the registry and the guards file
@@ -76,9 +77,10 @@ test('registry: a function registered in two modules stops the engine loading', 
 
 test('the stages file lists the stages in order, and nothing in the engine names a card', () => {
   const stages = JSON.parse(readFileSync(join(SCRIPTS, 'stages.json'), 'utf8')).stages;
-  assert.deepEqual(stages.map((s) => s.name), ['session-start', 'prompt', 'write', 'agent-start', 'shell', 'after-check', 'agent-stop', 'delivery', 'compaction', 'turn-failed']);
+  assert.deepEqual(stages.map((s) => s.name), ['session-start', 'prompt', 'write', 'agent-start', 'shell', 'after-check', 'tool-batch', 'agent-stop', 'delivery', 'compaction', 'config-change', 'turn-failed']);
   assert.deepEqual(stages.filter((s) => s.failClosed).map((s) => s.name), ['shell']);
-  assert.deepEqual(stages.filter((s) => s.canBlock).map((s) => s.name), ['write', 'agent-start', 'shell', 'delivery']);
+  assert.deepEqual(stages.filter((s) => s.canBlock).map((s) => s.name), ['write', 'agent-start', 'shell', 'tool-batch', 'delivery', 'config-change']);
+  assert.deepEqual(stages.filter((s) => s.asks === false).map((s) => s.name), ['tool-batch', 'config-change'], 'nobody can answer there');
   const stop = stages.find((s) => s.name === 'agent-stop');
   assert.deepEqual([stop.event, stop.matcher, stop.failClosed], ['SubagentStop', null, false]);
   const files = ['guard_engine.py', 'guard_context.py', 'guard_state.py', 'plan_file.py', 'check_selector.py', 'profile_snapshot.py', 'prompt_reminder.py',
@@ -929,6 +931,40 @@ test('repeat_run_reused: a run\'s file operands are sub-checks; files already pa
   assert.equal(bash(w, 'node --test --test-name-pattern=x tests/a.test.js').status, 0, 'other options: another check');
 });
 
+test('repeat_run_reused: where a rule names all a result depends on, it stands until that file or those inputs change', () => {
+  const w = world();
+  for (const [f, t] of [['a.md', 'a\n'], ['b.md', 'b\n'], ['lint.json', '{}'], ['src.js', '1\n']]) writeFileSync(join(w.project, f), t);
+  const command = 'lint {files}';
+  const prof = (inputs) => checked({ guardModes: {}, commandsByPath: [{ paths: ['**/*.md'], commands: [command], ...(inputs ? { inputs: { [command]: inputs } } : {}) }] });
+  putPlan(w, { state: 'building', size: 'L' }, prof(['/lint.json']));
+  const pass = (c) => run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: c }, tool_response: { stdout: 'ok' } });
+  pass('lint a.md b.md');
+  writeFileSync(join(w.project, 'src.js'), '2\n');
+  const again = bash(w, 'lint a.md');
+  assert.equal(again.status, 2, 'another file changed: the result stands');
+  assert.match(again.err, /already passed by this check here on this same file and settings/);
+  writeFileSync(join(w.project, 'a.md'), 'changed\n');
+  assert.match(bash(w, 'lint a.md b.md').err, /names b\.md, already passed.*run only `lint a\.md`/s);
+  writeFileSync(join(w.project, 'lint.json'), '{"x":1}');
+  assert.equal(bash(w, 'lint b.md').status, 0, 'an input changed: it runs');
+  rmSync(join(w.project, 'a.md'));
+  assert.equal(bash(w, 'lint --fast b.md').status, 0, 'other options: another check');
+  for (const inputs of [undefined, 'x', { a: 1 }]) {
+    const v = world();
+    writeFileSync(join(v.project, 'a.md'), 'a\n');
+    putPlan(v, { state: 'building', size: 'L' }, prof(inputs));
+    run(v, 'after-check', { tool_name: 'Bash', tool_input: { command: 'lint a.md' }, tool_response: { stdout: 'ok' } });
+    writeFileSync(join(v.project, 'src.js'), '2\n');
+    assert.equal(bash(v, 'lint a.md').status, 0, `${JSON.stringify(inputs)}: inputs not known, so the whole tree counts`);
+  }
+  const two = world();
+  writeFileSync(join(two.project, 'a.md'), 'a\n');
+  putPlan(two, { state: 'building', size: 'L' }, checked({ guardModes: {}, commandsByPath: [{ paths: ['a.md'], commands: [command], inputs: { [command]: [] } }, { paths: ['b.md'], commands: [command] }] }));
+  run(two, 'after-check', { tool_name: 'Bash', tool_input: { command: 'lint a.md' }, tool_response: { stdout: 'ok' } });
+  writeFileSync(join(two.project, 'src.js'), '2\n');
+  assert.equal(bash(two, 'lint a.md').status, 0, 'one rule that does not know the inputs is enough to run it again');
+});
+
 test('record_passing_code: a line whose exit status may not be the check\'s own records nothing; one && chain does', () => {
   const w = world();
   putPlan(w, { state: 'building', size: 'L' }, checked());
@@ -1010,6 +1046,7 @@ test('accepted_warnings_listed: a warning the profile does not accept is reporte
   assert.match(bad.out, /accepted_warnings_listed.*printed 1 warning line\(s\).*deprecated thing.*Suggested fix/s);
   assert.doesNotMatch(after('npm test', 'Hosts not read for: hooks (3)\nok').out, /accepted_warnings_listed/);
   assert.doesNotMatch(after('ls', 'warning: x').out, /accepted_warnings_listed/);
+  for (const said of ['Program.cs(5,13): warning CS0168: x', 'src/a.ts(1,2): warning TS1: x', 'LINK : warning LNK4098: x', 'CMake Warning at CMakeLists.txt:3 (message):', '2026-12-23 12:00:00,1 - app.name - WARNING - x', 'time=12 level=warning msg="x"']) assert.match(after('npm test', said).out, /accepted_warnings_listed/, said);
   assert.doesNotMatch(after('npm test', 'all ok').out, /accepted_warnings_listed/);
 });
 
@@ -1096,6 +1133,96 @@ test('done_gate: one yes covers a hand-over: the same tool, until his next messa
   prompt(w, 'y');
   list('- [ ] one open point\n- [ ] a newer one\n');
   assert.equal(shell('gh pr create').status, 2, 'a point opened since the yes ends it');
+});
+
+test('accepted_warnings_listed: a warning a tool prints is one; a text that only holds the word is not', () => {
+  const said = (line) => {
+    const w = world();
+    putPlan(w, { state: 'building' }, profile({ fullCommands: ['npm test'] }));
+    return /accepted_warnings_listed/.test(run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: line } }).all);
+  };
+  for (const line of ['a.c:3:5: warning: unused', '(node:1) DeprecationWarning: x', 'npm warn deprecated x', '[WARN] x', '  3:5  warning  Unused  no-x', '1 passed, 2 warnings in 0.1s',
+    'a.py:12: UserWarning: x', '2026-12-23T10:00:00Z WARN x', 'warning package.json: No license field', '⚠ x', 'WARNING - x', '> warning: x', 'Compiled with warnings.', 'webpack 5.1 compiled with warnings', 'Build succeeded with warnings']) assert.ok(said(line), line);
+  for (const line of ['  the text of the warning is shown', 'const warning = 1', 'warnings.append(x)', 'it says "warning" here', 'def warn(x):', 'warn_only: true', 'a note, then a warning: never both',
+    'the check printed a warning line', 'Compiled without warnings', 'how to deal with warnings']) assert.ok(!said(line), line);
+});
+
+test('guard_data_protected_shell: a hook stage is never run by hand, in any form; a trial with its own data folder, and reading the files, pass', () => {
+  const w = world();
+  putPlan(w, ownTop({ state: 'building' }));
+  const entry = join(SCRIPTS, 'guard.sh'), engine = join(SCRIPTS, 'guard_engine.py');
+  const stopped = (command) => /guard_data_protected_shell.*by hand/s.test(bash(w, command).err);
+  for (const c of [`bash ${entry} prompt`, `${entry} prompt`, `G=${entry}; bash $G prompt`, `cd ${SCRIPTS} && ./guard.sh prompt`, `python3 ${engine} prompt`, `env python3 -B ${engine} prompt`,
+    `bash -c "bash ${entry} prompt"`, `timeout 5 bash ${entry} prompt`, `CLAUDE_PLUGIN_DATA=$X bash ${entry} prompt`, `cd ${SCRIPTS}; python3 -m guard_engine prompt`, `python3 - prompt < ${engine}`,
+    `echo '{}' | bash ${entry} prompt`, `source ${entry} prompt`]) assert.ok(stopped(c), c);
+  assert.equal(bash(w, `CLAUDE_PLUGIN_DATA=${w.data} bash ${entry} prompt`).status, 2);
+  for (const c of [`CLAUDE_PLUGIN_DATA=/tmp/trial bash ${entry} prompt`, `python3 ${engine} --registry`, `cat ${entry}`, `git diff ${entry}`, `shellcheck ${entry}`, `bash -n ${entry}`,
+    `python3 -m py_compile ${engine}`, 'echo run guard.sh']) assert.ok(!stopped(c), c);
+  assert.equal(run(w, 'shell', { tool_name: 'PowerShell', tool_input: { command: `python3 ${engine} prompt` } }).status, 2);
+});
+
+test('guard_data_protected_shell: sed that only prints reads, its $ an address; one that could write, or holds a variable, is stopped', () => {
+  const w = world();
+  putPlan(w, ownTop({ state: 'building' }));
+  const log = join(w.data, 'errors.log'), planFile = planPath(w);
+  for (const c of [`sed -n '$p' a; cat ${log}`, `sed -n '1,$p' ${planFile}`, `sed -n '/a$/p;3q' a; cat ${log}`]) assert.equal(bash(w, c).status, 0, c);
+  for (const c of [`sed -n '$w ${planFile}' a`, `sed -n "$X" a; cat ${log}`, `sed -n "/$X/p" a; cat ${log}`, `sed -i '$d' ${planFile}`, `sed -n '1p' x > ${planFile}`, `sed -n -f s ${planFile}`]) assert.equal(bash(w, c).status, 2, c);
+});
+
+test('two guards that ask about one call each keep their yes: the call goes through after both, and only that call', () => {
+  const ready = (modes = {}) => {
+    const w = world();
+    putPlan(w, { state: 'building' }, profile({ guardModes: { ...BLOCKS, ...modes } }));
+    seed(w, 'open-points', 's1.md', '- [ ] one\n');
+    return w;
+  };
+  const w = ready();   // done_gate (an open point), then misses_logged (no Misses entry): both ask
+  const asked = (r) => r.err.match(/🔴 (\w+)/)?.[1];
+  assert.equal(asked(handover(w)), 'done_gate');
+  prompt(w, 'y');
+  assert.equal(asked(handover(w)), 'misses_logged');
+  prompt(w, 'y');
+  const through = handover(w);
+  assert.equal(through.status, 0, through.all);
+  assert.equal(handover(w).status, 2, 'one call: neither yes is left for the next');
+  for (const last of ['n', 'ok then', '']) {
+    const v = ready();
+    handover(v);
+    prompt(v, 'y');
+    handover(v);
+    prompt(v, last);
+    assert.deepEqual(readState(v).passes, [], `${last}: anything but a yes to the second question ends the first yes too`);
+    assert.equal(asked(handover(v)), 'done_gate');
+  }
+  const grown = ready();
+  handover(grown);
+  prompt(grown, 'y');
+  handover(grown);
+  seed(grown, 'open-points', 's1.md', '- [ ] one\n- [ ] a newer one\n');
+  prompt(grown, 'y');
+  assert.equal(asked(handover(grown)), 'done_gate', 'a point opened since still ends the yes');
+  const other = ready();
+  const call = (command) => run(other, 'delivery', { tool_name: 'Bash', tool_input: { command } });
+  call('gh pr merge 5');
+  prompt(other, 'y');
+  assert.equal(asked(call('gh pr merge 6')), 'done_gate');
+  prompt(other, 'y');
+  assert.equal(asked(call('gh pr merge 5')), 'done_gate', 'a yes to one command is not carried by the question about another');
+});
+
+test('two guards at two stages of one call: the first yes, used up by its stage, is kept while the other asks', () => {
+  const w = world();
+  putPlan(w, ownTop({ state: 'building' }), profile({ guardModes: { ...BLOCKS, full_set_once: { mode: 'block' } }, fullCommands: ['npm run all'], commandsByPath: [{ paths: ['a'], commands: ['npm test'] }] }));
+  mergeState(w, { misses: ['none'], reviewedAt: 9e12 });
+  seed(w, 'open-points', 's1.md', '- [ ] one\n');
+  const command = 'npm run all && gh pr create';
+  const both = (id) => [bash(w, command, { tool_use_id: id }), run(w, 'delivery', { tool_name: 'Bash', tool_input: { command }, tool_use_id: id })].map((r) => r.err.match(/🔴 (\w+)/)?.[1] ?? r.status);
+  assert.equal(both('t1')[0], 'full_set_once');
+  prompt(w, 'y');
+  assert.deepEqual(both('t2'), [0, 'done_gate']);
+  prompt(w, 'y');
+  assert.deepEqual(both('t3'), [0, 0]);
+  assert.equal(both('t4')[0], 'full_set_once', 'each yes was for that call alone');
 });
 
 test('done_gate: a damaged state file does not open the gate', () => {
@@ -1959,7 +2086,7 @@ test('the data folder is closed to Monitor and PowerShell commands too', () => {
   const there = (command) => run(w, 'shell', { tool_name: 'PowerShell', tool_input: { command } }, { env: { CLAUDE_PLUGIN_DATA: deep, HOME: home } }).status;
   for (const command of ['rm -r ~/.claude', 'rm -r $HOME/.claude/plugins/data', 'rm -r $env:USERPROFILE\\.claude\\plug*', 'ls ~/.cl*/plugins', 'cd .claude; rm plugins/data/x', `rm ${deep}/state/s1.json`,
     `rm -r ${home}/x/../.claude/plugins`, `rm -r ${home}/.claude/x/../plugins`, `rm -r \u201e${home}/.claude/plugins\u201e`, 'rm -r "$($HOME)/.claude/plugins"', `rm -r Microsoft.PowerShell.Core\\FileSystem::${home}/.claude/plugins`,
-    'rm -r $global:HOME/.claude/plugins', 'rm -r $env:HOMEDRIVE$env:HOMEPATH\\.claude\\plugins', 'rm -r \\\\localhost\\C$\\Users\\Me\\.claude\\plugins', `rm -r /proc/self/root${home}/.claude`, 'rm -r "~/.claude"-Force',
+    'rm -r $global:HOME/.claude/plugins', 'rm -r $env:HOMEDRIVE$env:HOMEPATH\\.claude\\plugins', 'cmd /v:on /c "rmdir /s !USERPROFILE!\\.claude"', 'rm -r \\\\localhost\\C$\\Users\\Me\\.claude\\plugins', `rm -r /proc/self/root${home}/.claude`, 'rm -r "~/.claude"-Force',
     'rm -r ~/.*', 'rm -r ~/*', 'rm -r $HOME/.*', 'rm -r ~/*/plugins', 'rm -r $env:USERPROFILE\\*\\plugins', 'rm -r -Path:$HOME/.claude', 'rm -r $base/.claude', 'cmd /c rmdir /s /q %USERPROFILE%\\.claude', 'cmd /c rmdir /s /q %HOMEDRIVE%%HOMEPATH%\\.claude', 'cmd /c rmdir %USERPROFILE%\\.*', 'rm -r (Get-Item ~)/.claude']) assert.equal(there(command), 2, command);
   const spaced = join(w.data, 'My Name'), under = join(spaced, '.claude', 'plugins', 'data', 'dovestar-synced');
   mkdirSync(under, { recursive: true });
@@ -3210,6 +3337,45 @@ test('ready_gate_shell: a command that writes a project file waits for the plan;
   }
   const escape = `echo x > "/tmp/a ../..${w.project}/src/a/x.js"`;
   assert.match(bash(w, escape).all, /a name that can't be read whole/, 'a quoted name cut at a space is judged as a project file');
+});
+
+test('ready_gate_shell: every way a line can write a project file waits; a comparison, a read and a free place do not', () => {
+  const w = world();
+  putPlan(w, {}, checked());
+  mkdirSync(join(w.project, 'src', 'a'), { recursive: true });
+  const stopped = (command) => /ready_gate_shell/.test(bash(w, command).all);
+  const p = w.project;
+  for (const c of ['echo x >& src/a/x.js', 'echo x &> src/a/x.js', 'echo x >| src/a/x.js', "bash -c 'echo x > src/a/x.js'", "bash -lc 'echo x > src/a/x.js'", "eval 'echo x > src/a/x.js'",
+    "sed -e s/a/b/ -i src/a/x.js", 'find src -name x -delete', 'find . -delete', 'find src -exec rm {} \\;', 'find src -ok rm {} \\;', 'find src -fprint src/list', 'ls | xargs rm', 'ls src | xargs -I{} cp /tmp/x {}', 'ls | xargs touch /tmp/a',
+    'git checkout main', 'git checkout -- src/a/x.js', 'git restore src/a/x.js', 'git reset --hard', 'git stash', 'git clean -fd', 'git rm src/a/x.js', 'git mv a b', 'git apply /tmp/x.diff', 'git switch main',
+    `git -C ${p} checkout main`, 'patch -p1 < /tmp/x.diff', 'patch src/a/x.js /tmp/x.diff', 'tar xf /tmp/a.tar', 'unzip /tmp/a.zip', 'unzip -q /tmp/a.zip -d src', '7z x /tmp/a.7z', 'gunzip src/a.gz', 'cpio -i < /tmp/a',
+    `ln -s ${p}/src /tmp/dv-l; echo x > /tmp/dv-l/a.js`, `ln -sfn ${p} /tmp/dv-l && touch /tmp/dv-l/a.js`, 'cd src && touch ../../x.js', 'cd src; echo x > a/x.js', '(( a > b )); echo x > src/a/x.js', 'echo [[ > src/a/x.js',
+    '((echo a > src/a/x.js); (echo b))', '[[ a > b ]] > src/a/x.js']) assert.ok(stopped(c), c);
+  for (const c of ['(( a > b ))', '[[ a > b ]] && ls', 'if (( n > 3 )); then ls; fi', 'while [[ $a > $b ]]; do ls; done', 'echo x >&2', 'echo x 2>&1', 'ls >&-', 'cd src && ls', 'cd src && echo x > /tmp/dv-free',
+    'git status', 'git checkout -b topic', 'git switch -c topic', 'git reset HEAD', 'git restore --staged a', 'git stash list', 'git clean -nd', 'git apply --check /tmp/x.diff', 'git pull', 'git -C /tmp/elsewhere checkout main',
+    'patch --dry-run -p1 < /tmp/x.diff', 'unzip -l /tmp/a.zip', 'unzip /tmp/a.zip -d /tmp/out', 'gunzip -c src/a.gz', 'ls | xargs grep x', 'ls | xargs -I{} cp {} /tmp/out/', 'find src -name x', 'find src -fprint /tmp/list', 'tar xf /tmp/a.tar -C /tmp/out',
+    'ln -s /tmp/a /tmp/b; echo x > /tmp/b', "bash -c 'echo x > /tmp/f'", 'echo a | tee', "bash -nc 'echo x > src/a/x.js'"]) assert.ok(!stopped(c), c);
+});
+
+test('read_only_roles: git by a list of reads: every other command, and a read that writes a file or runs a program, is stopped', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  const stopped = (command) => bash(w, command, { agent_id: 'a1', agent_type: 'dovestar:reviewer' }).status === 2;   // the release guard stops some first
+  for (const c of ['git log -3', 'git diff --stat HEAD~1', 'git show HEAD:a', 'git blame a', 'git branch', 'git branch -a', 'git branch --contains HEAD', 'git branch --list "x*"', 'git tag', 'git tag -l "v*"', 'git branch --sort -committerdate', 'git branch --format %(refname)', 'git diff --text', 'git stash list', 'git remote -v',
+    'git worktree list', 'git config --get user.name', 'git config user.name', 'git config --list', 'git -c core.quotePath=false diff', 'git -C /tmp/x log', 'git submodule status', 'git reflog', 'git apply --check x', 'git ls-remote', 'git interpret-trailers --parse', 'git -c diff.external= diff', 'git', 'git --version'])
+    assert.ok(!stopped(c), c);
+  for (const c of ['git add .', 'git branch x', 'git branch -d x', 'git branch -f x HEAD', 'git tag v1', 'git tag -d v1', 'git stash', 'git stash pop', 'git remote add a b', 'git worktree add /tmp/x', 'git config user.name x', 'git config --unset a.b',
+    'git config set a b', 'git update-index --assume-unchanged a', 'git gc', 'git replace a b', 'git filter-branch', 'git maintenance run', 'git notes add', 'git bisect start', 'git some-new-command', 'git diff --output=x', 'git log --output=x',
+    'git diff --ext-diff', 'git grep -O x', 'git ls-remote --upload-pack=x r', 'git ls-remote --upload-p=x r', 'git fsck --lost', 'git branch --edit-desc', 'git branch --del x', 'git -c core.pager=evil log', 'git -c diff.external=evil diff', 'git -c alias.st=!evil st', 'git fetch', 'git hash-object -w a', 'git reflog expire --all', 'git archive -o x HEAD',
+    'git symbolic-ref HEAD refs/heads/x']) assert.ok(stopped(c), c);
+});
+
+test('read_only_roles: a scratch path beside a link made on the line, or a name xargs adds, is not taken as free', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  const stopped = (command) => /read_only_roles/.test(bash(w, command, { agent_id: 'a1', agent_type: 'dovestar:tester' }).all);
+  for (const c of [`ln -s ${w.project} /tmp/dv-r; touch /tmp/dv-r/x`, `ln -s ${w.project} /tmp/dv-r; echo x > /tmp/dv-r/x`, 'ls | xargs touch /tmp/a', 'ls | xargs rm', 'patch -p1 < /tmp/d', 'git clean -fd', "bash -c 'echo x > a'"]) assert.ok(stopped(c), c);
+  for (const c of ['ls | xargs grep x', 'touch /tmp/a', '[[ a > b ]]', 'patch --dry-run -p1 < /tmp/d']) assert.ok(!stopped(c), c);
 });
 
 test('ready_gate_shell: a plan started on approval ahead writes only inside the files approved', () => {

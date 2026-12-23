@@ -1,6 +1,6 @@
 // The hand-written Markdown markdownlint checks (the commit hook runs it when a .md file is staged;
 // the push hook and `npm run lint:docs` always).
-// Left out: the generated indexes and bundled cards, and the installed packages.
+// Left out: the generated indexes and bundled cards (a test checks their links), and the installed packages.
 {
   "config": {
     "default": true,
@@ -12,6 +12,8 @@
     "MD060": false,
     "MD024": { "siblings_only": true }
   },
+  // Links to files of this repository name one that is there.
+  "customRules": ["./scripts/relative-links.js"],
   "globs": ["**/*.md"],
   "ignores": ["node_modules/**", "**/dist/**", "docs/adr/README.md", "practices/README.md", "plugin/skills/plan/references/practices/**"]
 }

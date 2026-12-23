@@ -7,17 +7,19 @@ import re
 import time
 
 import hosts
+import sandbox
 from guard_context import guards_path
 from hook_support import data_folder, fixed_time, read_json, write_json
 from project_facts import git_hooks_installed
 
 from checks import check, everything
 from checks.compaction import snapshot_path
+from checks.config_change import settings_say
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What the code reads from defaults.json: a key missing there is a finding at session start, not a surprise later.
 DEFAULTS_KEYS = ("allowance", "hookShare", "hookShareMinSeconds", "yes", "confirmation", "readOnlyRoles", "briefLabels",
-                 "ownerRoles", "reviewRoles", "comparisonRoles", "truncatingCommands", "writeCommands", "gitWriteVerbs",
+                 "ownerRoles", "reviewRoles", "comparisonRoles", "truncatingCommands", "writeCommands", "gitReadVerbs",
                  "installCommands", "packageManagers", "recordsGlobs", "auditLabels", "auditTimeoutSeconds",
                  "auditMinSeconds", "quietWarningPatterns", "stageSeconds", "stageMarginSeconds",
                  "fingerprintFileLimit", "blockFromStart", "no", "notificationMarkers",
@@ -183,17 +185,18 @@ def guard_mode_problems(ctx):
     return found
 
 
-def unset_list_is_new(ctx, unset):
-    """Whether this list of guards without a Guard modes line differs from the one last reported for the project (its
-    hash is kept in integrity.json): the same list is not reported at every session start."""
-    path = os.path.join(data_folder(), "integrity.json")
+def unset_list_is_new(ctx, unset, kind="unsetModes", kept="integrity.json"):
+    """Whether this list (the guards without a Guard modes line, or another kind) differs from the one last reported for
+    the project (its hash is kept in that file of the data folder): the same list is not reported at every session
+    start."""
+    path = os.path.join(data_folder(), kept)
     stored = read_json(path, {}) or {}
-    seen = stored.get("unsetModes") if isinstance(stored.get("unsetModes"), dict) else {}
+    seen = stored.get(kind) if isinstance(stored.get(kind), dict) else {}
     digest = hashlib.sha256("\n".join(sorted(unset)).encode()).hexdigest()
     if seen.get(ctx.project_dir) == digest:
         return False
     with contextlib.suppress(OSError):   # then it is reported again next time
-        write_json(path, {**stored, "unsetModes": {**seen, ctx.project_dir: digest}})
+        write_json(path, {**stored, kind: {**seen, ctx.project_dir: digest}})
     return True
 
 
@@ -238,4 +241,66 @@ def snapshot_restored(ctx):
             return {"finding": "no snapshot was saved before this compaction, so the plan and open points were "
                                "not restored.",
                     "fix": "read the plan file and the open-points file named in the reminder"}
+    return None
+
+
+# What the owner may well have set on purpose: said when it changes during a session, not at each start.
+CHOSEN = ("sandbox.enabled", "env sets DOVESTAR_ALLOW_PUSH")
+# Git asks for a push address through this one, whose helper doesn't exist: the push stops with a message naming it.
+NO_PUSH = "the-user-pushes://"
+PUSH_ADDRESSES = ("https://", "http://", "ssh://", "git://", "git+ssh://", "git@")
+PUSH_MARK = "# Dovestar: git pushes are off in this session's commands (DOVESTAR_ALLOW_PUSH=1 leaves them on)"
+
+
+def push_lines(environ):
+    """The variables that turn pushes off by git's own setting (url.<base>.pushInsteadOf), after any the session has."""
+    given = environ.get("GIT_CONFIG_COUNT", "")
+    start = int(given) if given.isascii() and given.isdigit() else 0
+    lines = [PUSH_MARK, f"export GIT_CONFIG_COUNT={start + len(PUSH_ADDRESSES)}"]
+    for i, address in enumerate(PUSH_ADDRESSES, start):
+        lines += [f"export GIT_CONFIG_KEY_{i}=url.{NO_PUSH}.pushInsteadOf", f"export GIT_CONFIG_VALUE_{i}={address}"]
+    return "\n".join(lines) + "\n"
+
+
+@check()
+def pushes_turned_off(ctx):
+    """Turns pushes off in the session's shell commands by git's own setting, so a push from inside a program, a make
+    target or a package's script stops too; the user's own terminal is untouched. It writes the variables to the file
+    the host runs before each command. Not covered: a remote with a push address of its own (remote.<name>.pushurl), an
+    address written another way (host:path), a remote on this disk, a program that clears its variables or pushes
+    without git, and a host that gives no such file."""
+    path = hosts.current().variables_file()
+    if not path or os.environ.get("DOVESTAR_ALLOW_PUSH") == "1":
+        return None
+    try:
+        with open(path, "a+", encoding="utf-8") as f:
+            f.seek(0)
+            text = f.read()
+            if PUSH_MARK in text:
+                return None
+            f.write(("" if not text or text.endswith("\n") else "\n") + push_lines(os.environ))
+    except (OSError, ValueError) as error:
+        return {"finding": f"git pushes could not be turned off for this session's commands "
+                           f"({error.__class__.__name__}); the release guard still reads each command.", "fix": None}
+    return {"note": "Dovestar: git pushes are off in this session's shell commands; a push address then shows as "
+                    f"{NO_PUSH}. The user pushes from their own terminal."}
+
+
+@check()
+def session_settings(ctx):
+    """What the host's settings files say when the session starts: kept, so that a later change can be compared with
+    it (checks/config_change.py). A setting that turns the guards off, or a sandbox that would stop Dovestar's own
+    tools, is a finding; a sandbox that is off is a note, once per project."""
+    host = hosts.current()
+    ctx.state["settings"] = says = {p: settings_say(host, p) for p in host.settings_files(ctx.project_dir)}
+    loose = [f"{path}: {phrase}" for path, found in says.items() for phrase in found["loosens"]
+             if not phrase.startswith(CHOSEN)]
+    state = host.sandbox(ctx.project_dir)
+    lacks = sandbox.missing(state) if state["on"] else []
+    if loose or lacks:
+        return {"finding": "the host's settings get in the guards' way: " + "; ".join(loose + lacks) + ".",
+                "fix": "correct the setting" if loose else "run the setup skill, which shows the lines to add"}
+    if not state["on"] and unset_list_is_new(ctx, ["off"], "sandbox", "notes.json"):
+        return {"note": "Dovestar: Claude Code's sandbox is off, so what a program writes or reaches is not limited; "
+                        "the setup skill shows how to turn it on, and does so only at the user's yes."}
     return None

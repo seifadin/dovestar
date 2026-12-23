@@ -40,3 +40,8 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0032 | [Levels for a model and an effort](0032-levels-for-a-model-and-an-effort.md) | plugin | 2026-12-23 | Accepted |
 | 0033 | [A budget learned from use, and a team that fits it](0033-a-budget-learned-from-use.md) | plugin | 2026-12-23 | Accepted |
 | 0034 | [One question where one answer is enough](0034-one-question.md) | plugin | 2026-12-23 | Accepted |
+| 0035 | [The server comes with the plugin](0035-the-server-comes-with-the-plugin.md) | plugin | 2026-12-23 | Accepted |
+| 0036 | [A doubtful write is a project write, and a git read is on a list](0036-a-doubtful-write-is-a-project-write.md) | plugin | 2026-12-23 | Accepted |
+| 0037 | [Nx and Turborepo select their own tasks](0037-nx-and-turborepo-select-their-own-tasks.md) | plugin | 2026-12-23 | Accepted |
+| 0038 | [Related tests run first, and a result is reused by what it read](0038-related-tests-and-reused-results.md) | plugin | 2026-12-23 | Accepted |
+| 0039 | [What a command does, not only what it says](0039-what-a-command-does-not-only-what-it-says.md) | plugin | 2026-12-23 | Accepted |
