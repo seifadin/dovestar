@@ -33,8 +33,8 @@ test('the shell reader reads a long command line in time that grows with its len
   const probe = `
 import math, sys, time
 sys.path.insert(0, sys.argv[1])
-from checks.shell import redirect_targets
 from shell_commands import Unreadable, simple_commands
+from shell_writes import redirect_targets
 line = "ls -la /tmp/some/dir && grep -n x file.txt | head -3\\n"
 def read(n):
     command = "echo start\\n" + line * n

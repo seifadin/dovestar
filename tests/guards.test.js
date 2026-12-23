@@ -530,7 +530,7 @@ test('secrets_in_write: a key-like value is caught in Write, Edit and NotebookEd
   const w = world();
   putPlan(w, ownTop({ state: 'building' }));
   const key = j('const api_key = "', 'abcdefghijklmnop1234', '";');
-  for (const [tool, input] of [['Write', { content: key }], ['Edit', { new_string: key }], ['NotebookEdit', { new_source: key }], ['MultiEdit', { edits: [{ new_string: key }] }]]) {
+  for (const [tool, input] of [['Write', { content: key }], ['Edit', { new_string: key }], ['NotebookEdit', { new_source: key }]]) {
     const r = run(w, 'write', { tool_name: tool, tool_input: { file_path: join(w.project, 'a.js'), notebook_path: join(w.project, 'a.js'), ...input } });
     assert.equal(r.status, 2, tool);
     assert.match(r.err, /secrets_in_write: line 1 of what is written looks like a secret \(key or password assignment\)/);

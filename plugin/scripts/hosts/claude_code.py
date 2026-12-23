@@ -14,7 +14,7 @@ from hosts import port
 POSIX_TOOLS = ("Bash", "Monitor")   # Monitor runs a shell command in the background and streams its output
 SHELL_TOOLS = (*POSIX_TOOLS, "PowerShell")
 MAIN_SHELL = "Bash"
-WRITE_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")   # one family for a pass's key
+WRITE_TOOLS = ("Edit", "Write", "NotebookEdit")  # one family for a pass's key
 AGENT_TOOLS = ("Agent", "Task")
 ASYNC_STATUS = ("async_launched", "running", "started")
 CALL_EVENTS = ("PreToolUse", "PostToolUse")
@@ -89,9 +89,8 @@ class ClaudeEvent(port.Event):
 
     @property
     def written_texts(self):
-        """Write's content, Edit's new text, a notebook cell's source, each edit of a multi-edit."""
+        """Write's content, Edit's new text, a notebook cell's source."""
         texts = [self.input.get(k) for k in ("content", "new_string", "new_source")]
-        texts += [edit.get("new_string") for edit in self.input.get("edits") or [] if isinstance(edit, dict)]
         return [t for t in texts if isinstance(t, str)]
 
     @property
