@@ -55,6 +55,11 @@ const handsOver = (toolInput, tools = []) => spawnSync('python3', ['-c', 'import
   + 'print(g.delivery_reason("Projects", json.loads(sys.argv[1]), "/tmp", {"deliveryTools": json.loads(sys.argv[2])}))',
 JSON.stringify(toolInput), JSON.stringify(tools)], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS } }).stdout.trim();
 
+test('gate: a project may gate a shell tool by its name, as any other tool', () => {
+  const reason = (tool) => spawnSync('python3', ['-c', `import delivery_gate as g; print(g.delivery_reason("${tool}", {"command": "ls"}, "/tmp", {"deliveryTools": ["PowerShell", "Monitor", "Bash"]}))`], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: join(import.meta.dirname, '..', 'plugin', 'scripts') } }).stdout.trim();
+  assert.deepEqual(['PowerShell', 'Monitor', 'Bash'].map(reason), ['PowerShell', 'Monitor', 'None']);
+});
+
 test('gate: a project document is a record, not a hand-over: no delivery guard stops it (decision 0025)', () => {
   const e = openEnv();
   for (const method of ['project_write', 'project_delete', 'project_read']) {

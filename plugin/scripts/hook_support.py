@@ -6,6 +6,7 @@ repository. errors.log holds the most recent full error reports, at most LOG_LIM
 oldest reports are dropped first.
 """
 import contextlib
+import functools
 import hashlib
 import json
 import math
@@ -69,10 +70,15 @@ def record_error(hook):
     return path
 
 
+PLUGIN_PREFIX = "dovestar:"
+
+
 def base_role(name):
-    """A role name without its plugin prefix: the Agent tool names a plugin's agent `dovestar:reviewer`. Anything
-    that is not a text is returned as it is."""
-    return name.rsplit(":", 1)[-1] if isinstance(name, str) else name
+    """A role name without this plugin's prefix: the host names a plugin's agent `dovestar:reviewer`. Another
+    plugin's agent (`other:reviewer`) keeps its whole name, so it is never taken for a role of Dovestar's: it starts
+    as any other agent does, and its review is not the independent one. A name with no prefix is the role's (a
+    project's own agent file may carry it). Anything that is not a text is returned as it is."""
+    return name.removeprefix(PLUGIN_PREFIX) if isinstance(name, str) else name
 
 
 def trimmed(text):
@@ -146,9 +152,20 @@ def glob_regex(glob):
     return ("" if anchored or "/" in glob else "(?:.*/)?") + out
 
 
+@functools.lru_cache(maxsize=1024)   # a plan's globs are each judged against many paths
+def glob_pattern(glob):
+    return re.compile(glob_regex(glob))
+
+
 def glob_match(glob, path):
     """Whether a project-relative path matches a glob ("*" alone matches every file)."""
-    return glob.strip() == "*" or re.fullmatch(glob_regex(glob.strip()), path) is not None
+    glob = glob.strip()
+    if glob == "*":
+        return True
+    if "*" not in glob and "?" not in glob and "\n" not in path:   # a plain name, as most of a plan's are
+        name = glob.lstrip("/")
+        return path == name or (name == glob and "/" not in name and path.endswith("/" + name))
+    return glob_pattern(glob).fullmatch(path) is not None
 
 
 def single_repository(folder):

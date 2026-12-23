@@ -7,7 +7,9 @@ import subprocess
 
 from hosts import port
 
-SHELL_TOOLS = ("Bash",)
+POSIX_TOOLS = ("Bash", "Monitor")   # Monitor runs a shell command in the background and streams its output
+SHELL_TOOLS = (*POSIX_TOOLS, "PowerShell")
+MAIN_SHELL = "Bash"
 WRITE_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")   # one family for a pass's key
 AGENT_TOOLS = ("Agent", "Task")
 ASYNC_STATUS = ("async_launched", "running", "started")
@@ -46,8 +48,10 @@ class ClaudeEvent(port.Event):
 
     @staticmethod
     def kind_of(tool):
-        if tool is None or tool in SHELL_TOOLS:   # the shell stage's hook may name no tool: judged as a command
+        if tool is None or tool in POSIX_TOOLS:   # the shell stage's hook may name no tool: judged as a command
             return port.SHELL
+        if tool == "PowerShell":
+            return port.POWERSHELL
         if tool in WRITE_TOOLS:
             return port.WRITE
         return port.AGENT if tool in AGENT_TOOLS else port.OTHER

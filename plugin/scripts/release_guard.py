@@ -1,4 +1,5 @@
-"""Dovestar release guard: the body of the `release_guard` check (stage shell, PreToolUse on Bash).
+"""Dovestar release guard: the body of the `release_guard` check (stage shell, before any tool that
+runs a command).
 
 judge(event) takes the hook's event (hosts/port.py) and returns the reason to block, or None. It blocks:
   - anyone: git push (unless DOVESTAR_ALLOW_PUSH=1); skipping a project's own hooks
@@ -8,15 +9,17 @@ The main session may commit, for example to rehearse a commit message in a throw
 
 The command line is read by shell_commands.py, so words inside messages, quotes, file names and
 here-documents that are only data never trigger a block, and commands inside it (`bash -c`,
-`$(…)`, a script file that exists, …) are judged too; that module lists what it reads. A command
-that can't be read, or input it can't read, blocks the command; so does a failure of the check itself
-(the check is registered fail-closed, and has no override: the human releases himself).
+`$(…)`, a script file that exists, …) are judged too; that module lists what it reads. A PowerShell
+command is judged by what its text holds (powershell.py says how). A command that can't be read, or input
+it can't read, blocks the command; so does a failure of the check itself (the check is registered
+fail-closed, and has no override: the human releases himself).
 """
 import os
 import re
 
-from hosts.port import SHELL
-from releases import release_reason
+import powershell
+from hosts.port import POWERSHELL, SHELL
+from releases import GIT_PUSHES, release_reason
 from shell_commands import Unreadable, command_word, simple_commands
 
 GIT_GLOBAL_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix",
@@ -138,11 +141,11 @@ def check_git(args, env, agent):
         block("removing or renaming the core section is blocked: it holds core.hooksPath.")
     if sub == "config" and any(w.lower() == HOOKS_PATH for w in rest) and not config_read(rest):
         block("changing core.hooksPath is blocked: the project's own hooks stay on.")
-    if sub == "push" and not allow_push():
+    if sub in GIT_PUSHES and not allow_push():
         block("git push is blocked: the user pushes. Deliver the work as the project profile says.")
     if sub == "commit" and commit_skips_hooks(rest):
         block("skipping the project's own hooks is blocked (commit -n).")
-    if agent and (sub in AGENT_GIT or (sub == "reset" and "--hard" in rest) or sub == "push"):
+    if agent and (sub in AGENT_GIT or (sub == "reset" and "--hard" in rest) or sub in GIT_PUSHES):
         block("agents never commit, tag, merge, rewrite history or push; report back to the Sentinel instead.")
 
 
@@ -162,6 +165,8 @@ def check(words, agent, state):
             exported[name] = value if equals else variables.get(name, exported.get(name, ""))
     elif program == "git":
         check_git(args, env, agent)
+    elif program.startswith("git-"):   # git's commands by their own names (git-push), where they are on the path
+        check_git([program[len("git-"):], *args], env, agent)
     elif agent and release_reason(program, args):
         block(f"agents never publish, deploy or release ({release_reason(program, args)}); "
               "report back to the Sentinel instead.")
@@ -169,6 +174,8 @@ def check(words, agent, state):
 
 def judge(event):
     """The reason this shell call is blocked, or None."""
+    if event.kind == POWERSHELL:
+        return powershell.judge(event.command, bool(event.agent_id), allow_push())
     if event.kind != SHELL:
         return None
     command = event.command

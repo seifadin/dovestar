@@ -210,7 +210,8 @@ def delivery_reason(tool, tool_input, cwd, profile=None, notes=None):
     if tool in HOST.SHELL_TOOLS:
         command = tool_input.get("command") if isinstance(tool_input, dict) else tool_input
         reason = shell_delivery(command if isinstance(command, str) else str(command or ""), cwd, profile, notes)
-        return f"this command ({reason})" if reason else None
+        if reason or tool == HOST.MAIN_SHELL:
+            return f"this command ({reason})" if reason else None
     if HOST.keeps_record(tool, tool_input):
         return None
     for pattern in HOST.HANDOVER_TOOLS + (profile.get("deliveryTools") or []):

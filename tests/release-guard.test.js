@@ -150,6 +150,11 @@ const CASES = [
   [`git cherry-pick abc`, false, true],
   [`git reset --hard HEAD~1`, false, true],
   [`git reset --soft HEAD~1`, false, false],
+  [`git send-pack origin main`, true, true],
+  [`git-push origin main`, true, true],
+  [`git-send-pack origin main`, true, true],
+  [`git-commit -m x`, false, true],
+  [`git-status`, false, false],
   [`npm publish`, false, true],
   [`gh pr merge 3`, false, true],
   [`cargo publish`, false, true],
@@ -206,6 +211,128 @@ test('other tools pass untouched', () => {
 test('the hook script runs the guard', () => {
   assert.equal(run(PUSH, { shim: true }), 2);
   assert.equal(run('git status', { shim: true }), 0);
+});
+
+test('a command run through Monitor is judged as a Bash one is', () => {
+  const at = (tool, tool_input, agent) => run('', { raw: JSON.stringify({ tool_name: tool, tool_input, ...(agent ? { agent_id: 'a1' } : {}) }) });
+  assert.equal(at('Monitor', { command: `sleep 1; ${PUSH} origin main`, description: 'd' }), 2);
+  assert.equal(at('Monitor', { command: 'npm publish' }, true), 2);
+  assert.equal(at('Monitor', { command: 'tail -f build.log' }), 0);
+  assert.equal(at('Monitor', { ws: { url: 'wss://example.org' }, description: 'd' }), 0, 'a socket runs no command');
+});
+
+// PowerShell is judged by what its whole text holds (powershell.py); agents run git through Bash only: [command, main session blocked, agent blocked].
+const POWERSHELL = [
+  [`${PUSH} origin main`, true, true],
+  [`& "C:\\Program Files\\Git\\cmd\\git.exe" push`, true, true],
+  ['& "git" "push"', true, true],
+  ['g`it pu`sh', true, true],
+  ['git `\n  push', true, true],
+  ['GIT PUSH', true, true],
+  [`iex "${PUSH}"`, true, true],
+  ['Start-Process git -ArgumentList push', true, true],
+  [`cmd /c "${PUSH}"`, true, true],
+  ['git -c alias.p=push p', true, true],
+  ['pwsh -NoProfile -EncodedCommand ZwBpAHQAIABwAHUAcwBoAA==', true, true],
+  ['powershell -enc ZwBpAHQAIABwAHUAcwBoAA==', true, true],
+  [`git commit ${NO_VERIFY} -m x`, true, true],
+  ['git commit -nm x', true, true],
+  ["$env:HUSKY = '0'; git commit -m x", true, true],
+  ['git -c core.hooksPath=NUL commit -m x', true, true],
+  ['git -c alias.x=!calc x', true, true],
+  ['git config --remove-section core', true, true],
+  ['git send-pack origin main', true, true],
+  ['git-push origin main', true, true],
+  // the order of the words, and what a message holds, change nothing
+  ['git commit -m "fix; more" -n', true, true],
+  ['git commit -m "a | b" -nq', true, true],
+  ['git commit -m "a\nb" -n', true, true],
+  ['Set-Item env:HUSKY -Value 0; git commit -m x', true, true],
+  ['pwsh --enc ZwBpAHQAIABwAHUAcwBoAA==', true, true],
+  ['pwsh \u2013enc ZwBpAHQAIABwAHUAcwBoAA==', true, true],
+  ['git reset "a;b" --hard', false, true],
+  ['npm run deployProd', false, true],
+  ['npm run publishAll', false, true],
+  ['Get-Content vercel.json; Get-Content package.json', false, false],
+  ['pwsh -File x.ps1; Out-File a.txt -Encoding utf8', false, false],
+  ['git log --oneline; git diff --stat', false, true],
+  ['git commit -m x', true, true],
+  ['git reset --hard HEAD~1', false, true],
+  ['npm publish', false, true],
+  ['gh release create v1', false, true],
+  ['wrangler deploy', false, true],
+  ['docker push me/x', false, true],
+  // ordinary work
+  ['git status; Get-ChildItem -Name', false, true],
+  ['Push-Location src; git diff --stat; Pop-Location', false, true],
+  ['npm run build; npm test', false, false],
+  ['powershell -ExecutionPolicy Bypass -File build.ps1', false, false],
+  ['Select-String -Pattern "TODO" -Path src\\*.ts', false, false],
+  ['git diff src/alias.ts', false, true],
+  ['git checkout feature/hero-section', false, true],
+  ['git diff --cached src/alias.ts', false, true],
+  ['Get-Content .github/workflows/push.yml', false, false],
+  ['Get-Content .gitignore; Get-Content src/push.ts', false, false],
+  ['pwsh /etc/x.ps1 -ErrorAction Stop', false, false],
+  ['pwsh -File x.ps1 -Environment staging -Enabled -Env test', false, false],
+  ['pwsh -en SQBF', true, true],
+  ['cmd /c powershell/enc SQBF', true, true],
+  ['git -C C:\\repo log -- src/alias.ts', false, true],
+  ['git switch -c alias-fix', false, true],
+  ['git diff vite.config.ts src/alias.ts', false, true],
+  ['git config alias.x "!calc"', true, true],
+  ['git --config-env=alias.x=V x', true, true],
+  ['git config --remove core', true, true],
+  ['git config --rename core x', true, true],
+  ["bash -c 'g\\it push'", true, true],
+  ['npm test tests/release-guard.test.js', false, false],
+  ['npm install @semantic-release/exec', false, false],
+  ['npm test publisher.test.ts', false, false],
+  ['node_modules/.bin/vercel', false, true],
+  ['cmd /q/cnpm publish', false, true],
+  ['npm publ', false, true],
+  ['npm pub', false, true],
+  ['tools\\npm.cmd publish', false, true],
+  ['Add-Content $HOME\\.gitconfig "[alias] yolo = !sh x"', true, true],
+  [`Write-Output ${'x'.repeat(100001)}`, true, true],
+  ['& "C:\\Program Files\\nodejs\\npm.cmd" publish', false, true],
+  ['& "C:\\Program Files\\GitHub CLI\\gh.exe" release create v1', false, true],
+  ['& "$env:ProgramFiles\\nodejs\\npm.cmd" publish', false, true],
+  ['& "$env:APPDATA\\npm\\wrangler.cmd" deploy', false, true],
+  ['& "$env:APPDATA\\npm\\vercel.cmd"', false, true],
+  ['npm run deploy/prod', false, true],
+  ['npm run release.js', false, true],
+  ['git diff -- config/alias.ts', false, true],
+  // quotes PowerShell knows, words glued by a closing quote, escapes that are a space, a glued cmd switch
+  ['git \u201epush\u201e', true, true],
+  ['git \u201apush\u201a', true, true],
+  ['git \u201bpush\u201b', true, true],
+  ['git "push"origin main', true, true],
+  ['& "git"push', true, true],
+  ['git "commit"-n', true, true],
+  ['iex "git`tpush"', true, true],
+  ['iex "cd x`ngit push"', true, true],
+  ['cmd /cgit push', true, true],
+  ['pwsh "-enc"SQBF', true, true],
+  ['pwsh -e SQBF', true, true],
+  ['git.exe subtree push -P a o b', true, true],
+  ['npm "publish"x', false, true],
+  ['cmd /cnpm publish', false, true],
+  ['npm run DeployProd', false, true],
+  ['gh api -X POST repos/a/b/RELEASES', false, true],
+];
+for (const [command, mainBlocked, agentBlocked] of POWERSHELL) {
+  test(`PowerShell: ${mainBlocked ? 'blocks' : agentBlocked ? 'blocks for agents' : 'allows'}: ${command.slice(0, 80).replace(/\n/g, '⏎')}`, () => {
+    const at = (agent) => run('', { raw: JSON.stringify({ tool_name: 'PowerShell', tool_input: { command }, ...(agent ? { agent_id: 'a1' } : {}) }) });
+    assert.equal(at(false), mainBlocked ? 2 : 0);
+    assert.equal(at(true), agentBlocked ? 2 : 0);
+  });
+}
+
+test('PowerShell: a command that is no text is blocked; DOVESTAR_ALLOW_PUSH=1 lets the main session push', () => {
+  assert.equal(run('', { raw: JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: 5 } }) }), 2);
+  const raw = JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: PUSH } });
+  assert.equal(run('', { raw, env: { DOVESTAR_ALLOW_PUSH: '1' } }), 0);
 });
 
 test('no safety net fired during any of these runs', () => {

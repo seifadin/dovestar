@@ -3,7 +3,7 @@
  {"name":"prompt","event":"UserPromptSubmit","matcher":null,"failClosed":false,"canBlock":false},
  {"name":"write","event":"PreToolUse","matcher":"Edit|Write|NotebookEdit","failClosed":false,"canBlock":true},
  {"name":"agent-start","event":"PreToolUse","matcher":"Agent|Task","failClosed":false,"canBlock":true},
- {"name":"shell","event":"PreToolUse","matcher":"Bash","failClosed":true,"canBlock":true},
+ {"name":"shell","event":"PreToolUse","matcher":"Bash|Monitor|PowerShell","failClosed":true,"canBlock":true},
  {"name":"after-check","event":"PostToolUse","matcher":"Bash|Agent|Task","failClosed":false,"canBlock":false},
  {"name":"agent-stop","event":"SubagentStop","matcher":null,"failClosed":false,"canBlock":false},
  {"name":"delivery","event":"PreToolUse","matcher":"*","failClosed":false,"canBlock":true},

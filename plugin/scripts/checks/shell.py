@@ -1,4 +1,5 @@
-"""Checks of the shell stage: before a Bash command."""
+"""Checks of the shell stage: before a shell command (Bash, or Monitor, which runs one in the background). A PowerShell
+command is judged by the release guard and the data folder guard only (powershell.py)."""
 import json
 import os
 import re
@@ -8,9 +9,11 @@ import approval
 import context_cost
 import estimates
 import plan_file
+import powershell
 import release_guard as judge_module
 from data_guard import REDIRECT, DataGuard
 from hook_support import base_role, data_folder
+from hosts.port import POWERSHELL
 from shell_commands import (
     NESTING_LIMIT,
     PUNCTUATION,
@@ -64,6 +67,10 @@ def guard_data_protected_shell(ctx):
     plan_file.py or guard_state.py (by their real path in the scripts folder), to read (a read-only command), or to
     keep a named open-points or errors.log path: a redirect, rm, find, rsync or an interpreter could confirm a plan
     or answer a question. data_guard.py says what it reads and what it can't."""
+    if ctx.event.kind == POWERSHELL:
+        named = powershell.names_folder(ctx.command, (ctx.data_dir, os.path.realpath(ctx.data_dir)))
+        return {"finding": f"this PowerShell command names the plugin's data folder ({named}), which it may not touch.",
+                "fix": "run the plugin's own tools, or read the file, through the Bash tool"} if named else None
     if not ctx.is_bash:
         return None
     default = (os.path.normpath(ctx.data_dir) == os.path.normpath(data_folder())
@@ -295,8 +302,6 @@ def exploring(ctx):
     if not ctx.agent_id:
         return None
     given = ctx.event.agent_role or ctx.state["agents"].get(ctx.agent_id, {}).get("role") or ""
-    if ":" in given and not given.startswith("dovestar:"):
-        return None   # another plugin's agent named like one of Dovestar's roles is not one of them
     role = base_role(given)
     return role if role in ctx.defaults.get("readOnlyRoles", []) else None
 

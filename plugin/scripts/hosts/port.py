@@ -7,6 +7,7 @@ An adapter is a module with these names:
   turns(path)                [(context tokens, model ID)] of the main session's responses in a transcript, or None
   version()                  the host program's version, or None when it can't be read
   SHELL_TOOLS                the names of its tools that run a shell command
+  MAIN_SHELL                 the one of them a project's own delivery tools never name
   HANDOVER_TOOLS             patterns for the names of its tools that hand work over
   keeps_record(tool, given)  whether a call only keeps a record beside the work, so it hands nothing over
 
@@ -16,7 +17,8 @@ alone. A field the host doesn't give is None (or its empty form), and the check 
 import abc
 from typing import NamedTuple
 
-SHELL, WRITE, AGENT, OTHER = "shell", "write", "agent", "other"   # the kinds of tool call the guards tell apart
+# The kinds of tool call the guards tell apart.
+SHELL, POWERSHELL, WRITE, AGENT, OTHER = "shell", "powershell", "write", "agent", "other"
 
 
 class Reply(NamedTuple):

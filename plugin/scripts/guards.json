@@ -170,7 +170,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "release_guard",
@@ -180,7 +180,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "pipes_hide_output",
@@ -190,7 +190,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "ready_gate_shell",
@@ -200,7 +200,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "check_run_budget",
@@ -210,7 +210,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "full_set_once",
@@ -220,7 +220,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "model_fits_work",
@@ -230,7 +230,7 @@
       "stage": "shell",
       "mode": "warn",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "repeat_run_reused",
@@ -240,7 +240,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "guard_data_protected_shell",
@@ -250,7 +250,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "handoff_before_new_work",
@@ -260,7 +260,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "housekeeping_in_plan",
@@ -270,7 +270,7 @@
       "stage": "shell",
       "mode": "block",
       "event": "PreToolUse",
-      "matcher": "Bash"
+      "matcher": "Bash|Monitor|PowerShell"
     },
     {
       "check": "accepted_warnings_listed",

@@ -11,6 +11,7 @@ import re
 
 from shell_commands import last_value, positional
 
+GIT_PUSHES = {"push", "send-pack", "http-push"}   # git's push, and the commands under it
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 PACKAGE_MANAGERS = {"npm", "pnpm", "yarn", "bun"}
 # Package-manager options that take a value, wherever they sit.

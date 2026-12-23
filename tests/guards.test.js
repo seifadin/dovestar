@@ -1625,6 +1625,45 @@ test('a block line at a stage whose event cannot deny stays harmless', () => {
   assert.equal(run(w, 'agent-stop', { agent_id: 'a1', agent_type: 'reviewer' }).status, 0);
 });
 
+test("another plugin's agent named like a role is not that role: it waits for the plan, and its review is not the independent one", () => {
+  const w = world();
+  putPlan(w, { estimate: { agentRuns: 20 } });
+  const start = (type) => agent(w, { subagent_type: type, prompt: GOOD.replace('Owner: D1\n', ''), description: type }).status;
+  assert.equal(start('other:explorer'), 2, 'it may write, so it waits for the yes');
+  assert.equal(start('dovestar:explorer'), 0);
+  const stop = (type) => { const at = world(); planned(at); run(at, 'agent-stop', { agent_id: 'a1', agent_type: type }); return readState(at).reviewedAt; };
+  assert.equal(stop('other:reviewer') ?? null, null);
+  assert.ok(stop('dovestar:reviewer'));
+});
+
+test('the data folder is closed to Monitor and PowerShell commands too', () => {
+  const w = world();
+  const at = (tool, command) => run(w, 'shell', { tool_name: tool, tool_input: { command } }).status;
+  const plans = join(w.data, 'plans', 's1.json');
+  assert.equal(at('Monitor', `rm ${plans}`), 2);
+  for (const command of [`Remove-Item ${plans}`, `Set-Content "${plans.replaceAll('/', '\\')}" x`, 'Remove-Item $env:CLAUDE_PLUGIN_DATA/state/s1.json']) assert.equal(at('PowerShell', command), 2, command);
+  const parent = join(w.data, '..'), name = w.data.split('/').pop();
+  for (const command of [`rm ${parent}/${name.slice(0, 6)}*/plans/s1.json`, `rm ${parent}//${name}//plans/s1.json`, `rm ${parent}/./${name}/plans/s1.json`, `Remove-Item -Recurse ${parent}/*`]) assert.equal(at('PowerShell', command), 2, command);
+  // The installed plugin's folder lies below the home folder: the folders between them are closed too, home itself isn't.
+  const home = join(w.data, 'home'), deep = join(home, '.claude', 'plugins', 'data', 'dovestar-synced');
+  mkdirSync(deep, { recursive: true });
+  const there = (command) => run(w, 'shell', { tool_name: 'PowerShell', tool_input: { command } }, { env: { CLAUDE_PLUGIN_DATA: deep, HOME: home } }).status;
+  for (const command of ['rm -r ~/.claude', 'rm -r $HOME/.claude/plugins/data', 'rm -r $env:USERPROFILE\\.claude\\plug*', 'ls ~/.cl*/plugins', 'cd .claude; rm plugins/data/x', `rm ${deep}/state/s1.json`,
+    `rm -r ${home}/x/../.claude/plugins`, `rm -r ${home}/.claude/x/../plugins`, `rm -r \u201e${home}/.claude/plugins\u201e`, 'rm -r "$($HOME)/.claude/plugins"', `rm -r Microsoft.PowerShell.Core\\FileSystem::${home}/.claude/plugins`,
+    'rm -r $global:HOME/.claude/plugins', 'rm -r $env:HOMEDRIVE$env:HOMEPATH\\.claude\\plugins', 'rm -r \\\\localhost\\C$\\Users\\Me\\.claude\\plugins', `rm -r /proc/self/root${home}/.claude`, 'rm -r "~/.claude"-Force',
+    'rm -r ~/.*', 'rm -r ~/*', 'rm -r $HOME/.*', 'rm -r ~/*/plugins', 'rm -r $env:USERPROFILE\\*\\plugins', 'rm -r -Path:$HOME/.claude', 'rm -r $base/.claude', 'cmd /c rmdir /s /q %USERPROFILE%\\.claude', 'cmd /c rmdir /s /q %HOMEDRIVE%%HOMEPATH%\\.claude', 'cmd /c rmdir %USERPROFILE%\\.*', 'rm -r (Get-Item ~)/.claude']) assert.equal(there(command), 2, command);
+  const spaced = join(w.data, 'My Name'), under = join(spaced, '.claude', 'plugins', 'data', 'dovestar-synced');
+  mkdirSync(under, { recursive: true });
+  const inSpaced = (command) => run(w, 'shell', { tool_name: 'PowerShell', tool_input: { command } }, { env: { CLAUDE_PLUGIN_DATA: under, HOME: spaced } }).status;
+  for (const command of ['rm -r ~/.claude', 'rm -r $HOME\\.claude\\plugins', `rm -r "${spaced}/.claude"`, 'rm -r ~/x/../.claude']) assert.equal(inSpaced(command), 2, command);
+  assert.equal(inSpaced('ls ~/projects'), 0);
+  const quoted = join(w.data, "Jo O'Neil"), below = join(quoted, '.claude', 'plugins', 'data', 'dovestar-synced');
+  mkdirSync(below, { recursive: true });
+  for (const command of [`rm -r "${quoted}/.claude"`, `rm -r '${quoted.replace("'", "''")}/.claude/plugins'`, 'rm -r ~/.claude./plugins']) assert.equal(run(w, 'shell', { tool_name: 'PowerShell', tool_input: { command } }, { env: { CLAUDE_PLUGIN_DATA: below, HOME: quoted } }).status, 2, command);
+  for (const command of ['Get-ChildItem src/*/*/*/*', 'Get-ChildItem ~/projects', 'cd ~; ls', 'Get-ChildItem ./plugins/other', 'Get-ChildItem dist/*', 'Copy-Item a.txt /srv/data/b.txt', 'Get-ChildItem .claude', 'Get-Content ./plugins/data.json', 'Get-ChildItem plugins/database/x', 'Get-Content ./.claude/settings.json', 'Get-Content app/.claude/settings.json', 'Get-ChildItem app/.claude', 'Get-ChildItem app/plugins/data/', 'Get-ChildItem /srv/work/app/.claude', 'Get-ChildItem $PWD/.claude', 'Get-ChildItem app/.claude/*.json']) assert.equal(there(command), 0, command);
+  assert.equal(at('PowerShell', 'Get-ChildItem src'), 0);
+});
+
 test('a plugin agent arrives as dovestar:<role>: every role comparison strips the prefix', () => {
   const w = world();
   putPlan(w, { estimate: { agentRuns: 20 } });
