@@ -4,9 +4,9 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import time
 
+import hosts
 from guard_context import guards_path
 from hook_support import data_folder, fixed_time, read_json, write_json
 from project_facts import git_hooks_installed
@@ -15,7 +15,6 @@ from checks import check, everything
 from checks.compaction import snapshot_path
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CLAUDE_TIMEOUT = 5   # seconds `claude --version` may take
 # What the code reads from defaults.json: a key missing there is a finding at session start, not a surprise later.
 DEFAULTS_KEYS = ("allowance", "hookShare", "hookShareMinSeconds", "yes", "confirmation", "readOnlyRoles", "briefLabels",
                  "ownerRoles", "reviewRoles", "comparisonRoles", "truncatingCommands", "writeCommands", "gitWriteVerbs",
@@ -32,16 +31,6 @@ def plugin_root():
 
 def plugin_version():
     return (read_json(os.path.join(plugin_root(), ".claude-plugin", "plugin.json"), {}) or {}).get("version")
-
-
-def claude_version():
-    """The program that runs the session and fires the hooks: `claude --version`, or None when it can't be run."""
-    try:
-        out = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=CLAUDE_TIMEOUT,
-                             check=True)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.stdout.strip() or None
 
 
 def watched_hash():
@@ -104,7 +93,7 @@ def known(ctx, name, compute):
 
 def prefetch(ctx):
     """Before the lock: what needs a program run (claude --version, git)."""
-    known(ctx, "claudeVersion", claude_version)
+    known(ctx, "claudeVersion", hosts.current().version)
     known(ctx, "gitHooks", lambda: git_hooks_installed(ctx.project_dir))
 
 
@@ -119,7 +108,7 @@ def self_integrity(ctx):
     except OSError:
         guards_hash = None
     current = {"pluginVersion": plugin_version(), "guardsHash": guards_hash, "filesHash": watched_hash(),
-               "claudeVersion": known(ctx, "claudeVersion", claude_version)}
+               "claudeVersion": known(ctx, "claudeVersion", hosts.current().version)}
     warnings = []
     if current["claudeVersion"] is None:
         warnings.append("`claude --version` gave nothing, so the Claude Code version could not be recorded")
@@ -233,7 +222,7 @@ def profile_health(ctx):
 
 @check()
 def snapshot_restored(ctx):
-    source = ctx.event.get("source")
+    source = ctx.event.source
     if source not in ("compact", "resume"):
         return None
     try:

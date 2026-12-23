@@ -22,6 +22,7 @@ import json
 import os
 import sys
 
+import hosts
 import profile_snapshot
 from hook_support import read_json
 
@@ -30,46 +31,10 @@ RECENT = 5   # the turns whose growth gives the rate: their median, so one large
 USAGE_ARGS = 4
 
 
-def context_of(usage):
-    """The tokens a turn's request carried in all: new input, cache reads and cache writes."""
-    keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-    values = [usage.get(k) for k in keys]
-    if not any(isinstance(v, int) and not isinstance(v, bool) for v in values):
-        return None
-    return sum(v for v in values if isinstance(v, int) and not isinstance(v, bool) and v > 0)
-
-
 def measure(path):
-    """{first, now, turns, model, growth} from the main session's model responses in a transcript (JSON lines), or
-    None when the file can't be read or holds no main-session response with usage. A response written as several
-    lines (one per content block, the same message id) counts once; subagents' lines (isSidechain) are left out."""
-    if not isinstance(path, str) or not path or not os.path.isfile(path):
-        return None
-    seen, ids = [], {}
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(entry, dict) or entry.get("type") != "assistant" or entry.get("isSidechain"):
-                    continue
-                message = entry.get("message")
-                usage = message.get("usage") if isinstance(message, dict) else None
-                size = context_of(usage) if isinstance(usage, dict) else None
-                if not size:
-                    continue
-                model = message.get("model") if isinstance(message.get("model"), str) else ""
-                given = message.get("id") if isinstance(message.get("id"), str) else None
-                if given in ids:   # the same request written again (another content block): keep its last line
-                    seen[ids[given]] = (size, model)
-                    continue
-                if given:
-                    ids[given] = len(seen)
-                seen.append((size, model))
-    except OSError:
-        return None
+    """{first, now, turns, model, growth} from the main session's model responses in a transcript (the host reads
+    it), or None when it can't be read or holds no main-session response with usage."""
+    seen = hosts.current().turns(path)
     if not seen:
         return None
     last = [size for size, _ in seen[-RECENT - 1:]]

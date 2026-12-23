@@ -32,7 +32,7 @@ def normal(text):
 
 
 def prompt_text(ctx):
-    return ctx.event.get("prompt") if isinstance(ctx.event.get("prompt"), str) else ""
+    return ctx.event.prompt or ""
 
 
 # A note the app attaches to the work owner's message (its time zone, say), one whole block from its opening tag
@@ -96,7 +96,7 @@ def record_confirmation(ctx):
     if not (((is_yes(ctx) or is_go_ahead(ctx)) and asked_ready) or worded):
         return None
     # An unreadable list is taken as empty: any point open later then counts as new, so nothing starts unasked.
-    ahead = approval.confirm(ctx, ctx.event.get("prompt_id"), open_lines(ctx) or ())
+    ahead = approval.confirm(ctx, ctx.event.prompt_id, open_lines(ctx) or ())
     if asked_ready:
         ctx.state["pending"] = None
     if ahead:

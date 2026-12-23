@@ -1,6 +1,6 @@
 """Dovestar release guard: the body of the `release_guard` check (stage shell, PreToolUse on Bash).
 
-judge(data) takes the hook's input and returns the reason to block, or None. It blocks:
+judge(event) takes the hook's event (hosts/port.py) and returns the reason to block, or None. It blocks:
   - anyone: git push (unless DOVESTAR_ALLOW_PUSH=1); skipping a project's own hooks
     (--no-verify, commit -n, core.hooksPath, HUSKY=0);
   - agents (a subagent: agent_id present): history-changing git commands and release commands.
@@ -15,6 +15,7 @@ that can't be read, or input it can't read, blocks the command; so does a failur
 import os
 import re
 
+from hosts.port import SHELL
 from releases import release_reason
 from shell_commands import Unreadable, command_word, simple_commands
 
@@ -166,23 +167,16 @@ def check(words, agent, state):
               "report back to the Sentinel instead.")
 
 
-UNREADABLE_INPUT = "the hook could not read its input, so the command was blocked to be safe."
-
-
-def judge(data):
-    """The reason this Bash call is blocked, or None."""
-    if not isinstance(data, dict):
-        return UNREADABLE_INPUT
-    if data.get("tool_name") not in (None, "Bash"):
+def judge(event):
+    """The reason this shell call is blocked, or None."""
+    if event.kind != SHELL:
         return None
-    tool_input = data.get("tool_input") or {}
-    command = tool_input.get("command", "") if isinstance(tool_input, dict) else None
+    command = event.command
     if not isinstance(command, str):
         return "the hook could not read the command, so it was blocked to be safe."
-    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
-    agent = bool(data.get("agent_id"))
+    agent = bool(event.agent_id)
     try:
-        commands = simple_commands(command, cwd)
+        commands = simple_commands(command, event.cwd)
         state = {}
         for words in commands:
             check(words, agent, state)

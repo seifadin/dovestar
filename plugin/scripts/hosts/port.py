@@ -1,0 +1,96 @@
+"""The host port: what the guards read from a host, in Dovestar's own words, and what they answer.
+
+An adapter is a module with these names:
+  read(data)                 an Event from one hook call's JSON object
+  judges_call(entry)         whether a stage (its entry in stages.json) judges a tool call
+  reply(entry, denial, text) a Reply: how this host is told to stop the call, or what to add to the conversation
+  turns(path)                [(context tokens, model ID)] of the main session's responses in a transcript, or None
+  version()                  the host program's version, or None when it can't be read
+  SHELL_TOOLS                the names of its tools that run a shell command
+  HANDOVER_TOOLS             patterns for the names of its tools that hand work over
+  keeps_record(tool, given)  whether a call only keeps a record beside the work, so it hands nothing over
+
+An Event is read lazily: a field is looked up when a check asks for it, so a malformed one fails that check
+alone. A field the host doesn't give is None (or its empty form), and the check that needs it says so.
+"""
+import abc
+from typing import NamedTuple
+
+SHELL, WRITE, AGENT, OTHER = "shell", "write", "agent", "other"   # the kinds of tool call the guards tell apart
+
+
+class Reply(NamedTuple):
+    out: str      # for the host's context
+    err: str      # for the model, when the call is stopped
+    status: int
+
+
+class Event(abc.ABC):
+    """One hook call. The tool call it is about, when there is one: its kind, name and fields."""
+
+    # ----- the session
+    session = cwd = agent_id = None   # the chat, the folder the call runs in, the subagent that makes it
+    prompt = prompt_id = None         # the work owner's message, and its id
+    source = None                     # how the session started
+    transcript = scratchpad = None    # the session's record and its scratch folder
+    agent_role = None                 # the role the host names for the subagent, with its plugin prefix
+
+    # ----- the tool call
+    tool = kind = call_id = None
+    raw_input = None                  # as given, for the hand-over reading
+
+    @property
+    @abc.abstractmethod
+    def command(self):
+        """The shell command, as given: "" when there is none, None when the input can't be read."""
+
+    @property
+    @abc.abstractmethod
+    def description(self):
+        """What the call says it is for."""
+
+    @property
+    @abc.abstractmethod
+    def written_path(self):
+        """The file the call writes, or None."""
+
+    @property
+    @abc.abstractmethod
+    def written_texts(self):
+        """The texts the call writes."""
+
+    @property
+    @abc.abstractmethod
+    def brief(self):
+        """The brief of the agent the call starts, or ""."""
+
+    @property
+    @abc.abstractmethod
+    def started_role(self):
+        """The role of the agent the call starts, with its plugin prefix."""
+
+    @property
+    @abc.abstractmethod
+    def started_model(self):
+        """The model the call starts an agent on."""
+
+    # ----- what the call gave back
+    @property
+    @abc.abstractmethod
+    def failed(self):
+        """Whether the response shows that the command failed or was interrupted."""
+
+    @property
+    @abc.abstractmethod
+    def in_background(self):
+        """Whether the call only started its work, which has not finished."""
+
+    @property
+    @abc.abstractmethod
+    def started_agent_id(self):
+        """The id of the agent the call started."""
+
+    @property
+    @abc.abstractmethod
+    def output(self):
+        """All the text the call gave back."""

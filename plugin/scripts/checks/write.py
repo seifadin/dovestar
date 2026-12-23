@@ -157,20 +157,10 @@ def secret_patterns():
     return found
 
 
-def written_text(ctx):
-    """What the call writes: Write's content, Edit's new text, a notebook cell's source, each edit of a multi-edit."""
-    given = ctx.tool_input
-    texts = [given.get(k) for k in ("content", "new_string", "new_source")]
-    for edit in given.get("edits") or []:
-        if isinstance(edit, dict):
-            texts.append(edit.get("new_string"))
-    return [t for t in texts if isinstance(t, str)]
-
-
 @check()
 def secrets_in_write(ctx):
     patterns = secret_patterns()
-    for text in written_text(ctx):
+    for text in ctx.event.written_texts:
         for number, line in enumerate(text.splitlines(), 1):
             for label, pattern in patterns:
                 if pattern.search(line):
@@ -187,7 +177,7 @@ def agent_owner(ctx):
     me = ctx.state.get("agents", {}).get(ctx.agent_id)
     if me is not None:
         return me
-    kind = base_role(ctx.event.get("agent_type"))
+    kind = base_role(ctx.event.agent_role)
     same = [(key, found) for key, found in ctx.state.get("pendingAgents", {}).items()
             if kind and found.get("role") == kind]
     if len(same) != 1:

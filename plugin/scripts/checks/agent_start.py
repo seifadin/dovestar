@@ -11,12 +11,11 @@ ABSOLUTE_PATH = re.compile(r"(?<![\w./-])(?:/[\w.@+-]+){2,}|(?<![\w])[A-Za-z]:[\
 
 
 def brief(ctx):
-    prompt = ctx.tool_input.get("prompt")
-    return prompt if isinstance(prompt, str) else ""
+    return ctx.event.brief
 
 
 def role(ctx):
-    value = base_role(ctx.tool_input.get("subagent_type"))
+    value = base_role(ctx.event.started_role)
     return value if isinstance(value, str) and value else "general-purpose"
 
 
@@ -66,7 +65,7 @@ def agent_level(ctx):
     if level is None or level not in models:
         return None
     start, full = models[level].get("start", "").lower(), models[level].get("model", "").lower()
-    given = ctx.tool_input.get("model")
+    given = ctx.event.started_model
     if not isinstance(given, str) or not given:
         return {"finding": f"the {name} is planned on level {level}, but the call names no model.",
                 "fix": f"start it with model {start or full}"}

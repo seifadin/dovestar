@@ -294,7 +294,7 @@ def exploring(ctx):
     when the agent was started (as read_only_roles reads it): an agent started with no Owner line has no record."""
     if not ctx.agent_id:
         return None
-    given = ctx.event.get("agent_type") or ctx.state["agents"].get(ctx.agent_id, {}).get("role") or ""
+    given = ctx.event.agent_role or ctx.state["agents"].get(ctx.agent_id, {}).get("role") or ""
     if ":" in given and not given.startswith("dovestar:"):
         return None   # another plugin's agent named like one of Dovestar's roles is not one of them
     role = base_role(given)
@@ -711,7 +711,7 @@ def ready_gate_shell(ctx):
 def read_only_roles(ctx):
     if not ctx.is_bash or not ctx.agent_id:
         return None
-    given = ctx.event.get("agent_type")
+    given = ctx.event.agent_role
     if ctx.first_use("agent_type", given):
         note = ctx.warn_only("the hook input names no agent_type for a subagent's call, so its role is read from the "
                              "brief's link when there is one.")
@@ -831,7 +831,7 @@ def handoff_before_new_work(ctx):
     turns = new_work_turns(ctx)
     if not turns:
         return None
-    measured = context_cost.measure(ctx.event.get("transcript_path"))
+    measured = context_cost.measure(ctx.event.transcript)
     row = context_cost.model_row(ctx.profile.get("models"), measured["model"]) if measured else None
     verdict = context_cost.judge(measured, row, turns, ctx.defaults.get("handoffCost", {}))
     if not verdict["handoff"]:
@@ -885,7 +885,7 @@ def model_fits_work(ctx):
     plan = found[0] if found else None
     if not plan or plan.get("size") not in plan_file.SIZES:
         return None
-    measured = context_cost.measure(ctx.event.get("transcript_path"))
+    measured = context_cost.measure(ctx.event.transcript)
     model = (measured or {}).get("model") or plan.get("mainModel")
     models = ctx.profile.get("models") or {}
     running, needed = level_of(models, model), level_needed(plan)

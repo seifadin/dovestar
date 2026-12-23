@@ -19,6 +19,7 @@ import estimates
 import plan_file
 import profile_snapshot
 from hook_support import GIT, data_folder, glob_match, read_json, single_repository
+from hosts.port import SHELL, WRITE
 from shell_commands import Unreadable, changed_directory, command_word, simple_commands
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,7 +52,6 @@ def file_digest(path):
     except OSError:
         return "gone"
 SKIPPED_FOLDERS = {".git", "node_modules", ".venv", "__pycache__"}
-WRITE_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")   # one family for a pass's key
 PROTECTED = ("plans", "state", "integrity.json")   # inside the data folder: written only by the hooks and the CLIs
 
 
@@ -72,14 +72,8 @@ class Ctx:
         self.check_name = ""
         self.mode = "warn"
         self.cache = {}
-        self.tool = event.get("tool_name")
-        raw = event.get("tool_input")
-        self.tool_input = raw if isinstance(raw, dict) else {}
-        self.raw_tool_input = raw
-        self.agent_id = event.get("agent_id") or None
-        self.session = event.get("session_id")
-        cwd = event.get("cwd")
-        self.cwd = cwd if isinstance(cwd, str) else ""
+        self.agent_id, self.session = event.agent_id, event.session
+        self.cwd = event.cwd or ""
         self.project_dir = profile_snapshot.project_root(self.cwd)
         self.data_dir = data_folder()
 
@@ -93,11 +87,11 @@ class Ctx:
 
     @property
     def is_bash(self):
-        return self.tool in (None, "Bash")
+        return self.event.kind == SHELL
 
     @property
     def command(self):
-        value = self.tool_input.get("command")
+        value = self.event.command
         return value if isinstance(value, str) else ""
 
     def target(self):
@@ -105,12 +99,12 @@ class Ctx:
         path = self.written_path()
         if path:
             return os.path.normpath(path if os.path.isabs(path) else os.path.join(self.cwd or self.project_dir, path))
-        given = self.tool_input.get("command") or self.tool_input.get("description")
+        given = self.event.command or self.event.description
         return given if isinstance(given, str) else ""
 
     def key(self, target=None):
         """A pass's key: the check, the tool (Edit, Write and NotebookEdit are one) and the target."""
-        tool = "write" if self.tool in WRITE_TOOLS else self.tool
+        tool = "write" if self.event.kind == WRITE else self.event.tool
         return f"{self.check_name}|{tool}|{self.target() if target is None else target}"
 
     def seconds_left(self):
@@ -213,8 +207,8 @@ class Ctx:
 
         root = os.path.realpath(self.project_dir)
         if absolute == root or absolute.startswith(root + os.sep):   # the project itself, even when it lies in /tmp
-            return inside(self.data_dir) or inside(self.event.get("scratchpad_dir"))
-        return any(inside(f) for f in (tempfile.gettempdir(), "/tmp", self.data_dir, self.event.get("scratchpad_dir")))
+            return inside(self.data_dir) or inside(self.event.scratchpad)
+        return any(inside(f) for f in (tempfile.gettempdir(), "/tmp", self.data_dir, self.event.scratchpad))
 
     def is_protected(self, path):
         """Whether a path is inside the data folder's plans, state or integrity file: the hooks' own records,
@@ -227,10 +221,7 @@ class Ctx:
         return any(p == root or p.startswith(root + os.sep) for p in seen for root in roots)
 
     def written_path(self):
-        for key in ("file_path", "notebook_path", "path"):
-            if isinstance(self.tool_input.get(key), str):
-                return self.tool_input[key]
-        return None
+        return self.event.written_path
 
     # ----- first use of a field that appears only when used
     def first_use(self, name, present):
@@ -250,7 +241,8 @@ class Ctx:
             gate = importlib.import_module("delivery_gate")
             notes = self.cache["handover_notes"] = []
             def judge():
-                return gate.delivery_reason(str(self.tool or ""), self.raw_tool_input, self.cwd, self.profile, notes)
+                return gate.delivery_reason(str(self.event.tool or ""), self.event.raw_input, self.cwd, self.profile,
+                                            notes)
 
             value, error = self.guarded(judge, "guard delivery")
             self.cache["handover"] = value
@@ -447,12 +439,7 @@ class Ctx:
 
     def whole_output(self):
         """The text of a tool response (stdout, stderr and any other text), however it is shaped."""
-        response = self.event.get("tool_response")
-        if isinstance(response, str):
-            return response
-        if isinstance(response, dict):
-            return "\n".join(v for v in response.values() if isinstance(v, str))
-        return ""
+        return self.event.output
 
 
 def command_words(text, aliases):

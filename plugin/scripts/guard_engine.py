@@ -35,10 +35,12 @@ import time
 import checks
 import guard_context
 import guard_state
+import hosts
 import plan_file
 from hook_support import base_role, locked, now, read_json, record_error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+HOST = hosts.current()   # the program that fires the hooks (decision 0030)
 OWNER = re.compile(r"(?im)^[ \t>*_#-]*Owner:[ \t]*(\S+)")
 QUESTION = ("🔴 {check}: {finding} {fix}Let this one through? (y/N)\n"
             "Show the user this question exactly as written and stop; the user's next message decides. "
@@ -171,13 +173,12 @@ def bookkeep(ctx):
     """What the engine records when a stage lets the call through."""
     state = ctx.state
     if ctx.stage == "agent-start":
-        role = base_role(ctx.tool_input.get("subagent_type")) or "general-purpose"
+        role = base_role(ctx.event.started_role) or "general-purpose"
         state["agentRuns"] += 1
         state["agentStarts"][role] = state["agentStarts"].get(role, 0) + 1
-        prompt = ctx.tool_input.get("prompt")
-        owner = OWNER.search(prompt) if isinstance(prompt, str) else None
-        if ctx.event.get("tool_use_id") and owner:
-            state["pendingAgents"][ctx.event["tool_use_id"]] = {"owner": owner.group(1), "role": role}
+        owner = OWNER.search(ctx.event.brief)
+        if ctx.event.call_id and owner:
+            state["pendingAgents"][ctx.event.call_id] = {"owner": owner.group(1), "role": role}
     elif ctx.stage == "write":
         path = ctx.written_path()
         if path and not ctx.is_free_path(path) and ctx.relpath(path) is not None:
@@ -243,7 +244,7 @@ def prefetched(entry, event, started, warnings):
     fn = getattr(module, "prefetch", None)
     if fn is None:
         return {}
-    plan, state = load_plan_and_state(event.get("session_id"), [])
+    plan, state = load_plan_and_state(event.session, [])
     ctx = make_context(entry, event, plan, state or guard_state.fresh(), started)
     _, failure = guarded(lambda: fn(ctx), f"prefetch {entry['name']}")
     if failure:
@@ -259,7 +260,7 @@ def execute(entry, event, warnings):
     guards = load_guards(stage, warnings)
     if entry.get("unlisted"):
         guards = [g for g in guards if g["check"] in checks.REGISTRY and not checks.REGISTRY[g["check"]].override]
-    session = event.get("session_id")
+    session = event.session
     early = prefetched(entry, event, started, warnings)
     plan_path, state_path = plan_file.path_for(session), guard_state.path_for(session)
     with held([("plan file", plan_path), ("state file", state_path)], warnings):
@@ -291,16 +292,10 @@ def execute(entry, event, warnings):
 
 def emit(entry, denial, notes, warnings):
     extra = list(dict.fromkeys(w if w.startswith("Dovestar") else f"Dovestar: {w}" for w in warnings))   # each once
-    if denial:
-        sys.stderr.write("\n".join([denial, *extra]) + "\n")
-        return 2
-    text = "\n".join(notes + extra)
-    if text and entry["event"] in ("PreToolUse", "PostToolUse"):
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": entry["event"], "additionalContext": text}},
-                         ensure_ascii=False))
-    elif text:
-        print(text)
-    return 0
+    answer = HOST.reply(entry, denial, "\n".join(extra if denial else notes + extra))
+    sys.stderr.write(answer.err)
+    sys.stdout.write(answer.out)
+    return answer.status
 
 
 def main(argv):
@@ -329,10 +324,10 @@ def main(argv):
             return 2
         if raw.strip():
             sys.stderr.write("Dovestar: could not read the hook input; the call was let through.\n")
-        if entry["event"] in ("PreToolUse", "PostToolUse"):
+        if HOST.judges_call(entry):
             return 0   # no tool call to judge
         event = {}
-    denial, notes, warnings = execute(entry, event, warnings)
+    denial, notes, warnings = execute(entry, HOST.read(event), warnings)
     if unlisted and entry["failClosed"] and not denial:   # closed by definition: the shell stage blocks
         denial = "Dovestar: stages.json does not name the shell stage, so the command was blocked."
     return emit(entry, denial, notes, warnings)

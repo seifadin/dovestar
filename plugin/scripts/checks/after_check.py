@@ -3,6 +3,7 @@ import re
 
 import guard_state
 from hook_support import base_role, now
+from hosts.port import AGENT
 
 from checks import check
 
@@ -10,21 +11,7 @@ HIDES_STATUS = re.compile(r"[;\n|]")   # `;`, a new line, `||` or a pipe
 
 WARNING_LINE = re.compile(r"\bwarn(?:ing)?s?\b|\u26a0", re.IGNORECASE)
 QUOTE = re.compile(r'"([^"]+)"|\u201c([^\u201d]+)\u201d')
-AGENT_TOOLS = ("Agent", "Task")
-ASYNC_STATUS = ("async_launched", "running", "started")
 SHOWN = 5
-
-
-def succeeded(ctx):
-    """Whether the Bash call's response shows a clean finish (PostToolUse fires only after a tool succeeds; a
-    response that carries an exit code or an interruption is read too)."""
-    response = ctx.event.get("tool_response")
-    if not isinstance(response, dict):
-        return True
-    for key in ("exit_code", "exitCode", "returncode", "code"):
-        if isinstance(response.get(key), int) and response[key] != 0:
-            return False
-    return not response.get("interrupted")
 
 
 def accepted_patterns(entries):
@@ -73,8 +60,8 @@ def record_passing_code(ctx):
     exit status is the checks' own: one chain of `&&` (a `;`, `||`, a pipe or a second line could hide a failing
     check behind a later command that succeeds), and only once it has run: a call that started it in the
     background has no result yet."""
-    if not ctx.is_bash or not succeeded(ctx) or HIDES_STATUS.search(ctx.tool_input.get("command") or "") or \
-            started_in_background(ctx):
+    if not ctx.is_bash or ctx.event.failed or HIDES_STATUS.search(ctx.event.command or "") or \
+            ctx.event.in_background:
         return None
     units = ctx.repeat_units()
     tree = ctx.tree_fingerprint() if units else None
@@ -89,28 +76,18 @@ def record_passing_code(ctx):
     return None
 
 
-def started_in_background(ctx):
-    """Whether the call only started its work in the background (an agent, or a Bash command): it has not run yet."""
-    response = ctx.event.get("tool_response")
-    if ctx.tool_input.get("run_in_background"):
-        return True
-    return isinstance(response, dict) and (bool(response.get("isAsync")) or response.get("status") in ASYNC_STATUS
-                                           or bool(response.get("backgroundTaskId")))
-
-
 @check()
 def record_agent_owner(ctx):
     """Links the brief's owner to the agent's id (the Agent tool's response). A foreground agent has finished when
     this runs, so a review or comparison role is noted done here; a background one is noted when it stops
     (agent-stop stage)."""
-    if ctx.tool not in AGENT_TOOLS:
+    if ctx.event.kind != AGENT:
         return None
-    pending = ctx.state["pendingAgents"].pop(ctx.event.get("tool_use_id"), None)
-    role = (pending or {}).get("role") or base_role(ctx.tool_input.get("subagent_type"))
-    if not started_in_background(ctx):
+    pending = ctx.state["pendingAgents"].pop(ctx.event.call_id, None)
+    role = (pending or {}).get("role") or base_role(ctx.event.started_role)
+    if not ctx.event.in_background:
         guard_state.note_finished(ctx.state, role, ctx.defaults)
-    response = ctx.event.get("tool_response")
-    agent_id = response.get("agentId") if isinstance(response, dict) else None
+    agent_id = ctx.event.started_agent_id
     if ctx.first_use("agentId", agent_id):
         return ctx.warn_only("the Agent tool's response carries no agentId, so a subagent's own calls can't be linked "
                              "to its owner (one owner per file fails open).")
