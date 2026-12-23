@@ -399,7 +399,9 @@ class Scanner:
         self.i = min(self.i, len(text))
 
 
-@functools.lru_cache(maxsize=32)   # each check of a stage reads the same few texts, a large script among them
+# Kept for the whole process, which judges one call: each check of a stage reads the same texts, and a limit would let
+# the hundreds of small texts inside a large script push the script itself out before the next check asks for it.
+@functools.cache
 def scan(text):
     """(the outer text, the texts run inside it, its here-documents) of a whole text (Scanner)."""
     scanner = Scanner(text.replace("\0", ""))
@@ -439,7 +441,12 @@ def words_of(text):
 
 def split(text):
     """The simple commands of an already scanned text: (words, the separator after them, the
-    files fed to them with <)."""
+    files fed to them with <). Each caller gets its own copy of the lists."""
+    return [(list(words), after, list(inputs)) for words, after, inputs in split_once(text)]
+
+
+@functools.cache   # as scan
+def split_once(text):
     try:
         tokens = words_of(text)
     except ValueError:   # unbalanced quotes: a plain split, line by line and at every separator
@@ -491,6 +498,7 @@ def commands_only(outer):
 
 # --- Which program a simple command runs -------------------------------------------------------
 
+@functools.lru_cache(maxsize=4096)
 def program_name(word):
     """A program's name from the word that starts it: no folder, and no Windows ending (git.exe)."""
     return PROGRAM_ENDING.sub("", re.split(r"[\\/]", word)[-1]) or os.path.basename(word)

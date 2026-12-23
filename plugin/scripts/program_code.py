@@ -230,6 +230,7 @@ def program_of(words):
     return name, args
 
 
+@functools.cache   # as scan: the release guard and the data folder guard ask about the same lines
 def codes(command, cwd):
     """Every program text the line gives an interpreter, in the texts its shells and substitutions run too."""
     found, texts, seen = [], [(command, cwd)], set()
@@ -249,7 +250,7 @@ def codes(command, cwd):
             texts += [(t, folder) for t in now + queued]
             folder = changed_directory(words, folder)
             previous = (words, inputs) if after in ("|", "|&") else None
-    return found
+    return tuple(found)
 
 
 def of_command(words, inputs, piped, cwd):
@@ -276,7 +277,7 @@ def of_command(words, inputs, piped, cwd):
     return []
 
 
-@functools.lru_cache(maxsize=64)   # the release guard and the data folder guard ask for the same programs
+@functools.cache   # as scan
 def started(code):
     """The command lines a program's text starts, as one shell line each (words quoted), the command written out."""
     if code.family == PYTHON:

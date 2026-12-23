@@ -30,12 +30,12 @@ writeFileSync(GUARDS, JSON.stringify(guardsJson()));
 const PROJECT = tempDir('dovestar-shell-project-');   // a profile whose Guard modes set the guards to block
 diskProfile(PROJECT);
 
-function hook(stage, command, { cwd = '/nowhere', env = {}, scripts = SCRIPTS, raw } = {}) {
+function hook(stage, command, { cwd = '/nowhere', env = {}, scripts = SCRIPTS, raw, timeout = HOOK_TIMEOUT_MS } = {}) {
   const input = raw ?? JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command }, cwd });
   const r = spawnSync('bash', [join(scripts, 'guard.sh'), stage], {
-    input, encoding: 'utf8', timeout: HOOK_TIMEOUT_MS, env: { ...process.env, DOVESTAR_ALLOW_PUSH: '', DOVESTAR_NOW: '', CLAUDE_PLUGIN_DATA: DATA, CLAUDE_PROJECT_DIR: PROJECT, DOVESTAR_GUARDS_FILE: GUARDS, ...env },
+    input, encoding: 'utf8', timeout, env: { ...process.env, DOVESTAR_ALLOW_PUSH: '', DOVESTAR_NOW: '', CLAUDE_PLUGIN_DATA: DATA, CLAUDE_PROJECT_DIR: PROJECT, DOVESTAR_GUARDS_FILE: GUARDS, ...env },
   });
-  if (r.error) throw r.error;   // past HOOK_TIMEOUT_MS (ETIMEDOUT): the test fails
+  if (r.error) throw r.error;   // past the timeout (ETIMEDOUT): the test fails
   return { status: r.status, stderr: r.stdout + r.stderr };   // a note may arrive as context on stdout
 }
 const guard = (command, options) => hook('shell', command, options);
@@ -124,10 +124,10 @@ test('script files that exist are read; files that do not are not', () => {
     assert.equal(gate(command, { cwd: dir }).status, 0, command);
     assert.equal(guard(command, { cwd: dir }).status, 0, command);
   }
-  // A large configure script is read. Each stage now reads a line once, however many of its checks ask (about 1.4 s
-  // here, from about 6 s); the case keeps a generous limit of its own, so a slow or busy machine can't fail it:
-  // it checks what is read, and a shell_commands test checks that the reading is shared.
-  const slow = { cwd: dir, env: { DOVESTAR_GUARD_SECONDS: '30' } };
+  // A large configure script is read. The case keeps generous limits of its own, for the guard and for the
+  // call around it, so a slow or busy machine can't fail it: it checks what is read, and the test "a large script is
+  // read once" checks that the reading is shared.
+  const slow = { cwd: dir, timeout: 65_000, env: { DOVESTAR_GUARD_SECONDS: '60' } };
   for (const command of ['./configure --prefix=/usr && make', 'bash configure']) {
     assert.equal(guard(command, slow).status, 0, command);
     assert.equal(gate(command, slow).status, 0, command);
@@ -250,6 +250,37 @@ test('without python3 the hook scripts fall back as they say', () => {
 
 test('no safety net fired during any of these runs', () => {
   assert.equal(existsSync(join(DATA, 'errors.log')), false, existsSync(join(DATA, 'errors.log')) ? readFileSync(join(DATA, 'errors.log'), 'utf8') : '');
+});
+
+test('a large script is read once, however many checks of the shell stage ask for it', () => {
+  // Counted, not timed: the stage runs in this one process, with a counter around the reader's scan and its split.
+  // The script holds many small texts of its own, as a real configure does: they must not push it out of what is kept.
+  const dir = tempDir('dovestar-shell-once-');
+  writeFileSync(join(dir, 'configure'), `#!/bin/sh\n${Array.from({ length: 300 }, (_, i) => `if test "x$ac_cv" != xno; then x=$(echo ${i}); fi\n`).join('')}`, { mode: 0o755 });
+  const code = [
+    'import collections, functools',
+    'import shell_commands as s',
+    'asked = {"scan": collections.Counter(), "split": collections.Counter()}',
+    'def counted(name, real):',
+    '    def count(text):',
+    '        asked[name][text] += len(text) > 5000',
+    '        return real(text)',
+    '    return count',
+    's.scan = functools.lru_cache(**s.scan.cache_parameters())(counted("scan", s.scan.__wrapped__))',
+    's.words_of = counted("split", s.words_of)',
+    'import guard_engine',
+    'try:',
+    '    status = guard_engine.main(["guard_engine.py", "shell"])',
+    'except SystemExit as end:',
+    '    status = end.code',
+    'print(status or 0, *(max(a.values()) for a in asked.values()))',
+  ].join('\n');
+  const r = spawnSync('python3', ['-B', '-c', code], {
+    encoding: 'utf8', timeout: 65_000, input: JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command: './configure' }, cwd: dir }),
+    env: { ...process.env, PYTHONPATH: SCRIPTS, DOVESTAR_NOW: '', CLAUDE_PLUGIN_DATA: DATA, CLAUDE_PROJECT_DIR: PROJECT, DOVESTAR_GUARDS_FILE: GUARDS },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), '0 1 1', 'the exit status, and how often the script was scanned and split');
 });
 
 test('a line is read once per process; each caller gets its own copy, and an unreadable line stays unreadable', () => {
