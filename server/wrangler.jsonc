@@ -1,0 +1,19 @@
+{
+  // The Dovestar server for browser chats (decision 0031). README.md says how to deploy it.
+  "name": "mcp",
+  "main": "dist/worker.py",
+  "compatibility_date": "2026-12-17",
+  // The second flag keeps the `workers` module worker.py imports built in; from 2026-04-21 Cloudflare otherwise expects
+  // it bundled by its own Python tool, and the Worker would not start.
+  "compatibility_flags": ["python_workers", "disable_python_external_sdk"],
+  "build": { "command": "bash build.sh" },
+  // The plugin's own data and text files, read by the Python code beside them.
+  "rules": [{ "type": "Data", "globs": ["**/*.json", "**/*.md"], "fallthrough": true }],
+  // No storage is bound: the server keeps nothing. Preview addresses are off, so there is one address.
+  "workers_dev": true,
+  "preview_urls": false,
+  // Calls a minute, counted in each Cloudflare location.
+  "ratelimits": [{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } }],
+  // Errors only: the log of each request (its address, headers and time) is off, and the code logs nothing.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}

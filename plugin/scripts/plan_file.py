@@ -59,6 +59,11 @@ def defaults():
     return read_json(os.path.join(HERE, "defaults.json"), {})
 
 
+def rows(value):
+    """A plan's list, or [] for anything else: what is wrong with its shape is said by problems()."""
+    return value if isinstance(value, list) else []
+
+
 def part_problems(i, part):
     label = f"parts[{i}]"
     if not isinstance(part, dict):
@@ -165,13 +170,18 @@ def ahead_problems(plan):
     return found
 
 
+def place_of(where):
+    """A finding's place as a plan names files: without a :line, and written one way."""
+    place = re.sub(r":\d+(?::\d+)?$", "", where.strip())
+    return os.path.normpath(place).replace(os.sep, "/").removeprefix("./")
+
+
 def in_plan(plan, where):
     """Whether a finding's place is in the plan: a file (with or without a :line), or a folder whose files the plan
     holds."""
-    place = re.sub(r":\d+(?::\d+)?$", "", where.strip())
-    place = os.path.normpath(place).replace(os.sep, "/").removeprefix("./")
+    place = place_of(where)
     folder = place.rstrip("/") + "/"
-    listed = [f for p in plan.get("parts") or [] if isinstance(p, dict) for f in p.get("files") or []]
+    listed = [f for p in rows(plan.get("parts")) if isinstance(p, dict) for f in rows(p.get("files"))]
     return bool(owner_for_path(plan, place) or owner_for_path(plan, folder + "_")
                 or any(isinstance(f, str) and f.startswith(folder) for f in listed))
 
@@ -186,7 +196,7 @@ def estimate_problems(plan):
 
 def listed_files(plan):
     """Every file or glob the parts list, each written one way (./a.py is a.py)."""
-    return {os.path.normpath(f) for p in (plan or {}).get("parts") or [] if isinstance(p, dict)
+    return {os.path.normpath(f) for p in rows((plan or {}).get("parts")) if isinstance(p, dict)
             and isinstance(p.get("files"), list) for f in p["files"] if isinstance(f, str) and f}
 
 
@@ -200,7 +210,7 @@ def whole(value):
 
 
 def highest_risk(plan):
-    risks = [p.get("risk") for p in plan.get("parts") or [] if isinstance(p, dict) and p.get("risk") in RISKS]
+    risks = [p.get("risk") for p in rows(plan.get("parts")) if isinstance(p, dict) and p.get("risk") in RISKS]
     return max(risks, key=RISKS.index) if risks else "low"
 
 
@@ -241,10 +251,10 @@ def problems(plan):
     for key, kind in (("reuse", list), ("team", list), ("estimate", dict)):
         if key in plan and not isinstance(plan[key], kind):
             found.append(f"{key} must be a {kind.__name__}")
-    for i, item in enumerate(plan.get("reuse") or []):
+    for i, item in enumerate(rows(plan.get("reuse"))):
         if not (isinstance(item, dict) and isinstance(item.get("need"), str) and isinstance(item.get("reuses"), str)):
             found.append(f"reuse[{i}] needs text for need and reuses")
-    for i, item in enumerate(plan.get("team") or []):
+    for i, item in enumerate(rows(plan.get("team"))):
         if not isinstance(item, dict) or not isinstance(item.get("role"), str):
             found.append(f"team[{i}] needs a role")
     if "mainModel" in plan and not isinstance(plan["mainModel"], str):
@@ -283,8 +293,8 @@ def owner_for_path(plan, rel):
     """The owners of the plan's parts whose files match this project-relative path."""
     if not plan:
         return set()
-    return {p["owner"] for p in plan.get("parts", [])
-            if isinstance(p, dict) and any(glob_match(g, rel) for g in p.get("files", []))}
+    return {p["owner"] for p in rows(plan.get("parts")) if isinstance(p, dict) and isinstance(p.get("owner"), str)
+            and any(isinstance(g, str) and glob_match(g, rel) for g in rows(p.get("files")))}
 
 
 def is_confirmed(plan):
@@ -310,7 +320,7 @@ def end_at_handover(plan):
 def widened(plan, owner, rel):
     """The plan with rel added to the first part the owner holds, its files score one higher, and the size the
     ladder then gives it; (None, None) when the owner holds no part."""
-    part = next((i for i, p in enumerate(plan.get("parts") or []) if isinstance(p, dict) and p.get("owner") == owner),
+    part = next((i for i, p in enumerate(rows(plan.get("parts"))) if isinstance(p, dict) and p.get("owner") == owner),
                 None)
     if part is None:
         return None, None
@@ -352,7 +362,7 @@ def score(plan):
             notes.append(f"{label} {points[0]}-{points[2]}, expected {mean:.1f} (PERT, spread {spread:.1f})")
         if top.get(limit) is not None and points[2] > top[limit]:
             over.append(f"{label} ({points[2]} against {top[limit]})")
-    if any(p.get("risk") == "high" for p in plan.get("parts") or [] if isinstance(p, dict)):
+    if any(p.get("risk") == "high" for p in rows(plan.get("parts")) if isinstance(p, dict)):
         rounds = estimates.three_points(estimate.get("rounds"))
         if rounds is None or rounds[2] < 1:
             over.append("rounds (a high-risk part's find, fix and re-check loop needs at least 1)")

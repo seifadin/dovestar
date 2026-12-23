@@ -1,0 +1,37 @@
+# The Dovestar server
+
+Sizes work, checks a plan and reads Dovestar's rules for chats where the plugin's hooks and scripts don't run, such as a plain claude.ai chat. It guides only: it enforces nothing, stores nothing, and never confirms a plan. Cloudflare counts the calls and their time; the log of each request is turned off. Why it is built this way: [decision 0031](../docs/adr/0031-browser-chats-through-a-remote-server.md).
+
+| File | What |
+|---|---|
+| `tools.py` | The three tools, over the plugin's own scripts and texts |
+| `protocol.py` | The Model Context Protocol: one JSON answer per request, no session |
+| `worker.py` | The Cloudflare Worker's entry |
+| `build.sh` | Gathers these and the plugin's files into `dist/`; `wrangler` runs it before each deployment |
+| `wrangler.jsonc` | The Worker's name, limits and settings |
+
+## Use it in a chat
+
+In Claude, open **Customize > Connectors**, add a custom connector, and give it the address `https://mcp.dovestar.workers.dev/mcp`. It asks for no sign-in.
+
+## Deploy it (the maintainer)
+
+From this folder, on Node 22 or later:
+
+```sh
+npx wrangler@latest login --device
+npx wrangler@latest whoami
+npx wrangler@latest deploy
+```
+
+Deploy from a clean copy of a reviewed commit: `deploy` sends the files as they are in the folder.
+
+`login --device` prints an address and a code to approve in the browser. Approve it for Dovestar's own Cloudflare account only, and check with `whoami` that it is the one shown before deploying. The account's workers.dev subdomain must be `dovestar`; the address `deploy` prints must be `https://mcp.dovestar.workers.dev`, since the plugin's skills name it.
+
+## What it may use
+
+The free plan gives a request 10 ms of processing time, and the account 100,000 requests a day. In Pyodide, the Python engine Cloudflare uses, run under Node on a developer's machine, a plan of 53 files took about 1 ms to check once started, and the other tools less. The limits in `tools.py` and `protocol.py` bound what one request can ask for: its size, a plan's files and findings, and the number and length of its wildcards and the steps they may take. The heaviest requests they allow took up to about 10 ms there, close to the free plan's limit.
+
+On the deployed server, on 2026-12-23, 39 calls, about half of them the heaviest, all succeeded, but over the limit: read from the dashboard, a median of about 28 ms of CPU time, 376 ms at the 90th percentile and 572 ms at most. About 15 of the calls had to start the server first, which alone took up to 392 ms. Cloudflare lets a Worker go over its limit now and then and stops one that does so steadily, with error `1102`, so on the free plan this server is a trial: a call may fail, and the plugin's skills work without it. The paid plan's limit is far above these times.
+
+Cloudflare also refuses to deploy a Worker that takes over a second to start (error `10021`). This one took 878 ms at its deployment, so what runs when it starts must stay small.

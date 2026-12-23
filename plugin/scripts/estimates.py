@@ -32,6 +32,7 @@ SIZES = ("XS", "S", "M", "L")
 HERE = os.path.dirname(os.path.abspath(__file__))
 GIT_SECONDS = 5
 POINTS = 3   # best, likely, worst
+MOST = 1_000_000   # no count of a sprint comes near it; a larger number is a slip, and could not be weighed
 USAGE_ARGS = 6
 
 
@@ -46,7 +47,7 @@ def fields_of(value):
     row = {"size": fields.get("size")}
     for key in COUNTS.values():
         text = fields.get(key, "")
-        row[key] = int(text) if text.isascii() and text.isdigit() else None
+        row[key] = int(text) if text.isascii() and text.isdigit() and len(text) < len(str(MOST)) else None
     return row
 
 
@@ -124,7 +125,7 @@ def three_points(value):
     """(best, likely, worst) for an estimate given as [best, likely, worst], or as one number (all three alike);
     None for anything else."""
     def whole(v):
-        return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+        return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MOST
     if whole(value):
         return value, value, value
     if isinstance(value, list) and len(value) == POINTS and all(whole(v) for v in value) and \

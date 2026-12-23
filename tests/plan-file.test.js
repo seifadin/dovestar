@@ -323,6 +323,15 @@ test('write: a plan confirmed once stays work in hand through rewrites and snaps
   assert.equal(read(file).inHand, undefined);
 });
 
+test('write: a plan whose lists are something else is refused with its reasons, never a crash', () => {
+  const write = (extra) => cli('plan_file.py', 'write', '--file', fresh('p41.json'), '--from', input('in61.json', plan(extra)));
+  const r = write({ parts: 5, reuse: 5, team: 5 });
+  assert.equal(r.status, 2);
+  assert.match(r.err, /parts must be a non-empty list; reuse must be a list; team must be a list/);
+  assert.doesNotMatch(r.err, /Traceback/);
+  assert.match(write({ parts: [{ files: 5 }, { files: [5, null] }], housekeeping: [{ where: 'a', finding: 'b', source: 'c', reason: 'd', kind: 'unused', route: 'in-plan' }] }).err, /parts\[1\]\.files must be a list of globs/);
+});
+
 test('hooks_silent: a state file of the wrong shape is read as no hook run, never a crash', () => {
   mkdirSync(join(dir, 'odd', 'plans'), { recursive: true });
   mkdirSync(join(dir, 'odd', 'state'), { recursive: true });

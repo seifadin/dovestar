@@ -36,3 +36,4 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0028 | [Test selection as ports and adapters](0028-test-selection-as-ports-and-adapters.md) | plugin | 2026-12-22 | Accepted |
 | 0029 | [Approval ahead and go-ahead words](0029-approval-ahead-and-go-ahead-words.md) | plugin | 2026-12-22 | Accepted |
 | 0030 | [A host port, with one adapter for Claude Code](0030-a-host-port.md) | plugin | 2026-12-22 | Accepted |
+| 0031 | [Browser chats: the skills, and a small remote server](0031-browser-chats-through-a-remote-server.md) | plugin | 2026-12-22 | Accepted |

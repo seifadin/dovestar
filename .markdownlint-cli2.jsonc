@@ -13,5 +13,5 @@
     "MD024": { "siblings_only": true }
   },
   "globs": ["**/*.md"],
-  "ignores": ["node_modules/**", "dist/**", "docs/adr/README.md", "practices/README.md", "plugin/skills/plan/references/practices/**"]
+  "ignores": ["node_modules/**", "**/dist/**", "docs/adr/README.md", "practices/README.md", "plugin/skills/plan/references/practices/**"]
 }

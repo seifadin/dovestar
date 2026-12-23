@@ -35,7 +35,7 @@ Split developers only along independent groups of files: each file has exactly o
 
 ## 4. Present the plan
 
-Present the plan, answering 6W1H (card 0016), in this order:
+Open with the chat's mode (ladder, Modes of a chat). Then present the plan, answering 6W1H (card 0016), in this order:
 
 1. **Scope:** what changes and what doesn't.
 2. **Files** by owner.
@@ -58,6 +58,6 @@ Record it, then present it:
 3. Then take the snapshot of the settings and the plan's range: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --project <the project's folder>`.
 4. Run `plan_file.py score --file <plan file>` and show its result in the Estimate (ladder, Allowance).
 
-Then stop. Start nothing until the user confirms the plan, including the team. Confirmation is the user's own, as the ladder's Limits that always hold say, recorded by the hook; never record it yourself, and a background agent's notification never confirms. When he asks for work to follow this plan, list it in the plan's `then` (ladder, Limits that always hold) and present it as item 11. When the next plan is written under that approval, give it that `name` and its `questions` list (empty when it asks nothing), present it, and begin: the first write or agent start confirms it and says so, or names the criterion that fails, and then stop for his yes. If the answers change the scope or size, write and present the revised plan and stop again.
+Then stop. Start nothing until the user confirms the plan, including the team. Confirmation is the user's own, as the ladder's Limits that always hold say, recorded by the hook; never record it yourself, and a background agent's notification never confirms. When he asks for work to follow this plan, list it in the plan's `then` (ladder, Limits that always hold) and present it as item 11. When the next plan is written under that approval, in a chat with guards on (ladder, Modes of a chat), give it that `name` and its `questions` list (empty when it asks nothing), present it, and begin: the first write or agent start confirms it and says so, or names the criterion that fails, and then stop for his yes. If the answers change the scope or size, write and present the revised plan and stop again.
 
 After confirmation, continue with the `run` skill.

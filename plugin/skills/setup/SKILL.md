@@ -16,7 +16,7 @@ The project's working rules are where it keeps them: `CLAUDE.md`, `AGENTS.md`, `
 
 ## Show what is there
 
-Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/profile_snapshot.py" --layers <the project's folder>` and show the user, in a few lines, what each key holds and where it comes from (its `from`, and `factSources` for each detected command). Ask nothing else. If a project document named `dovestar-profile.md` exists (an older install), say which of its settings the layers now give, and offer to delete it; keep in an overrides file only what the user asks to keep after seeing that.
+Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/profile_snapshot.py" --layers <the project's folder>` and show the user, in a few lines, what each key holds and where it comes from (its `from`, and `factSources` for each detected command). Say which mode the chat is in, too (ladder, Modes of a chat). Ask nothing else. If a project document named `dovestar-profile.md` exists (an older install), say which of its settings the layers now give, and offer to delete it; keep in an overrides file only what the user asks to keep after seeing that.
 
 ## Change a setting
 
