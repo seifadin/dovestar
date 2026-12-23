@@ -2,6 +2,9 @@
 import re
 
 import estimates
+import hosts
+import levels
+import plan_file
 from hook_support import base_role
 
 from checks import check
@@ -40,40 +43,125 @@ def agent_budget(ctx):
         return None
     points = estimates.three_points((ctx.plan.get("estimate") or {}).get("agentRuns"))
     estimate = points[2] if points else None
-    row = ctx.allowance()
-    top = row.get("agents") if row else None
-    run = ctx.state["agentRuns"] + 1
-    cap = max(top, estimate or 0) if top is not None else None   # an estimate past the top was confirmed as such
+    run = ctx.counts()["agentRuns"] + 1
+    cap, who = ctx.limit("agentRuns", "agents")
     if cap is not None and run > cap:
-        who = ctx.range_name() if cap == top else "the confirmed plan's estimate"
-        return ctx.ask_once("agentRuns", f"this would be agent run {run}; {who} is {cap}.",
-                            "start no more agents than the plan needs")
+        return ctx.ask_past_top(f"this would be agent run {run}; {who} is {cap}.",
+                                "start no more agents than the plan needs")
     if estimate is not None and run > estimate:
         if cap is None:
-            return {"finding": f"this would be agent run {run}; the confirmed plan allows {estimate}.",
+            return {"finding": f"this would be agent run {run}; the plan's estimate is {estimate}.",
                     "fix": "ask the work owner to widen the plan's estimate, then go on"}
         return {"note": f"Dovestar: agent run {run} goes past the plan's estimate of {estimate}, within "
-                        f"{ctx.range_name()} of {top}."}
+                        f"{who} of {cap}."}
     return None
+
+
+def keeping(level, row, wanted, highest):
+    """The effort to ask for so that a row's model stays on its level: the one wanted, else the model's default, else
+    the nearest below it, else the nearest above; none past the highest allowed. None when no effort keeps it there."""
+    kept = [e for e in levels.EFFORTS if levels.capped(e, highest) == e and levels.moved(level, row, e) == level]
+    below = [e for e in kept if levels.capped(e, wanted) == e]
+    return next((e for e in (wanted, row.get("effort"), *below[::-1], *kept) if e in kept), None)
+
+
+def highest_effort(ctx):
+    """The lower of the project's highest effort and an administrator's, or None."""
+    both = (ctx.profile.get("caps") or {}).get("effort"), hosts.current().policy()["effort"]
+    return levels.capped("max", *both) if any(both) else None
+
+
+def own_effort(ctx, name, member, rows):
+    """The effort an agent of this row of the plan's team runs at, or None when nothing gives one: the plan's for it,
+    else its role's (levels.effort_for), never above the highest allowed. Where a role has agents on several levels, the
+    one on the highest checks the high-risk parts. An effort that would move the model off its level gives way to one
+    that doesn't (keeping)."""
+    caps, level = ctx.profile.get("caps") or {}, member["level"]
+    row, wanted = ctx.profile["models"][level], member.get("effort")
+    if wanted not in levels.EFFORTS:
+        ranks = [levels.ORDER.index(m["level"]) for m in rows if m["level"] in levels.ORDER]
+        leads = level not in levels.ORDER or levels.ORDER.index(level) == max(ranks)
+        high = leads and plan_file.highest_risk(ctx.plan) == "high"
+        wanted = levels.effort_for(name, high, row, caps.get("roleEfforts"))
+    if wanted is None:
+        return None
+    highest = highest_effort(ctx)
+    return keeping(level, row, levels.capped(wanted, highest), highest)
+
+
+def effort_judged(ctx):
+    """Whether a call's effort can be judged: not where the host forces one on every agent, nor where the call names
+    none and the host doesn't name the session's model (an older host may not take an effort on a call)."""
+    return not hosts.current().forced_effort() and bool(ctx.event.started_effort or ctx.event.model)
+
+
+def wrong_effort(ctx, name, wanted=None, fallback=None):
+    """The finding when a call gives an agent another effort than the one wanted, one above the project's highest, or
+    none. With none, what the agent runs at depends on settings a hook can't all see (the session's effort, one saved
+    for the model, one set for all subagents), so the call has to name it, as it has to name the model. An
+    administrator's highest is held by the host itself. fallback: what to ask for where nothing is wanted but a highest
+    is set."""
+    given = ctx.event.started_effort
+    if not effort_judged(ctx) or (given and given not in levels.EFFORTS):   # one that is none is the host's to refuse
+        return None
+    highest = (ctx.profile.get("caps") or {}).get("effort")
+    if given and not wanted and levels.capped(given, highest) == given:
+        return None
+    wanted = wanted or fallback or highest
+    if wanted is None or (given and levels.capped(given, hosts.current().policy()["effort"]) == wanted):
+        return None
+    started = f"it is started at {given}" if given else "the call names no effort"
+    allowed = given and levels.capped(given, highest) == given
+    return {"finding": f"the {name} runs at effort {wanted}, but {started}.",
+            "fix": f"start it with effort {wanted}{', or give it another effort in the plan' if allowed else ''}"}
 
 
 @check()
 def agent_level(ctx):
-    name = role(ctx)
-    level = next((t.get("level") for t in (ctx.plan or {}).get("team", []) if base_role(t.get("role")) == name), None)
-    models = ctx.profile.get("models") or {}
-    if level is None or level not in models:
+    """An agent is started on the model of its planned level, at its effort. A role with several rows in the plan's team
+    may be started as any of them; one on a level no Models row describes can't be judged, nor then can the role."""
+    name, models = role(ctx), ctx.profile.get("models") or {}
+    rows = [t for t in (ctx.plan or {}).get("team", []) if base_role(t.get("role")) == name]
+    if not rows or not all(isinstance(t.get("level"), str) and isinstance(models.get(t["level"]), dict) for t in rows):
         return None
-    start, full = models[level].get("start", "").lower(), models[level].get("model", "").lower()
+    def own_or_highest(member):
+        """(the effort of its own, what to ask for when it has none but the project sets a highest)"""
+        highest = (ctx.profile.get("caps") or {}).get("effort")
+        at = member["level"]
+        return own_effort(ctx, name, member, rows), highest and keeping(at, models[at], highest, highest_effort(ctx))
+
+    level = rows[0]["level"]
+    value = next((v.lower() for v in (models[level].get("start"), models[level].get("model"))
+                  if isinstance(v, str) and v), "the level's own")
     given = ctx.event.started_model
+    asked = None if hosts.current().forced_effort() else ctx.event.started_effort   # forced: the call's has no effect
+    # The whole start, so that following it once is enough.
+    effort = next(filter(None, own_or_highest(rows[0])), None)
+    start = f"start it with model {value}"
+    if effort and effort_judged(ctx):
+        start += f" and effort {effort}"
+    elif levels.moved(level, models[level], asked) != level:
+        start += " and no effort of its own"
     if not isinstance(given, str) or not given:
-        return {"finding": f"the {name} is planned on level {level}, but the call names no model.",
-                "fix": f"start it with model {start or full}"}
-    given = given.lower()
-    if given in (start, full) or (start and start in given):
-        return None
-    return {"finding": f"the {name} is planned on level {level} ({start or full}), but it is started on {given}.",
-            "fix": f"start it with model {start or full}, or ask the work owner to change its level in the plan"}
+        return {"finding": f"the {name} is planned on level {level}, but the call names no model.", "fix": start}
+    findings, named = [], levels.named(models, given)
+    for member in rows:
+        for at in named:
+            if levels.moved(at, models[at], asked) != member["level"]:
+                continue
+            # On another level's model, the effort asked is what lifts it to this one: only the highest allowed holds.
+            own = at == member["level"]
+            found = wrong_effort(ctx, name, *(own_or_highest(member) if own else ()))
+            if found is None:
+                return None
+            findings.append(found if own else {**found, "fix": start})
+    if findings:
+        return findings[0]
+    if any(m["level"] in named for m in rows):   # the right model, at an effort that moves it
+        return {"finding": f"the {name} is planned on level {level}, but at effort {asked} {given.lower()} is another "
+                           "level.", "fix": f"{start}, or ask the work owner to change its level in the plan"}
+    return {"finding": f"the {name} is planned on level {level} ({value}), but it is started on {given.lower()}.",
+            "fix": f"{start}, or ask the work owner to change its level in the plan"}
 
 
 @check()

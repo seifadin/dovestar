@@ -37,3 +37,6 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0029 | [Approval ahead and go-ahead words](0029-approval-ahead-and-go-ahead-words.md) | plugin | 2026-12-22 | Accepted |
 | 0030 | [A host port, with one adapter for Claude Code](0030-a-host-port.md) | plugin | 2026-12-22 | Accepted |
 | 0031 | [Browser chats: the skills, and a small remote server](0031-browser-chats-through-a-remote-server.md) | plugin | 2026-12-22 | Accepted |
+| 0032 | [Levels for a model and an effort](0032-levels-for-a-model-and-an-effort.md) | plugin | 2026-12-23 | Accepted |
+| 0033 | [A budget learned from use, and a team that fits it](0033-a-budget-learned-from-use.md) | plugin | 2026-12-23 | Accepted |
+| 0034 | [One question where one answer is enough](0034-one-question.md) | plugin | 2026-12-23 | Accepted |

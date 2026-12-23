@@ -28,8 +28,25 @@ Show two short tables.
    - a handoff in the plugin's data folder, if there is one;
    - draft practice cards not yet sent to the library, if the user keeps any;
    - the hooks' error log (`errors.log`, beside that list's `open-points` folder): only whether it has entries, and their dates.
+   - what was learned from use: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/guard_state.py limits --file <the reminder's state file> --project <the project's folder>`, in a line or two: how many runs and limits were seen (`seen`), what they gave, and that nothing is concluded from fewer than five.
 
 Ask what the user wants to look at more closely; never print a whole file unasked.
+
+## Advanced settings
+
+Nothing here needs setting: Dovestar reads what it needs from the host and from use. A user who wants to decide it himself has these lines in the overrides file's Caps section, each "- Setting: value"; show them when he asks what can be adjusted.
+
+| Line | Value | What it changes |
+|---|---|---|
+| `Level of <role>` | lite, entry, middle or top | The level that role's agent gets when the team is made (`team need`, `team best`) |
+| `Effort of <role>` | low, medium, high, xhigh or max | The effort that role's agent runs at |
+| `Levels allowed` | levels, with commas | The levels a team may use |
+| `Highest effort` | an effort | No agent of the plan's team is started above it |
+| `Agent runs`, `Budget in tokens`, `Budget in USD` | a number (`2M` and `$5` are read too) | What one plan's agents may use; USD at list price |
+| `Learned limits` | on or off | Off: nothing is recorded or read of past use |
+| `Agents running at once`, `Stall time` | as the ladder's Defaults | Read by the skills |
+
+A line written another way is named when a session starts. Moving a role to top, or an independent review below middle, is the user's to decide: say what it costs or weakens before writing it.
 
 ## Change
 

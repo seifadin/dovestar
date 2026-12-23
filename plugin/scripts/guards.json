@@ -243,6 +243,16 @@
       "matcher": "Bash|Monitor|PowerShell"
     },
     {
+      "check": "team_fits_budget",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "warn",
+      "event": "PreToolUse",
+      "matcher": "Bash|Monitor|PowerShell"
+    },
+    {
       "check": "guard_data_protected_shell",
       "card": "0018",
       "file": "0018-guards-check-themselves.md",
@@ -293,6 +303,16 @@
       "matcher": "Bash|Agent|Task"
     },
     {
+      "check": "record_level_given",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "after-check",
+      "mode": "warn",
+      "event": "PostToolUse",
+      "matcher": "Bash|Agent|Task"
+    },
+    {
       "check": "record_passing_code",
       "card": "0015",
       "file": "0015-checks-scaled-to-risk.md",
@@ -316,6 +336,16 @@
       "check": "record_review_done",
       "card": "0004",
       "file": "0004-independent-review.md",
+      "priority": "Core",
+      "stage": "agent-stop",
+      "mode": "warn",
+      "event": "SubagentStop",
+      "matcher": null
+    },
+    {
+      "check": "record_agent_usage",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
       "priority": "Core",
       "stage": "agent-stop",
       "mode": "warn",
@@ -431,6 +461,16 @@
       "mode": "warn",
       "event": "PreCompact",
       "matcher": "manual|auto"
+    },
+    {
+      "check": "record_usage_limit",
+      "card": "0015",
+      "file": "0015-checks-scaled-to-risk.md",
+      "priority": "Core",
+      "stage": "turn-failed",
+      "mode": "warn",
+      "event": "StopFailure",
+      "matcher": "rate_limit"
     }
   ]
 }

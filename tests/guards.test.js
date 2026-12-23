@@ -76,7 +76,7 @@ test('registry: a function registered in two modules stops the engine loading', 
 
 test('the stages file lists the stages in order, and nothing in the engine names a card', () => {
   const stages = JSON.parse(readFileSync(join(SCRIPTS, 'stages.json'), 'utf8')).stages;
-  assert.deepEqual(stages.map((s) => s.name), ['session-start', 'prompt', 'write', 'agent-start', 'shell', 'after-check', 'agent-stop', 'delivery', 'compaction']);
+  assert.deepEqual(stages.map((s) => s.name), ['session-start', 'prompt', 'write', 'agent-start', 'shell', 'after-check', 'agent-stop', 'delivery', 'compaction', 'turn-failed']);
   assert.deepEqual(stages.filter((s) => s.failClosed).map((s) => s.name), ['shell']);
   assert.deepEqual(stages.filter((s) => s.canBlock).map((s) => s.name), ['write', 'agent-start', 'shell', 'delivery']);
   const stop = stages.find((s) => s.name === 'agent-stop');
@@ -638,6 +638,211 @@ test("agent_level: the model must be the one of the role's planned level", () =>
   assert.equal(agent(none, { subagent_type: 'developer', prompt: GOOD }).status, 0, 'no Models in the profile: nothing to judge');
 });
 
+test("agent_level: the effort is the plan's for the agent, else its role's, never above the highest, and the call names it", () => {
+  const models = { entry: { model: 'claude-sonnet-x', start: 'sonnet', effort: 'medium' }, middle: { model: 'claude-opus-x', start: 'opus', effort: 'medium' } };
+  const start = (over, given, { caps, env, event = {} } = {}) => {
+    const w = world();
+    planned(w, { size: 'L', scores: { ...plan().scores, unknowns: 1 }, estimate: { agentRuns: 9 }, team: [{ role: 'reviewer', level: 'middle' }], ...over }, profile({ models, ...(caps ? { caps } : {}) }));
+    return run(w, 'agent-start', { tool_name: 'Agent', tool_input: { subagent_type: 'dovestar:reviewer', prompt: GOOD, description: 'r', model: 'opus', ...given }, ...event }, { env });
+  };
+  const high = { parts: [{ ...plan().parts[0], risk: 'high' }] };
+  const other = { model: 'claude-sonnet-x', effort: { level: 'medium' } };
+  const wrong = start(high, {}, { event: other });
+  assert.equal(wrong.status, 2);
+  assert.match(wrong.err, /agent_level: the reviewer runs at effort high, but the call names no effort\. Suggested fix: start it with effort high/);
+  assert.equal(start(high, {}, { event: {} }).status, 0, "the host doesn't say which model the session runs: nothing is said");
+  assert.equal(start(high, { effort: 'high' }).status, 0);
+  assert.equal(start({}, { effort: 'medium' }).status, 0, "no high-risk part: the model's default");
+  assert.match(start({}, { effort: 'max' }).err, /runs at effort medium, but it is started at max/);
+  assert.equal(start({ team: [{ role: 'reviewer', level: 'middle', effort: 'max' }] }, { effort: 'max' }).status, 0, "the plan's own choice for the agent");
+  assert.equal(start({}, { effort: 'low' }, { caps: { roleEfforts: { reviewer: 'low' } } }).status, 0, "the project's choice for the role");
+  assert.equal(start(high, {}, { caps: { effort: 'medium' }, event: other }).status, 2, 'still to be named');
+  assert.equal(start(high, { effort: 'medium' }, { caps: { effort: 'medium' } }).status, 0, 'never above the highest effort allowed');
+  assert.match(start({}, {}, { event: other }).err, /runs at effort medium, but the call names no effort/, 'a hook can not see all that would set it');
+  const bare = { models: { middle: { model: 'claude-opus-x', start: 'opus' } } };
+  const own = (given, caps) => { const w = world(); planned(w, { team: [{ role: 'reviewer', level: 'middle' }] }, profile({ ...bare, caps })); return agent(w, { subagent_type: 'reviewer', prompt: GOOD, model: 'opus', ...given }, other); };
+  assert.deepEqual([own({}).status, own({ effort: 'max' }).status, own({ effort: 'low' }, { effort: 'medium' }).status], [0, 0, 0], 'a row that gives no default asks for none');
+  assert.match(own({}, { effort: 'medium' }).err, /runs at effort medium, but the call names no effort\. Suggested fix: start it with effort medium\. /, 'a highest effort with no default: one has to be named');
+  assert.match(own({ effort: 'max' }, { effort: 'medium' }).err, /runs at effort medium, but it is started at max/, 'but never above the highest');
+  assert.equal(start(high, {}, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'low' }, event: other }).status, 0, 'the host forces one effort: no call can change it');
+});
+
+test('agent_level: two levels on one model, a row with no ID, several rows for a role, and a model lifted by its effort', () => {
+  const start = (models, team, given, extra = {}) => {
+    const w = world();
+    planned(w, { size: 'L', scores: { ...plan().scores, unknowns: 1 }, estimate: { agentRuns: 9 }, team, ...extra }, profile({ models }));
+    return agent(w, { subagent_type: 'dovestar:tester', prompt: GOOD, description: 't', effort: 'medium', ...given }, { model: 'claude-other', effort: { level: 'medium' } });
+  };
+  const row = (model, start, extra = {}) => ({ model, start, effort: 'medium', ...extra });
+  const same = { entry: row('claude-opus-x', 'opus'), middle: row('claude-opus-x', 'opus'), top: row('claude-opus-x', 'opus') };
+  for (const level of ['entry', 'middle', 'top']) assert.equal(start(same, [{ role: 'tester', level }], { model: 'opus' }).status, 0, level);
+  assert.equal(start({ fast: { start: 'haiku' }, lite: row('claude-haiku-x', 'haiku') }, [{ role: 'tester', level: 'fast' }], { model: 'haiku' }).status, 0, 'a row with no model ID, on a level of the project\'s own');
+  const two = { entry: row('claude-sonnet-x', 'sonnet'), middle: row('claude-opus-x', 'opus') };
+  const team = [{ role: 'tester', level: 'entry' }, { role: 'tester', level: 'middle' }];
+  const high = { parts: [{ ...plan().parts[0], risk: 'high' }] };
+  assert.equal(start(two, team, { model: 'sonnet', effort: 'medium' }, high).status, 0, 'the lower one checks the other parts');
+  assert.equal(start(two, team, { model: 'opus', effort: 'high' }, high).status, 0);
+  assert.match(start(two, team, { model: 'opus' }, high).err, /runs at effort high, but it is started at medium/);
+  assert.match(start(two, team, { model: 'haiku' }, high).err, /planned on level entry \(sonnet\), but it is started on haiku/);
+  assert.equal(start(two, [{ role: 'tester', level: 'entry' }, { role: 'tester', level: 'entry', effort: 'max' }], { model: 'sonnet', effort: 'max' }).status, 0, 'any of its rows');
+  const prefix = { entry: row('claude-opus-5', 'opus'), middle: row('claude-opus-5-6', 'opus') };
+  assert.equal(start({ ...two, top: row('claude-opus-x[1m]', 'opus[1m]') }, [{ role: 'tester', level: 'middle' }], { model: 'claude-opus-x-20261101' }).status, 0, 'one model on two levels, one with a context size');
+  assert.equal(start(two, [{ role: 'tester', level: 'fast' }, { role: 'tester', level: 'entry' }], { model: 'opus' }).status, 0, 'one of its levels has no row: nothing to judge by');
+  const other = { middle: row('claude-opus-5-6', 'opus'), fast: { start: 'haiku' } };
+  for (const [model, status] of [['claude-opus-4-8', 0], ['claude-haiku-4-5', 2], ['claude-opus-5-6', 0], ['claude-opus-5-6-20261201', 0], ['us.anthropic.claude-opus-5-6-v1:0', 0], ['opus[1m]', 0]]) assert.equal(start(other, [{ role: 'tester', level: 'middle' }], { model }).status, status, model);
+  assert.equal(start(other, [{ role: 'tester', level: 'fast' }], { model: 'claude-haiku-5-5' }).status, 0, 'a row with no model ID');
+  assert.equal(start(prefix, [{ role: 'tester', level: 'middle' }], { model: 'claude-opus-5' }).status, 2, "the other row's whole ID");
+  const damaged = { ...two, entry: { model: null, start: 7 } };
+  for (const bad of [null, 5, []]) assert.doesNotMatch(start({ ...two, entry: bad }, [{ role: 'tester', level: 'entry' }], { model: 'opus' }).all, /failed/, 'a damaged row judges nothing');
+  assert.match(start(damaged, [{ role: 'tester', level: 'entry' }], { model: 'opus' }).err, /start it with model the level's own/);
+  const lifted = { lite: row('claude-haiku-x', 'haiku', { efforts: { xhigh: 'entry' } }), entry: row('claude-sonnet-x', 'sonnet') };
+  assert.equal(start(lifted, [{ role: 'tester', level: 'entry' }], { model: 'haiku', effort: 'xhigh' }).status, 0);
+  assert.equal(start(lifted, [{ role: 'tester', level: 'entry' }], { model: 'haiku', effort: 'high' }).status, 2);
+  assert.equal(start(two, [{ role: 'tester', level: 'entry' }], { model: 'sonnet', effort: ['high'] }).status, 0, 'an effort that is none is the host\'s to refuse');
+});
+
+test('agent_level: following its suggested fix once is always enough', () => {
+  const high = { parts: [{ ...plan().parts[0], risk: 'high' }] };
+  const row = (n, extra = {}) => ({ model: `claude-${n}-1`, start: n, effort: 'medium', ...extra });
+  const tables = [{ entry: row('sonnet'), middle: row('opus') }, { entry: row('sonnet', { efforts: { high: 'middle' } }), middle: row('opus', { effort: undefined }) }, { lite: row('haiku', { efforts: { xhigh: 'entry' } }), entry: row('sonnet'), middle: row('opus') }];
+  let followed = 0;
+  for (const models of tables) for (const caps of [{}, { effort: 'low' }, { effort: 'high' }]) for (const level of ['entry', 'middle']) for (const given of [{}, { model: 'haiku', effort: 'xhigh' }, { model: 'sonnet', effort: 'high' }]) {
+    const start = (input) => { const w = world(); planned(w, { size: 'L', scores: { ...plan().scores, unknowns: 1 }, estimate: { agentRuns: 9 }, team: [{ role: 'tester', level }], ...high }, profile({ models, caps })); return agent(w, { subagent_type: 'tester', prompt: GOOD, description: 't', ...input }, { model: 'claude-other' }); };
+    const first = start(given);
+    if (first.status === 0) continue;
+    const fix = first.err.match(/Suggested fix: start it with(?: model (\w+))?(?: and)?(?: effort (\w+))?[.,]/);
+    assert.ok(fix, first.err);
+    const again = start({ ...given, ...(fix[1] ? { model: fix[1], effort: undefined } : {}), ...(fix[2] ? { effort: fix[2] } : {}) });
+    assert.equal(again.status, 0, `${JSON.stringify({ caps, level, given })}\n${first.err}\n${again.err}`);
+    followed += 1;
+  }
+  const moving = (given, caps = {}, models = tables[1]) => { const w = world(); planned(w, { team: [{ role: 'tester', level: 'entry' }], size: 'L', scores: { ...plan().scores, unknowns: 1 }, ...high }, profile({ models, caps })); return agent(w, { subagent_type: 'tester', prompt: GOOD, model: 'sonnet', ...given }, { model: 'claude-other' }); };
+  assert.match(moving({}).err, /runs at effort medium, but the call names no effort/, "high would move it off its level: the model's default is asked");
+  assert.equal(moving({ effort: 'medium' }).status, 0);
+  assert.match(moving({}, { effort: 'high' }).err, /Suggested fix: start it with effort medium/);
+  assert.match(moving({}, { effort: 'high' }, { entry: { ...tables[1].entry, effort: undefined } }).err, /start it with effort medium/, 'no default: the strongest that keeps it');
+  assert.match(moving({ model: 'haiku', effort: 'xhigh' }, { effort: 'low' }, tables[2]).err, /but it is started at xhigh/, 'a lifted model, above the highest');
+  const bare = { entry: { model: 'claude-sonnet-1', start: 'sonnet', efforts: { high: 'middle' } }, middle: row('opus') };
+  assert.match(moving({}, {}, bare).err, /start it with effort medium/, 'high is wanted and moves it: the nearest below, never max');
+  const free = (given) => { const w = world(); planned(w, { team: [{ role: 'developer', level: 'entry' }] }, profile({ models: bare })); return agent(w, { subagent_type: 'developer', prompt: GOOD, model: 'sonnet', ...given }, { model: 'claude-other' }); };
+  assert.match(free({ effort: 'high' }).err, /Suggested fix: start it with model sonnet and no effort of its own/, 'nothing gives one to ask for: the one named is what moves it');
+  assert.equal(free({}).status, 0);
+  const forced = world();
+  planned(forced, { team: [{ role: 'tester', level: 'entry' }] }, profile({ models: tables[2] }));
+  assert.equal(run(forced, 'agent-start', { tool_name: 'Agent', tool_input: { subagent_type: 'tester', prompt: GOOD, model: 'haiku', effort: 'xhigh' } }, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'low' } }).status, 2, 'the host forces another effort: the one named lifts nothing');
+  assert.ok(followed > 30, `${followed} followed`);
+});
+
+test("agent_level: an effort that moves the right model to another level is what the message names; an administrator's highest holds", () => {
+  const w = world();
+  planned(w, { team: [{ role: 'reviewer', level: 'middle' }] }, profile({ models: { entry: { model: 'claude-s', start: 'sonnet' }, middle: { model: 'claude-o', start: 'opus', effort: 'medium', efforts: { low: 'entry' } } } }));
+  assert.match(agent(w, { subagent_type: 'reviewer', prompt: GOOD, model: 'opus', effort: 'low' }).err, /planned on level middle, but at effort low opus is another level\. Suggested fix: start it with model opus/);
+  const r = spawnSync('python3', ['-B', '-c', `import types, hosts, checks\nfrom checks import agent_start as a\nh = hosts.current()\nctx = types.SimpleNamespace(profile={"models": {"middle": {"model": "m", "effort": "medium"}}}, plan={"parts": [{"risk": "high"}]}, event=h.read({"model": "other", "tool_input": {"effort": "medium"}}))\nmember = {"level": "middle"}\nfor highest in ("low", None):\n  h.policy = lambda: {"models": None, "denied": None, "effort": highest}\n  print((a.wrong_effort(ctx, "reviewer", a.own_effort(ctx, "reviewer", member, [member])) or {}).get("finding"))`], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS, CLAUDE_CODE_EFFORT_LEVEL: '' } });
+  assert.match(r.stdout, /^None\nthe reviewer runs at effort high, but it is started at medium/, r.stderr);
+});
+
+test("the state keeps where the chat's own transcript is, never an agent's", () => {
+  const w = world();
+  bash(w, 'ls', { transcript_path: '/t/chat.jsonl' });
+  bash(w, 'ls', { transcript_path: '/t/agent.jsonl', agent_id: 'a1', agent_type: 'tester' });
+  bash(w, 'ls');
+  assert.equal(readState(w).transcript, '/t/chat.jsonl');
+});
+
+test('model_fits_work: the model comes from the hook itself before the transcript', () => {
+  const w = world();
+  putPlan(w, confirmed({ state: 'delivered' }), profile({ models: { middle: { model: 'claude-opus-5-5' }, entry: { model: 'claude-sonnet-5-5' } } }));
+  const f = join(w.project, 'np.json');
+  writeFileSync(f, JSON.stringify(plan({ size: 'L', estimate: { turns: 5 }, mainModel: 'claude-opus-5-5' })));
+  assert.match(bash(w, `python3 x/plan_file.py write --from ${f}`, { model: 'claude-sonnet-5-5' }).all, /runs claude-sonnet-5-5 \(entry\)/);
+});
+
+// An agent's or a session's transcript: one response per entry, [model, tokens of input, seconds since the epoch].
+const transcript = (w, name, rows, sidechain = false) => {
+  const f = join(w.data, `${name}.jsonl`);
+  writeFileSync(f, rows.map(([model, input, at], i) => JSON.stringify({ type: 'assistant', isSidechain: sidechain, timestamp: new Date(at * 1000).toISOString(), message: { id: `${name}${i}`, model, usage: { input_tokens: input, output_tokens: 0 } } })).join('\n'));
+  return f;
+};
+const PRICED = { entry: { model: 'claude-e', start: 'e', input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }, middle: { model: 'claude-m', start: 'm', input: 10, output: 10, cacheRead: 10, cacheWrite: 10 } };
+const T0 = 1_800_000_000;
+const learned = (w) => JSON.parse(readFileSync(join(w.data, 'limits.json'), 'utf8'));
+
+test('record_agent_usage: a stopped agent is recorded once, by counts only; off when the settings turn learning off', () => {
+  const w = world();
+  putPlan(w, confirmed({ team: [{ role: 'reviewer', level: 'middle' }] }), profile({ models: PRICED }));
+  const stop = (rows, id = 'a1') => run(w, 'agent-stop', { hook_event_name: 'SubagentStop', agent_id: id, agent_type: 'dovestar:reviewer', effort: { level: 'high' }, agent_transcript_path: transcript(w, id, rows, true) }, { env: { DOVESTAR_NOW: String(T0) } });
+  assert.equal(stop([['claude-m', 1000, T0]]).status, 0);
+  stop([['claude-m', 1000, T0 - 86_400], ['claude-m', 2000, T0]]);
+  assert.deepEqual(learned(w).runs, [{ at: T0, agent: 'a1', role: 'reviewer', effort: 'high', level: 'middle', tokens: 3000, usd: 0.03, recent: 0.02 }], 'resumed: its entry is replaced');
+  assert.equal(run(w, 'agent-stop', { hook_event_name: 'SubagentStop', agent_id: 'a2', agent_type: 'dovestar:reviewer' }).status, 0, 'no transcript: nothing');
+  assert.equal(learned(w).runs.length, 1);
+  const off = world();
+  putPlan(off, confirmed(), profile({ models: PRICED, caps: { learned: false } }));
+  run(off, 'agent-stop', { hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'reviewer', agent_transcript_path: transcript(off, 'a', [['claude-m', 1, T0]], true) });
+  assert.equal(existsSync(join(off.data, 'limits.json')), false);
+});
+
+test('record_level_given: whether the host gave the model a call asked for, background starts included', () => {
+  const w = world();
+  putPlan(w, confirmed(), profile({ models: PRICED }));
+  const started = (model, resolvedModel, extra = {}) => run(w, 'after-check', { tool_name: 'Agent', tool_use_id: 'x', tool_input: { subagent_type: 'reviewer', model }, tool_response: { status: 'async_launched', agentId: 'a', ...(resolvedModel ? { resolvedModel } : {}) }, ...extra }, { env: { DOVESTAR_NOW: String(T0) } });
+  for (const args of [['m', 'claude-m-1'], ['m', 'claude-e'], ['m', 'claude-new'], ['m'], [undefined, 'claude-m']]) assert.equal(started(...args).status, 0);
+  const two = world();
+  putPlan(two, confirmed(), profile({ models: { entry: { model: 'claude-opus-4-8', start: 'opus' }, middle: { model: 'claude-opus-5-6', start: 'opus' } } }));
+  run(two, 'after-check', { tool_name: 'Agent', tool_use_id: 'x', tool_input: { subagent_type: 'reviewer', model: 'claude-opus-4-8' }, tool_response: { resolvedModel: 'claude-opus-4-8' } });
+  assert.deepEqual(learned(two).starts.map((s) => [s.level, s.given]), [['entry', true]], 'a whole ID asks for its own row only');
+  const answer = (model, resolvedModel) => { rmSync(join(two.data, 'limits.json'), { force: true }); run(two, 'after-check', { tool_name: 'Agent', tool_use_id: 'x', tool_input: { subagent_type: 'reviewer', model }, tool_response: { resolvedModel } }); return existsSync(join(two.data, 'limits.json')) ? learned(two).starts.map((s) => [s.level, s.given]) : []; };
+  assert.deepEqual(answer('claude-opus-4-8', 'claude-opus-5-6'), [], 'another of its family was given: that says nothing sure');
+  assert.deepEqual(answer('claude-opus-9', 'claude-opus-5-6'), [], 'an ID no row has asks for none of them');
+  assert.deepEqual(learned(w).starts, [{ at: T0, level: 'middle', given: true }, { at: T0, level: 'middle', given: false }]);
+});
+
+test('record_usage_limit and team_fits_budget: silent until five windows ran out, then a note; tries again are one', () => {
+  const w = world();
+  putPlan(w, confirmed({ state: 'delivered' }), profile({ models: PRICED }));
+  const hit = (at, error = 'rate_limit') => run(w, 'turn-failed', { hook_event_name: 'StopFailure', error, transcript_path: transcript(w, 'main', [['claude-m', 100_000, at - 60], ['claude-m', 900_000, at - 90_000]]) }, { env: { DOVESTAR_NOW: String(at) } });
+  const f = join(w.project, 'np.json');
+  writeFileSync(f, JSON.stringify(plan({ size: 'L', scores: { ...plan().scores, unknowns: 1 }, estimate: { turns: 5, agentRuns: 4 }, team: [{ role: 'developer', level: 'middle' }, { role: 'reviewer', level: 'middle' }] })));
+  const late = T0 + 9 * 86_400;
+  const write = () => bash(w, `python3 x/plan_file.py write --from ${f}`, { transcript_path: transcript(w, 'now', [['claude-m', 10_000, late - 5]]) , env: {} });
+  const runs = Array.from({ length: 5 }, (_, i) => ({ at: T0, agent: `r${i}`, role: 'reviewer', effort: 'medium', level: 'middle', tokens: 40_000, usd: 0.4, recent: 0.4 }));
+  const cheap = Array.from({ length: 5 }, (_, i) => ({ at: T0, agent: `d${i}`, role: 'developer', effort: 'medium', level: 'entry', tokens: 40_000, usd: 0.04, recent: 0.04 }));
+  writeFileSync(join(w.data, 'limits.json'), JSON.stringify({ version: 1, runs: [...runs, ...cheap], hits: [] }));
+  for (let day = 1; day <= 4; day += 1) hit(T0 + day * 86_400);
+  hit(T0 + 4 * 86_400 + 600);
+  hit(T0 + 5 * 86_400, 'server_error');
+  assert.deepEqual(learned(w).hits.map((h) => h.usd), [1, 1, 1, 1], 'the window only, each window once, usage limits only');
+  w.vars.DOVESTAR_NOW = String(late);
+  assert.doesNotMatch(write().all, /team_fits_budget/, 'four windows: too few to say anything');
+  hit(T0 + 6 * 86_400);
+  const said = write();
+  assert.equal(said.status, 0, 'a note, never a stop');
+  assert.match(said.all, /team_fits_budget \(card 0015\): the plan's team doesn't fit: it goes past the budget: USD at list price 1\.6 against 0\.9 \(what is left was learned from past limits, so it is rough\)\. Suggested fix: this would mend it: the developer on entry instead of middle; the work owner decides/);
+});
+
+test('team_fits_budget: a budget from the settings is judged alone; a plan with nothing to compare is not', () => {
+  const judge = (caps, extra = {}) => {
+    const w = world();
+    putPlan(w, confirmed({ state: 'delivered' }), profile({ models: PRICED, caps }));
+    const f = join(w.project, 'np.json');
+    writeFileSync(f, JSON.stringify(plan({ estimate: { turns: 5, agentRuns: 6 }, team: [{ role: 'tester', level: 'entry' }], ...extra })));
+    return bash(w, `python3 x/plan_file.py write --from ${f}`);
+  };
+  assert.match(judge({ agentRuns: 4 }).all, /past the budget: agent runs 6 against 4\. Suggested fix: no choice of levels is known to fit it/);
+  assert.match(judge({ levels: ['lite', 'middle'] }).all, /a level that is not allowed, or not offered: entry/);
+  assert.doesNotMatch(judge({ agentRuns: 6 }).all, /team_fits_budget/);
+  assert.doesNotMatch(judge({ usd: 0.01 }).all, /team_fits_budget/, "what a run costs isn't known yet");
+  assert.doesNotMatch(judge({ agentRuns: 1 }, { team: [null, 5, { role: 'x' }] }).all, /team_fits_budget|failed/, 'odd rows are left out');
+});
+
+test('profile_health: a Caps line nobody reads is named', () => {
+  const w = world();
+  const said = (text) => { writeFileSync(join(w.project, '.dovestar', 'profile.md'), text); return run(w, 'session-start', { source: 'startup' }).all; };
+  assert.match(said('## Caps\n\n- Agents running at once: 2\n- Effort of the reviewer: highest\n- Budget in USD: $5\n'), /the overrides file has problems: the Caps line 'Effort of the reviewer: highest' is none of the settings skill's Advanced settings\. /);
+  assert.doesNotMatch(said('## Caps\n\n- Agent runs: 5\n'), /profile_health/, 'only a few settings: no checks or modes are asked of it');
+  assert.match(said('## Caps\n\n- Agent runs: 5\n\n## Checks by path\n\nnone\n'), /the profile has problems/);
+});
+
 test('brief_6w1h: a brief answers who, what, why, where, when and how, names an owner and a path', () => {
   const w = world();
   planned(w);
@@ -858,15 +1063,119 @@ test('hook_time_share: hooks that took more than their share of the time since t
 
 // ---------------------------------------------------------------- delivery
 
-test('done_gate: the hand-over question can be passed once with a yes', () => {
+test('done_gate: one yes covers a hand-over: the same tool, until his next message or a new open point (decision 0034)', () => {
   const w = world();
-  seed(w, 'open-points', 's1.md', '- [ ] one open point\n');
-  const first = handover(w);
+  const list = (text) => seed(w, 'open-points', 's1.md', text);
+  const send = (tool = 'SendUserFile', input = { files: ['a'] }, extra = {}) => run(w, 'delivery', { tool_name: tool, tool_input: input, ...extra });
+  list('- [ ] one open point\n- [ ] two\n');
+  const first = send();
   assert.equal(first.status, 2);
-  assert.match(first.err, /🔴 done_gate: SendUserFile hands work over, but 1 point\(s\) are still open in .*one open point.*Let this one through\? \(y\/N\)/s);
+  assert.match(first.err, /🔴 done_gate: SendUserFile hands work over, but 2 point\(s\) are still open in .*one open point.*Let this one through\? \(y\/N\)/s);
+  assert.match(first.err, /A yes covers every SendUserFile call for this plan until your next message, unless another point is opened\. Let/);
+  assert.match(prompt(w, 'y').all, /agreed to this hand-over/);
+  assert.deepEqual([send().status, send('SendUserFile', { files: ['b'] }).status], [0, 0], 'each file of the hand-over');
+  prompt(w, '<task-notification>\nan agent ended');
+  assert.equal(send().status, 0, 'a notification is not his message');
+  list('- [ ] one open point\n');
+  assert.equal(send().status, 0, 'fewer points open');
+  assert.equal(send('mcp__github__create_pull_request', {}).status, 2, 'another tool is another hand-over');
+  prompt(w, 'no');
+  assert.equal(send().status, 2, 'his next message ends it');
   prompt(w, 'y');
-  assert.equal(handover(w).status, 0);
-  assert.equal(handover(w).status, 2);
+  list('- [ ] one open point\n- [ ] one open point\n');
+  assert.equal(send().status, 2, 'a new point, even one worded the same');
+  prompt(w, 'thanks');
+  const shell = (command) => run(w, 'delivery', { tool_name: 'Bash', tool_input: { command } });
+  const one = shell('gh pr create');
+  assert.equal(one.status, 2);
+  assert.doesNotMatch(one.err, /A yes covers/);
+  prompt(w, 'y');
+  assert.deepEqual([shell('gh release create v1').status, shell('gh pr create').status, shell('gh pr create').status], [2, 0, 2], 'a command is agreed to on its own, once');
+  prompt(w, 'thanks');
+  shell('gh pr create');
+  prompt(w, 'y');
+  list('- [ ] one open point\n- [ ] a newer one\n');
+  assert.equal(shell('gh pr create').status, 2, 'a point opened since the yes ends it');
+});
+
+test('done_gate: a damaged state file does not open the gate', () => {
+  for (const timings of [{ delivery: 5 }, { delivery: { runs: 1 } }, 'x']) {
+    const w = world();
+    seed(w, 'open-points', 's1.md', '- [ ] one\n');
+    putState(w, { timings });
+    const r = handover(w);
+    assert.equal(r.status, 2, JSON.stringify(timings));
+    assert.match(r.err, /🔴 done_gate/);
+  }
+  for (const holds of [5, 'plan', ['plan'], { plan: ['x'] }]) {
+    const w = world();
+    seed(w, 'open-points', 's1.md', '- [ ] one\n');
+    putState(w, { pending: { check: 'done_gate', key: 'k', holds } });
+    assert.equal(handover(w).status, 2, JSON.stringify(holds));
+  }
+});
+
+test('done_gate: an error after the guard has decided stops the call; a name or a word no file can hold does not open it', () => {
+  const copy = broken([['../guard_context.py', '    def key(self, target=None):\n', "    def key(self, target=None):\n        raise RuntimeError('planted')\n"]]);
+  const w = world();
+  seed(w, 'open-points', 's1.md', '- [ ] one\n');
+  const r = handover(w, {}, { scripts: copy });
+  assert.equal(r.status, 2, r.all);
+  assert.match(r.err, /1 point\(s\) are still open.*The question could not be asked \(RuntimeError.*denied to be safe/s);
+  const folder = join(w.project, 'مشروع');
+  mkdirSync(folder);
+  const merge = (cwd, command, env = {}) => run(w, 'delivery', { cwd, tool_name: 'Bash', tool_input: { command } }, { env });
+  assert.equal(merge(folder, 'gh pr merge 5', { LC_ALL: 'POSIX', PYTHONUTF8: '0', PYTHONCOERCECLOCALE: '0' }).status, 2, 'a folder name the encoding can\'t hold');
+  assert.equal(merge(`${folder}\0`, 'gh pr merge 5').status, 2);
+  assert.equal(merge(folder, 'gh pr merge 5 \ud800').status, 2, 'half an emoji');
+});
+
+test('done_gate: a yes reaches no other plan, no other command of a tool that runs commands, and no point he was not shown', () => {
+  const w = world();
+  const list = (text) => seed(w, 'open-points', 's1.md', text);
+  const send = (extra = {}) => handover(w, extra);
+  list('- [ ] one\n');
+  putPlan(w, { state: 'building' });
+  mergeState(w, { misses: ['none'], reviewedAt: 9e12 });
+  assert.equal(send().status, 2);
+  prompt(w, 'y');
+  assert.equal(send().status, 0);
+  putPlan(w, { id: 'next', state: 'building' });
+  assert.equal(send().status, 2, "the next plan's hand-over asks");
+  prompt(w, 'thanks');
+  assert.equal(send().status, 2);
+  list('- [ ] one\n- [ ] two\n');
+  assert.equal(send({ agent_id: 'a1' }).status, 2, "an agent's repeat is stopped, and doesn't change the question he is reading");
+  prompt(w, 'y');
+  assert.equal(send().status, 2);
+  const other = world();
+  putPlan(other, {}, profile({ deliveryTools: ['mcp__sh__run'] }));
+  seed(other, 'open-points', 's1.md', '- [ ] one\n');
+  for (const [tool, a, b] of [['mcp__sh__run', { cmd: 'deploy a' }, { cmd: 'deploy b' }], ['mcp__github__merge_pull_request', { pullNumber: 1 }, { pullNumber: 2 }],
+    ['mcp__github__delete_file', { repo: 'a', path: 'README.md' }, { repo: 'live', path: 'README.md' }]]) {
+    const call = (tool_input) => run(other, 'delivery', { tool_name: tool, tool_input });
+    const asked = call(a);
+    assert.equal(asked.status, 2);
+    assert.doesNotMatch(asked.err, /A yes covers/);
+    prompt(other, 'yes');
+    assert.deepEqual([call(b).status, call(a).status, call(a).status], [2, 0, 2], `${tool}: only what was asked, once`);
+    prompt(other, 'thanks');
+  }
+  const shell = (cwd) => run(other, 'delivery', { cwd, tool_name: 'Bash', tool_input: { command: 'gh pr merge 5' } });
+  assert.equal(shell(other.project).status, 2);
+  prompt(other, 'y');
+  assert.deepEqual([shell(tmpdir()).status, shell(other.project).status], [2, 0], 'the same words in another folder may mean another repository');
+  const blind = world();
+  seed(blind, 'open-points', 's1.md', '- [ ] one\n');
+  handover(blind);
+  prompt(blind, 'y');
+  rmSync(join(blind.data, 'open-points', 's1.md'));
+  mkdirSync(join(blind.data, 'open-points', 's1.md'));
+  assert.match(handover(blind).err, /can't be read.*A yes covers the next SendUserFile call, whichever files it sends\./s, 'a yes to a list that could be read is none to one that can\'t');
+  prompt(blind, 'y');
+  assert.equal(handover(blind).status, 0);
+  assert.match(readFileSync(join(blind.data, 'errors.log'), 'utf8'), /IsADirectoryError/);
+  rmSync(join(blind.data, 'errors.log'));   // planted here: the last test looks for reports nobody planted
 });
 
 test("misses_logged: at any hand-over once the plan is confirmed, the sprint's Misses entry is needed", () => {
@@ -1023,7 +1332,7 @@ test('delivery: tools that hand nothing over are never judged, and the audit doe
 
 // ---------------------------------------------------------------- the guards' own records (R1, B4)
 
-const records = (w) => [join(w.data, 'plans', 's1.json'), join(w.data, 'state', 's1.json'), join(w.data, 'integrity.json'), join(w.data, 'plans', 'new.json.lock')];
+const records = (w) => [join(w.data, 'plans', 's1.json'), join(w.data, 'state', 's1.json'), join(w.data, 'integrity.json'), join(w.data, 'limits.json'), join(w.data, 'plans', 'new.json.lock')];
 
 test('guard_data_protected: no edit writes the plan, the state or the integrity file; no question is asked, and the mode cannot be lowered', () => {
   const w = world();
@@ -1088,7 +1397,7 @@ test('guard_data_protected_shell: a command naming the data folder is denied unl
   const asAgent = bash(w, `rm ${d}/state/s1.json`, { agent_id: 'a1', agent_type: 'developer' });
   assert.equal(asAgent.status, 2);
   for (const command of [`python3 "\${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" show --file ${d}/plans/s1.json`, `python3 ${SCRIPTS}/guard_state.py miss --file ${d}/state/s1.json --none`,
-    `python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json | head -5`, `cd /x && python3 ${SCRIPTS}/guard_state.py summary --file ${d}/state/s1.json`, `cd ${SCRIPTS} && python3 plan_file.py show --file ${d}/plans/s1.json`,
+    `python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json | head -5`, `cd /x && python3 ${SCRIPTS}/guard_state.py summary --file ${d}/state/s1.json`, `python3 ${SCRIPTS}/guard_state.py limits --file ${d}/state/s1.json --project /x`, `python3 ${SCRIPTS}/guard_state.py team best --file ${d}/state/s1.json --plan /tmp/p.json --project /x`, `cd ${SCRIPTS} && python3 plan_file.py show --file ${d}/plans/s1.json`,
     `ls ${d}/open-points`, `cat ${d}/snapshots/s1.md`, 'ls', 'echo state', `echo plans > /tmp/x.txt`, `cat ${d}/notes.md`,
     `grep state ${d}/errors.log`, `echo '- [ ] x' >> ${d}/open-points/s1.md`, `rm ${d}/open-points/s1.md`, `echo y > "${d}/open-points/s1.md"`, `echo x >> $CLAUDE_PLUGIN_DATA/errors.log`,
     `jq . ${d}/state/s1.json`, `tail -5 ${d}/state/s1.json | wc -l`, `head -3 ${d}/plans/s1.json`, `ls ${dirname(d)}`,
@@ -1315,7 +1624,7 @@ test('a data folder that cannot be used is a warning and a fresh state, never a 
 
 test('ready_gate_agents: a read-only role starts before the plan is confirmed; a role that writes does not', () => {
   const w = world();
-  putPlan(w, { estimate: { agentRuns: 20 } });
+  putPlan(w, { size: 'L' });   // an unconfirmed plan is held to its size's row (decision 0034)
   for (const role of ['explorer', 'researcher', 'tester', 'visual-checker', 'reviewer', 'auditor', 'orchestrator']) {
     const r = agent(w, { subagent_type: role, prompt: GOOD.replace('Owner: D1\n', ''), description: role });
     assert.equal(r.status, 0, `${role}: ${r.all}`);
@@ -2259,7 +2568,7 @@ test('model_fits_work: notes a session above or below the plan\'s level, says no
     putPlan(w, confirmed({ state: 'delivered' }), profile({ models }));
     const f = join(w.project, 'np.json');
     writeFileSync(f, JSON.stringify(plan({ estimate: { turns: 5 }, ...(mainModel ? { mainModel } : {}), ...extra })));
-    return bash(w, `python3 x/plan_file.py write --from ${f}`, transcript ? { transcript_path: transcript(w) } : {});
+    return bash(w, `python3 x/plan_file.py write --from ${f}`, transcript ? { transcript_path: transcript(w) } : mainModel ? { model: mainModel } : {});
   };
   const low = { parts: plan().parts.map((p) => ({ ...p, risk: 'low' })) };
   assert.match(write({ size: 'S', ...low }, 'claude-opus-5-5').all, /model_fits_work.*runs claude-opus-5-5 \(middle\); this work \(size S\) calls for entry \(claude-sonnet-5-5\), which costs less per token/s);
@@ -2267,6 +2576,7 @@ test('model_fits_work: notes a session above or below the plan\'s level, says no
   assert.match(write({ size: 'S', parts: [{ ...plan().parts[0], risk: 'high' }] }, 'claude-sonnet-5-5').all, /size S, with a high-risk part\) calls for middle/);
   assert.match(write({ size: 'S', ...low }, 'claude-fable-5-2').all, /the top level, which runs only on the work owner's yes/);
   assert.doesNotMatch(write({ size: 'L' }, 'claude-opus-5-5').all, /model_fits_work/, 'the right level');
+  assert.doesNotMatch(write({ size: 'L', mainModel: 'claude-sonnet-5-5' }).all, /model_fits_work/, "what the plan says of the session's model is no evidence");
   assert.doesNotMatch(write({ size: 'L' }).all, /model_fits_work/, 'no model named anywhere: nothing said');
   assert.doesNotMatch(write({ size: 'L' }, 'some-other-model').all, /model_fits_work/, 'a model of no level: nothing said');
   const fromTranscript = (w) => { const f = join(w.project, 's.jsonl'); writeFileSync(f, `${JSON.stringify({ type: 'assistant', message: { id: 'm', model: 'claude-sonnet-5-5-20261101', usage: { input_tokens: 10 } } })}\n`); return f; };
@@ -2303,10 +2613,10 @@ test('model_fits_work: the longest model ID decides its level; a level of the pr
   putPlan(w, confirmed({ state: 'delivered' }), profile({ models }));
   const f = join(w.project, 'np.json');
   writeFileSync(f, JSON.stringify(plan({ size: 'L', estimate: { turns: 5 }, mainModel: 'claude-opus-5-5' })));
-  assert.match(bash(w, `python3 x/plan_file.py write --from ${f}`).all, /runs claude-opus-5-5, the top level/);
-  assert.match(bash(w, `python3.12 x/plan_file.py write --from ${f}`).all, /runs claude-opus-5-5, the top level/, 'a versioned python runs it too');
+  assert.match(bash(w, `python3 x/plan_file.py write --from ${f}`, { model: 'claude-opus-5-5' }).all, /runs claude-opus-5-5, the top level/);
+  assert.match(bash(w, `python3.12 x/plan_file.py write --from ${f}`, { model: 'claude-opus-5-5' }).all, /runs claude-opus-5-5, the top level/, 'a versioned python runs it too');
   writeFileSync(f, JSON.stringify(plan({ size: 'L', estimate: { turns: 5 }, mainModel: 'claude-x' })));
-  const custom = bash(w, `python3 x/plan_file.py write --from ${f}`);
+  const custom = bash(w, `python3 x/plan_file.py write --from ${f}`, { model: 'claude-x' });
   assert.doesNotMatch(custom.all, /model_fits_work/);
   assert.doesNotMatch(custom.all, /failed/);
   writeFileSync(f, JSON.stringify(plan({ size: 'L', estimate: { turns: 5 }, mainModel: 'claude-opus-5-5' })));
@@ -2334,33 +2644,114 @@ test('read_only_roles: perl -i, awk -i inplace, find -exec, tar, rsync, scp, cur
 
 // ---------------------------------------------------------------- 0.6.0: ranges, roles, housekeeping, false alarms
 
-test('check_run_budget: past the top of the range it asks once per plan; after the yes, a note', () => {
-  const w = world();
-  putPlan(w, { state: 'building', size: 'XS', estimate: { turns: 5 } }, checked());
-  mergeState(w, { checkRuns: { 'npm test': 2 } });
+test('the budget is one question for the plan: it shows the three counts, and one yes covers them all (decision 0034)', () => {
+  const start = (state = {}, extra = {}, prof = checked()) => { const w = world(); putPlan(w, { state: 'building', size: 'XS', estimate: { turns: 5 }, ...extra }, prof); mergeState(w, { checkRuns: { 'npm test': 2 }, ...state }); return w; };
+  const w = start({ rounds: 3 });
   const first = bash(w, 'node --test tests/a.test.js');
   assert.equal(first.status, 2);
-  assert.match(first.err, /🔴 check_run_budget: this would be check run 3/);
+  assert.match(first.err, /🔴 check_run_budget: this would be check run 3; size XS's built-in row is 2; 3 re-check rounds have run; size XS's built-in row is 0\. So far: agent runs 0 of 0, check runs 2 of 2, rounds 3 of 0\. Suggested fix: the work owner can answer y to go past the top for the rest of this plan, for all three counts/);
+  assert.match(prompt(w, 'y').all, /agreed to go past the top for the rest of this plan: agent runs, check runs and rounds/);
+  assert.deepEqual([Object.keys(readState(w).pastTop), readState(w).passes], [['plan'], []]);
+  const later = bash(w, 'npm test');
+  assert.equal(later.status, 0, 'the yes holds for the plan, not only the command it was asked about');
+  assert.match(later.all, /check_run_budget[^\n]*agreed to go past the top for this plan/);
+  prompt(w, 'and now something else');
+  assert.equal(agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'n' }).status, 0, 'agent runs are not asked about again, nor after his next message');
+  const agents = start({ agentRuns: 0 });
+  assert.match(agent(agents, { subagent_type: 'developer', prompt: GOOD, description: 'n' }).err, /🔴 agent_budget: this would be agent run 1/);
+  prompt(agents, 'y');
+  assert.equal(bash(agents, 'npm test').status, 0, 'asked about an agent, the yes covers check runs too');
+  for (const answer of ['no', 'yes but fewer', '<task-notification>\ny']) {
+    const refused = start();
+    bash(refused, 'npm test');
+    prompt(refused, answer);
+    assert.equal(bash(refused, 'npm test').status, 2, answer);
+    assert.deepEqual(readState(refused).pastTop, {}, answer);
+  }
+  assert.equal(bash(start({ pastTop: { agentRuns: true } }), 'npm test').status, 2, 'a yes 0.8.0 kept for one count is not one for all');
+});
+
+test('a yes past the top belongs to the plan it was asked for: confirming keeps it, a rewrite ends it (decision 0034)', () => {
+  const extra = { size: 'XS', estimate: { turns: 5 } };
+  const start = (more = {}, prof = checked()) => { const w = world(); putPlan(w, { id: 'one', state: 'building', ...extra, ...more }, prof); mergeState(w, { checkRuns: { 'npm test': 2 } }); return w; };
+  const early = start({ state: 'planned' });
+  assert.equal(bash(early, 'npm test').status, 2);
+  prompt(early, 'y');
+  prompt(early, 'y');
+  assert.equal(readPlan(early).state, 'confirmed');
+  assert.equal(bash(early, 'npm test').status, 0, 'given before the plan was confirmed, it holds after');
+  putPlan(early, { id: 'two', state: 'building', ...extra }, checked());
+  assert.equal(bash(early, 'npm test').status, 2, 'the plan written again asks anew');
+  const stale = start();
+  assert.equal(bash(stale, 'npm test').status, 2);
+  putPlan(stale, { id: 'two', state: 'building', ...extra }, checked());
+  assert.match(prompt(stale, 'y').all, /the plan was written again since, so the yes opens nothing/);
+  const replaced = start();
+  bash(replaced, 'npm test');
+  putPlan(replaced, { id: 'two', state: 'building', ...extra }, checked());
+  assert.match(bash(replaced, 'node --test tests/a.test.js', { agent_id: 'a1' }).err, /already waiting for the work owner/, "an agent's call doesn't replace it: he doesn't see that question");
+  assert.match(bash(replaced, 'node --test tests/a.test.js').err, /🔴 check_run_budget/, 'a question about the plan before gives way to the new one');
+  prompt(replaced, 'y');
+  assert.equal(bash(replaced, 'node --test tests/a.test.js').status, 0);
+  assert.equal(bash(stale, 'npm test').status, 2, 'a question left from the plan before gives the next one nothing');
+  const w = start();
+  bash(w, 'npm test');
   prompt(w, 'y');
-  assert.equal(bash(w, 'npm test').status, 0, 'the yes holds for the plan, not only the command it was asked about');
-  assert.equal(readState(w).pastTop.checkRuns, true, 'and is kept for the plan');
-  const later = bash(w, 'node --test tests/a.test.js');
-  assert.equal(later.status, 0, 'past the top again: not asked again');
-  assert.match(later.all, /check_run_budget[^\n]*this would be check run 4[^\n]*agreed to go past the top once/);
-  const other = world();
-  putPlan(other, { state: 'building', size: 'XS', estimate: { turns: 5 } }, checked());
-  mergeState(other, { checkRuns: { 'npm test': 2 }, pastTop: { agentRuns: true } });
-  assert.equal(bash(other, 'npm test').status, 2, 'a yes for agent runs is not one for check runs');
-  const rounds = world();
-  putPlan(rounds, { state: 'building', size: 'XS', estimate: { turns: 5 } }, checked());
-  mergeState(rounds, { checkRuns: { 'npm test': 2 } });
-  assert.equal(bash(rounds, 'npm test').status, 2);
-  prompt(rounds, 'y');
-  assert.equal(bash(rounds, 'npm test').status, 0, 'the yes for check runs');
-  mergeState(rounds, { rounds: 5 });
-  const r = bash(rounds, 'npm test');
-  assert.equal(r.status, 2, 'a yes for check runs is not one for rounds');
-  assert.match(r.err, /5 re-check rounds have run/);
+  putPlan(w, { id: 'one', state: 'building', ...extra }, checked({ guardModes: { ...BLOCKS, agent_budget: { mode: 'deny' } } }));
+  const denied = agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'n' });
+  assert.equal(denied.status, 2, 'a guard the owner set to deny is not opened by a yes to another');
+  assert.doesNotMatch(denied.err, /y\/N/);
+  const partly = start({}, checked({ guardModes: { ...BLOCKS, agent_budget: { mode: 'deny' } } }));
+  assert.match(bash(partly, 'npm test').err, /for all three counts \(but agent_budget is set to deny, which a yes doesn't open\)/);
+});
+
+test('a plan that follows a delivered one: its first question is about its own runs, and one yes lasts past its confirmation', () => {
+  const w = world();
+  putPlan(w, { id: 'b', follows: 'delivered', size: 'S', estimate: { agentRuns: 1 } });
+  mergeState(w, { confirmedAt: 5, agentRuns: 6, checkRuns: { 'npm test': 9 }, rounds: 3 });
+  const tester = (n) => agent(w, { subagent_type: 'tester', prompt: GOOD, description: `t${n}` });
+  assert.equal(tester(1).status, 0, "the delivered plan's six runs are not this plan's");
+  assert.match(tester(2).err, /this would be agent run 2; size S's built-in row is 1\. So far: agent runs 1 of 1, check runs 0 of 4, rounds 0 of 1\./);
+  prompt(w, 'y');
+  assert.equal(tester(2).status, 0);
+  prompt(w, 'y');
+  assert.deepEqual([readPlan(w).state, readState(w).agentRuns, readState(w).pastTop], ['confirmed', 0, { plan: 'b' }]);
+  assert.deepEqual([tester(3).status, tester(4).status], [0, 0], 'not asked again for the same plan');
+});
+
+test('plan_file.py write: each write gives the plan its own ID; a snapshot keeps it', () => {
+  const w = world();
+  const cli = (...args) => { const r = spawnSync('python3', [join(SCRIPTS, 'plan_file.py'), ...args], { encoding: 'utf8', env: w.vars }); assert.equal(r.status, 0, r.stderr); };
+  const from = join(w.project, 'np.json');
+  writeFileSync(from, JSON.stringify(plan({ id: 'given by hand' })));
+  mkdirSync(dirname(planPath(w)), { recursive: true });
+  cli('write', '--file', planPath(w), '--from', from);
+  const first = readPlan(w).id;
+  assert.match(first, /^[0-9a-f]{16}$/);
+  cli('snapshot', '--file', planPath(w), '--project', w.project);
+  assert.equal(readPlan(w).id, first);
+  cli('write', '--file', planPath(w), '--from', from);
+  assert.notEqual(readPlan(w).id, first, 'even with nothing changed');
+});
+
+test('the budget question: before the plan is confirmed its own estimate is no limit, and damaged counts still ask', () => {
+  const w = world();
+  putPlan(w, { state: 'planned', size: 'S', estimate: { agentRuns: [1, 2, 3] } });
+  mergeState(w, { agentRuns: 3 });
+  const asked = agent(w, { subagent_type: 'reviewer', prompt: GOOD, description: 'r' });
+  assert.match(asked.err, /this would be agent run 4; size S's built-in row is 1\. So far: agent runs 3 of 1/);
+  for (const checkRuns of [null, [], { 'npm test': 'x' }]) {
+    const odd = world();
+    planned(odd, { size: 'S', estimate: { agentRuns: 1 } });
+    mergeState(odd, { agentRuns: 1, checkRuns });
+    assert.match(agent(odd, { subagent_type: 'developer', prompt: GOOD, description: 'n' }).err, /🔴 agent_budget/, JSON.stringify(checkRuns));
+  }
+  const damaged = world();
+  planned(damaged, { size: 'S', estimate: { agentRuns: 1 } }, checked());
+  mergeState(damaged, { agentRuns: 'x', checkRuns: { 'npm test': null }, rounds: 'z', pastTop: 'x', passes: [1], pending: 'y', before: null, timings: { shell: 5, 'agent-start': { runs: 1 } }, agents: { a: 1 }, pendingAgents: { b: 'x' } });
+  const both = [bash(damaged, 'npm test'), agent(damaged, { subagent_type: 'developer', prompt: GOOD, description: 'n' })];
+  for (const one of both) { assert.equal(one.status, 0, one.all); assert.doesNotMatch(one.all, /failed|unchecked/); }
+  assert.deepEqual([readState(damaged).agentRuns, readState(damaged).checkRuns], [1, { 'npm test': 1 }], 'a damaged count starts again from none');
 });
 
 test('check_run_budget: the range read from past sprints sets the top; the built-in row does without one', () => {
@@ -2403,7 +2794,7 @@ test('agent_budget: past the top it asks once per plan; after the yes, a note', 
   assert.equal(agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'n2' }).status, 0);
   const third = agent(w, { subagent_type: 'developer', prompt: GOOD, description: 'n3' });
   assert.equal(third.status, 0, 'asked once');
-  assert.match(third.all, /agreed to go past the top once/);
+  assert.match(third.all, /agreed to go past the top for this plan/);
   const worst = world();
   planned(worst, { size: 'S', estimate: { agentRuns: [1, 2, 3] } });
   mergeState(worst, { agentRuns: 2 });

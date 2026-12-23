@@ -3,8 +3,9 @@
 Never a fixed number: each time, it compares two costs for the next piece of work, from
   - the session's own transcript (the hook's transcript_path): the context the last turn of the main session
     carried, the one its first turn carried (a fresh session's start), and the model that ran it;
-  - the profile's Models row for that model: its prices (input, output, cache read and write, USD per 1M tokens)
-    and its context window, read from the vendor's pages (the setup skill's Models step);
+  - the profile's Models row for that model: its prices (input, output, cache read and write, USD per 1M tokens;
+    levels.rates gives a long prompt's, where the vendor asks more past a length) and its context window, read from
+    the vendor's pages (the setup skill's Models step);
   - the new plan's turns estimate: the main session's model responses (ladder, Fit), the unit the
     transcript counts;
   - the cost of a handoff (defaults' handoffCost: the tokens a handoff takes to write; the context a fresh
@@ -27,7 +28,6 @@ import levels
 import profile_snapshot
 from hook_support import read_json
 
-MILLION = 1_000_000
 RECENT = 5   # the turns whose growth gives the rate: their median, so one large read doesn't set it
 USAGE_ARGS = 4
 
@@ -54,16 +54,18 @@ def judge(measured, row, turns, costs):
         model = measured["model"] or "the session's model"
         return {"handoff": None, "reason": f"the profile's Models section has no row for {model}, so its prices and "
                                            "window are unknown"}
-    missing = [k for k in ("output", "cacheRead", "cacheWrite", "window") if row.get(k) is None]
+    now, first = measured["now"], measured["first"]
+    fresh = first if measured["turns"] > 1 else costs.get("freshContextTokens", first)
+    here, there = levels.rates(row, now), levels.rates(row, fresh)   # a long prompt may cost more per token
+    missing = [k for k in ("output", "cacheRead", "cacheWrite") if here[k] is None or there[k] is None]
+    missing += ["window"] if row.get("window") is None else []
     if missing:
         return {"handoff": None, "reason": "the Models row for " + row.get("model", "?") + " lacks "
                                            + ", ".join(missing) + " (read them again with the setup skill's Models "
                                            "step)"}
-    now, first = measured["now"], measured["first"]
-    fresh = first if measured["turns"] > 1 else costs.get("freshContextTokens", first)
-    stay = turns * now * row["cacheRead"] / MILLION
-    move = (costs.get("handoffOutputTokens", 0) * row["output"] + fresh * row["cacheWrite"]
-            + turns * fresh * row["cacheRead"]) / MILLION
+    stay = turns * now * here["cacheRead"] / levels.MILLION
+    move = (costs.get("handoffOutputTokens", 0) * here["output"] + fresh * there["cacheWrite"]
+            + turns * fresh * there["cacheRead"]) / levels.MILLION
     growth = measured.get("growth", 0)
     reach = now + turns * growth
     figures = {"contextNow": now, "freshContext": fresh, "turns": turns, "stayUsd": round(stay, 4),

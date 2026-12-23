@@ -13,6 +13,7 @@ read); load_disk(cwd) gives the settings in layers (layered: built-in, detected,
   ## Extra audit checks   extraAudit: the lines of its fenced block ("label | regex | glob")
   ## Practices         practices: bullets "- NNNN: followed" or "- NNNN: not followed"
   ## Guard modes       guardModes: bullets "- check: block" or "- check: warn, N sprints left"
+  ## Caps              caps: levels, efforts, budgets and learned limits, one "- setting: value" line each
   ## Models            models: the table's Level, Model and Start value columns, its prices (in / out, cache
                        read / write) and context window
 
@@ -25,6 +26,7 @@ import os
 import re
 import sys
 
+import levels
 import project_facts
 
 BACKTICKED = re.compile(r"`([^`]+)`")
@@ -110,6 +112,8 @@ def models(body):
         cell = {name: row[i] for name, i in col.items()}
         entry = {"model": cell.get("model", ""), "start": cell.get("start value", "")}
         entry.update(prices(cell))
+        entry.update({k: v for k, v in {"effort": default_effort(cell), "efforts": level_at(cell),
+                                        "longPrompt": long_prompt(cell)}.items() if v})
         found[cell["level"].lower()] = entry
     return found
 
@@ -137,6 +141,56 @@ def prices(cell):
     (i, o), (r, w) = pair(price), pair(cache)
     size = tokens(window)
     return {"input": i, "output": o, "cacheRead": r, "cacheWrite": w, "window": int(size) if size else None}
+
+
+def default_effort(cell):
+    given = cell.get("default effort", "").lower()
+    return given if given in levels.EFFORTS else None
+
+
+def level_at(cell):
+    """"xhigh: entry, max: entry" → the levels an effort gives this model (levels.level_of keeps them in bounds)."""
+    found = {}
+    for said in cell.get("level at effort", "").lower().split(","):
+        effort, _, level = (part.strip() for part in said.partition(":"))
+        if effort in levels.EFFORTS and level in levels.ORDER:
+            found[effort] = level
+    return found
+
+
+def long_prompt(cell):
+    """"100000: 0.5 / 2.5, 0.05 / 0.625" → the prices past that many prompt tokens (in / out, cache read / write)."""
+    above, _, said = next((v for k, v in cell.items() if k.startswith("past a prompt length")), "").partition(":")
+    price, _, cache = said.partition(",")
+    size, given = tokens(above), (*pair(price), *pair(cache))
+    return {"above": int(size), **dict(zip(levels.RATES, given))} if size and None not in given else None
+
+
+# The Caps section's lines, "- <setting>: <value>". Those a script reads are below; the others are read by the skills.
+CAPS_READ_BY_SKILLS = ("agents running at once", "stall time")
+CAPS_NUMBERS = {"agent runs": "agentRuns", "budget in tokens": "tokens", "budget in usd": "usd"}
+
+
+def caps(body):
+    """The Caps section: {roleLevels, roleEfforts, levels, effort, agentRuns, tokens, usd, learned, unread}. Each key
+    only when a line gives it; unread: the lines no script and no skill knows, for the session's health check."""
+    found = {}
+    for line in items(body):
+        name, _, value = (part.strip().lower().rstrip(".") for part in line.replace("`", "").partition(":"))
+        of = re.fullmatch(r"(level|effort) of (?:the )?([a-z-]+)", name)
+        if of and of[2] in levels.ROLES and value in (levels.ORDER if of[1] == "level" else levels.EFFORTS):
+            found.setdefault("roleLevels" if of[1] == "level" else "roleEfforts", {})[of[2]] = value
+        elif name == "levels allowed" and all(v.strip() in levels.ORDER for v in value.split(",")):
+            found["levels"] = [v.strip() for v in value.split(",")]
+        elif name == "highest effort" and value in levels.EFFORTS:
+            found["effort"] = value
+        elif name == "learned limits" and value in ("on", "off"):
+            found["learned"] = value == "on"
+        elif name in CAPS_NUMBERS and tokens(value.lstrip("$")) is not None:
+            found[CAPS_NUMBERS[name]] = tokens(value.lstrip("$"))
+        elif name not in CAPS_READ_BY_SKILLS:
+            found.setdefault("unread", []).append(line)
+    return found
 
 
 def tokens(text):
@@ -167,6 +221,7 @@ def parse(text, source="snapshot"):
         "practices": practices(pick("Practices")),
         "guardModes": guard_modes(pick("Guard modes")),
         "models": models(pick("Models")),
+        "caps": caps(pick("Caps")),
     }
     found["present"] = [key for key, heading in SECTIONS.items() if pick(heading) is not None]
     return found
@@ -178,16 +233,24 @@ SECTIONS = {"commandsByPath": "Checks by path", "fullCommands": "Checks", "uiPat
             "sharedPaths": "Shared paths", "otherProjects": "Other projects", "acceptedWarnings": "Accepted warnings",
             "extraAudit": "Extra audit checks", "deliveryTools": "Delivery tools",
             "deliveryCommands": "Delivery commands", "practices": "Practices", "guardModes": "Guard modes",
-            "models": "Models"}
+            "models": "Models", "caps": "Caps"}
 
 
 def built_in():
     """The plugin's own layer: every key empty but the model levels, read from the vendor's pages and shipped
     with the plugin (models.json)."""
     shipped = read_shipped("models.json")
-    layer = {key: ({} if key in ("practices", "guardModes", "models") else []) for key in SECTIONS}
+    layer = {key: ({} if key in ("practices", "guardModes", "models", "caps") else []) for key in SECTIONS}
     layer["models"] = shipped.get("levels") if isinstance(shipped.get("levels"), dict) else {}
     return layer
+
+
+def with_shipped(row, shipped):
+    """An overrides row, with what it leaves out about efforts and long prompts taken from the built-in row of the same
+    model (a table written before these columns existed says nothing of them)."""
+    if not isinstance(shipped, dict) or shipped.get("model") != row.get("model"):
+        return row
+    return {**{k: shipped[k] for k in ("effort", "efforts", "longPrompt") if k in shipped}, **row}
 
 
 def read_shipped(name):
@@ -218,7 +281,9 @@ def layered(file_text=None, root=None, source="layers", hooks=False):
                 if (section(file_text.replace("\r\n", "\n"), "Models") or "").strip().lower().rstrip(".") == "none":
                     result["models"], origin["models"] = {}, "file"   # "none", as in every section: no levels
                 elif given["models"]:
-                    result["models"], origin["models"] = {**result["models"], **given["models"]}, "file"
+                    result["models"], origin["models"] = {**result["models"], **{
+                        level: with_shipped(row, result["models"].get(level)) for level, row in given["models"].items()
+                    }}, "file"
                 continue
             result[key], origin[key] = given[key], "file"
     result.update({"source": source, "from": origin, "factSources": facts.get("factSources", {}),

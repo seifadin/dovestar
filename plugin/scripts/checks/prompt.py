@@ -106,12 +106,29 @@ def record_confirmation(ctx):
     return {"note": "Dovestar: the plan is recorded as confirmed by the work owner's message."}
 
 
+def opened(ctx, pending):
+    """Open what a yes to the pending question covers, and say it."""
+    holds = pending.get("holds") or {}
+    if "plan" in holds and holds["plan"] != plan_file.identity(ctx.plan):
+        return (f"answered yes to the question about {pending.get('check')}, but the plan was written again since, so "
+                "the yes opens nothing: a guard that still applies asks again.")
+    if holds.get("budget"):
+        ctx.state["pastTop"] = {"plan": holds["plan"]}
+        return "agreed to go past the top for the rest of this plan: agent runs, check runs and rounds."
+    ctx.state["passes"].append({"check": pending.get("check"), "key": pending.get("key"), **holds})
+    if holds.get("tool"):
+        return ("agreed to this hand-over: calls of the same tool go through until his next message, unless another "
+                "point is opened.")
+    return f"answered yes to the question about {pending.get('check')}: the next matching call goes through once."
+
+
 @check()
 def record_yes_no(ctx):
     """The answer to the 🔴 question, from the work owner's own message (a notification is not one: it changes
     nothing). A yes (an entry of defaults "yes") turns the pending question into a pass for its next matching
-    call; anything else, a bare no included, clears it (decision 9: anything else means no). Passes expire at the
-    work owner's next message."""
+    call, or for what the question says it covers (`holds`: the plan's whole budget, or the rest of a hand-over;
+    decision 0034); anything else, a bare no included, clears it (decision 9: anything else means no). Passes
+    expire at the work owner's next message."""
     if is_notification(ctx):
         return None
     ctx.state["passes"] = []
@@ -126,9 +143,7 @@ def record_yes_no(ctx):
         return withdrawn
     ctx.state["pending"] = None
     if is_yes(ctx):
-        ctx.state["passes"].append({"check": pending["check"], "key": pending["key"]})
-        return {"note": f"Dovestar: the user answered yes to the question about {pending['check']}: the next matching "
-                        "call goes through once."}
+        return {"note": f"Dovestar: the user {opened(ctx, pending)}"}
     said = "no" if normal(own_words(ctx)) in ctx.defaults.get("no", []) else "something other than yes"
     return {"note": f"Dovestar: the user answered {said} to the question about {pending['check']}, which counts as no: "
                     "it is cleared and the action stays blocked."}

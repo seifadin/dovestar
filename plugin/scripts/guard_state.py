@@ -10,9 +10,14 @@ this script:
   python3 guard_state.py trailer --file F [--plan P]
                                               (the sprint's row as a commit trailer, counts only:
                                                "Dovestar-Sprint: size=L runs=4 checks=12 rounds=2 minutes=96")
+  python3 guard_state.py limits  --file F [--project DIR]     (what was learned from use: limits.py; it only reads)
+  python3 guard_state.py team need|best --file F --plan PLAN.json [--project DIR]
+                                              (the team a plan needs, or the best one in the budget: team_sizing.py;
+                                               it only reads)
 
 Exit 0, or 2 with the reason on stderr.
 """
+import importlib
 import json
 import os
 import sys
@@ -29,7 +34,8 @@ DEFAULT = {
     "roleRuns": {},
     "rehearsalRuns": 0,
     "passedFiles": {},
-    "pastTop": {},
+    "pastTop": {},        # the plan whose budget the work owner's yes opened (plan_file.identity)
+    "before": {},         # the counts when a plan that follows a delivered one was first seen (guard_context.counts)
     "rounds": 0,
     "passed": {},
     "pending": None,
@@ -42,12 +48,13 @@ DEFAULT = {
     "lastEditAt": None,
     "reviewedAt": None,
     "comparedAt": None,
+    "transcript": None,   # where the host keeps this chat's record, for limits.py and team_sizing.py
 }
 
 
 # What one plan counts (agent runs, check runs, rounds, passes, misses, the review's times, the hooks' timings): a
 # plan that follows a delivered one starts them again.
-PLAN_COUNTS = ("agentStarts", "agentRuns", "checkRuns", "roleRuns", "rehearsalRuns", "pastTop", "rounds", "passed",
+PLAN_COUNTS = ("agentStarts", "agentRuns", "checkRuns", "roleRuns", "rehearsalRuns", "rounds", "passed",
                "passedFiles", "misses", "lastEditAt", "reviewedAt", "comparedAt", "timings")
 
 
@@ -88,7 +95,28 @@ def load(path):
         return fresh()
     if not isinstance(found, dict):
         raise NotAState(path)
-    return {**fresh(), **found}
+    return cleaned({**fresh(), **found})
+
+
+def cleaned(state):
+    """The state with each damaged entry put back to its empty form (a hand-edited or half-written file), so that no
+    guard fails on it: a list, an object or a count that is none, and an entry of `passes` that is no pass."""
+    for key, empty in DEFAULT.items():
+        if isinstance(empty, int):
+            state[key] = count(state[key])
+        elif isinstance(empty, (dict, list)) and not isinstance(state[key], type(empty)):
+            state[key] = type(empty)()
+    for key in ("agentStarts", "checkRuns", "roleRuns"):
+        state[key] = {name: count(runs) for name, runs in state[key].items()}
+    state["timings"] = {stage: t for stage, t in state["timings"].items() if isinstance(t, dict)
+                        and all(isinstance(t.get(k), (int, float)) for k in ("runs", "totalMs", "maxMs"))}
+    for key in ("agents", "pendingAgents", "passedFiles"):
+        state[key] = {name: held for name, held in state[key].items() if isinstance(held, dict)}
+    state["passes"] = [p for p in state["passes"] if isinstance(p, dict)]
+    asked = state["pending"]
+    if not (isinstance(asked, dict) and "check" in asked and isinstance(asked.get("holds") or {}, dict)):
+        state["pending"] = None
+    return state
 
 
 def save(path, state):
@@ -136,6 +164,11 @@ def count(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
+def total(runs):
+    """The sum of the counts by command, 0 for a damaged one."""
+    return sum(count(v) for v in runs.values()) if isinstance(runs, dict) else 0
+
+
 def trailer(state, plan=None):
     """The sprint's row for the release commit: counts only, nothing a public history shouldn't hold."""
     started = state.get("startedAt") or state.get("confirmedAt")   # from the sprint's first yes, not a re-confirmation
@@ -143,7 +176,7 @@ def trailer(state, plan=None):
     size = (plan or {}).get("size") if isinstance(plan, dict) else None
     runs = state.get("checkRuns")
     fields = {"size": size if size in ("XS", "S", "M", "L") else "unknown", "runs": count(state.get("agentRuns")),
-              "checks": sum(count(v) for v in runs.values()) if isinstance(runs, dict) else 0,
+              "checks": total(runs),
               "rounds": count(state.get("rounds")), "minutes": "unknown" if minutes is None else minutes}
     return f"{TRAILER}: " + " ".join(f"{k}={v}" for k, v in fields.items())
 
@@ -157,9 +190,22 @@ def option(args, name):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
 
 
+READERS = {"limits": "limits", "team": "team_sizing"}   # commands that only read, each in its own module
+
+
+def read_command(command, args):
+    """Run a command that reads what was learned: beside the state file, in the data folder the hooks use (a shell has
+    no CLAUDE_PLUGIN_DATA)."""
+    path = option(args, "--file")
+    if not path:
+        fail("--file F is needed")
+    os.environ["CLAUDE_PLUGIN_DATA"] = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+    return importlib.import_module(READERS[command]).main(args)
+
+
 def main(argv):
     if len(argv) < MIN_ARGS or argv[1] not in ("show", "miss", "round", "summary", "trailer"):
-        fail("usage: guard_state.py show|miss|round|summary|trailer --file F [--text T | --none] [--plan P]")
+        fail("usage: guard_state.py show|miss|round|summary|trailer|limits|team --file F [--text T|--none] [--plan P]")
     command, args = argv[1], argv[2:]
     path = option(args, "--file")
     if not path:
@@ -196,4 +242,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] and sys.argv[1] in READERS:
+        sys.exit(read_command(sys.argv[1], sys.argv[2:]))
     main(sys.argv)

@@ -2,6 +2,8 @@
 import re
 
 import guard_state
+import levels
+import limits
 from hook_support import base_role, now
 from hosts.port import AGENT
 
@@ -94,6 +96,17 @@ def record_agent_owner(ctx):
     if agent_id and pending:
         ctx.state["agents"][agent_id] = pending
     return None
+
+
+@check()
+def record_level_given(ctx):
+    """Whether the host started an agent on the model the call asked for: a level never given is taken as not offered
+    by the plan (decision 0033)."""
+    asked, given = ctx.event.started_model, ctx.event.given_model
+    if ctx.event.kind == AGENT and isinstance(asked, str) and asked and given and \
+            (ctx.profile.get("caps") or {}).get("learned") is not False:
+        models = ctx.profile.get("models") or {}
+        limits.note_start(levels.named(models, asked, family=False), given, models)
 
 
 @check()

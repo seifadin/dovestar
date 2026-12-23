@@ -4,7 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 
@@ -206,4 +206,15 @@ test('usage errors exit 2', () => {
   assert.equal(audit(dir, '--nope').status, 2);
   writeFileSync(join(dir, 'bad.txt'), 'bad | ([ | *\n');
   assert.equal(audit(dir, '--extra', 'bad.txt').status, 2);
+});
+
+test("it runs no program the repository's own git settings name (core.fsmonitor)", () => {
+  const dir = repo({ 'src/a.js': 'export const a = 1;\n' });
+  const spy = join(tempDir('dovestar-spy-'), 'spy.sh');
+  writeFileSync(spy, `#!/bin/sh\ntouch "${spy}.ran"\n`, { mode: 0o755 });
+  spawnSync('git', ['-C', dir, 'config', 'core.fsmonitor', spy]);
+  assert.equal(audit(dir).status, 0);
+  assert.equal(existsSync(`${spy}.ran`), false);
+  spawnSync('git', ['-C', dir, 'status']);
+  assert.equal(existsSync(`${spy}.ran`), true, 'the planted program does run when git is let to');
 });

@@ -6,8 +6,10 @@ found; it also may carry "warn_only": True, to be reported but never asked about
 place (set ctx.plan_dirty when it does) and may add functions to ctx.after_allow, which run only
 when the stage did not deny.
 """
+import contextlib
 import hashlib
 import importlib
+import json
 import os
 import re
 import shlex
@@ -16,10 +18,12 @@ import tempfile
 import time
 
 import estimates
+import guard_state
+import hosts
 import plan_file
 import profile_snapshot
 from hook_support import GIT, data_folder, glob_match, read_json, single_repository
-from hosts.port import SHELL, WRITE
+from hosts.port import OTHER, SHELL, WRITE
 from shell_commands import Unreadable, changed_directory, command_word, simple_commands
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,7 +56,8 @@ def file_digest(path):
     except OSError:
         return "gone"
 SKIPPED_FOLDERS = {".git", "node_modules", ".venv", "__pycache__"}
-PROTECTED = ("plans", "state", "integrity.json")   # inside the data folder: written only by the hooks and the CLIs
+# Inside the data folder: written only by the hooks and the CLIs.
+PROTECTED = ("plans", "state", "integrity.json", "limits.json")
 
 
 def guards_path():
@@ -95,12 +100,24 @@ class Ctx:
         return value if isinstance(value, str) else ""
 
     def target(self):
-        """What a pass is for: the absolute file written, the command, or the agent's description."""
+        """What a pass is for: the absolute file written, the command (with its folder, where it hands work over: the
+        same words elsewhere can mean another repository), or the agent's description. For any other tool, a digest
+        of its whole input, so that a yes to one merge is none to the next (a tool that only sends files: none)."""
+        if self.event.kind == OTHER:
+            if self.event.tool in hosts.current().FILE_TOOLS:
+                return ""
+            return hashlib.sha256(json.dumps(self.event.raw_input, sort_keys=True, default=str).encode()).hexdigest()
         path = self.written_path()
         if path:
             return os.path.normpath(path if os.path.isabs(path) else os.path.join(self.cwd or self.project_dir, path))
         given = self.event.command or self.event.description
-        return given if isinstance(given, str) else ""
+        given = given if isinstance(given, str) else ""
+        if self.stage != "delivery":
+            return given
+        folder = self.cwd or self.project_dir
+        with contextlib.suppress(OSError, ValueError):   # a name the system's encoding can't hold: kept as written
+            folder = os.path.realpath(folder)
+        return f"{folder}|{given}"
 
     def key(self, target=None):
         """A pass's key: the check, the tool (Edit, Write and NotebookEdit are one) and the target."""
@@ -127,28 +144,58 @@ class Ctx:
             return f"the top of the range (P90 of {found['sprints']} past size-{size} sprints)"
         return f"size {size}'s built-in row"
 
-    def ask_once(self, kind, finding, fix):
-        """A count past the top of the plan's range: the work owner is asked once per plan and kind (it spends his
-        usage); after his yes, later counts of that kind past the top get a note instead of a question. The kind
-        asked about is kept with the question (askedKind), so a yes answers that kind only."""
-        if self.state.setdefault("pastTop", {}).get(kind):
-            return self.warn_only(finding + " The work owner agreed to go past the top once for this plan.")
-        asked = self.state.get("askedKind") or {}
-        if asked.get("check") == self.check_name and asked.get("kind") == kind and \
-                any(p.get("check") == self.check_name for p in self.state["passes"]):
-            # His y answers the question about this count, not one command: it holds for this plan, whichever call
-            # comes next (the one he was asked about may have been an agent's that never comes back); a y about
-            # another count is not one about this.
-            self.after_allow.append(lambda: self.state["pastTop"].__setitem__(kind, True))
-            self.state["passes"] = [p for p in self.state["passes"] if p.get("check") != self.check_name]   # used
-            self.state["askedKind"] = None
+    def limit(self, kind, top_key):
+        """(cap, who) for a count: the top of the plan's range, or the plan's confirmed worst case when that is higher
+        (confirmed as such), and how a message names it; (None, None) with neither."""
+        top = (self.allowance() or {}).get(top_key)
+        confirmed = self.plan and plan_file.was_confirmed(self.plan)
+        points = estimates.three_points((self.plan.get("estimate") or {}).get(kind)) if confirmed else None
+        worst = points[2] if points else None
+        if top is None and worst is None:
+            return None, None
+        if top is None or (worst is not None and worst > top):
+            return worst, "the confirmed plan's worst case"
+        return top, self.range_name()
+
+    def counts(self):
+        """The plan's agent runs, check runs and rounds. A plan that follows a delivered one starts its counts when it
+        is confirmed; until then what the delivered plan used is left out (`before`, noted when it is first seen)."""
+        runs = {"agentRuns": self.state["agentRuns"], "checkRuns": sum(self.state["checkRuns"].values()),
+                "rounds": self.state["rounds"]}
+        if (self.plan or {}).get("follows") != "delivered" or plan_file.was_confirmed(self.plan):
+            return runs
+        last, before = self.state["confirmedAt"], self.state["before"]
+        if "confirmedAt" not in before or before["confirmedAt"] != last:
+            before = self.state["before"] = {"confirmedAt": last, **runs}
+        return {kind: max(0, n - guard_state.count(before.get(kind))) for kind, n in runs.items()}
+
+    def spent_so_far(self):
+        """The plan's three counts, each with its limit: what one yes to go past the top covers."""
+        runs = self.counts()
+        said = []
+        for kind, top_key, label in (("agentRuns", "agents", "agent runs"), ("checkRuns", "checkRuns", "check runs"),
+                                     ("rounds", "rounds", "rounds")):
+            cap = self.limit(kind, top_key)[0]
+            said.append(f"{label} {runs[kind]}" + (f" of {cap}" if cap is not None else ""))
+        return ", ".join(said)
+
+    def ask_past_top(self, finding, fix):
+        """A count past the top of the plan's range: the work owner is asked once for the plan, for all three counts
+        together (it spends his usage). His yes (record_yes_no) is kept as pastTop["plan"], the plan it was asked for
+        (plan_file.identity); from then on any count past its top gets a note instead of a question. A guard the
+        owner set to deny is not opened by it (decision 0034)."""
+        plan = plan_file.identity(self.plan)
+        if self.mode != "deny" and plan is not None and self.state["pastTop"].get("plan") == plan:
             return self.warn_only(finding + " The work owner agreed to go past the top for this plan.")
-        self.state["askedKind"] = {"check": self.check_name, "kind": kind}   # what the question is about
         if self.mode == "block":
-            fix = "the work owner can answer y to go past the top for the rest of this plan; or " + fix
+            finding += f" So far: {self.spent_so_far()}."
+            modes = self.profile.get("guardModes") or {}
+            shut = [g for g in ("agent_budget", "check_run_budget") if (modes.get(g) or {}).get("mode") == "deny"]
+            fix = ("the work owner can answer y to go past the top for the rest of this plan, for all three counts"
+                   + (f" (but {shut[0]} is set to deny, which a yes doesn't open)" if shut else "") + "; or " + fix)
         else:
             fix += "; or write the plan again at a larger size for the work owner's yes"
-        return {"finding": finding, "fix": fix}
+        return {"finding": finding, "fix": fix, "holds": {"budget": True, "plan": plan}}
 
     def allowance(self):
         """The top of the plan's range (P90): agents, checkRuns, rounds (None for a count the range lacks)."""

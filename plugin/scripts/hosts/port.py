@@ -5,10 +5,17 @@ An adapter is a module with these names:
   judges_call(entry)         whether a stage (its entry in stages.json) judges a tool call
   reply(entry, denial, text) a Reply: how this host is told to stop the call, or what to add to the conversation
   turns(path)                [(context tokens, model ID)] of the main session's responses in a transcript, or None
+  usage(path, since, agent)  [{model, at, input, output, cacheRead, cacheWrite}] of the model responses in a transcript
+                             from a time on (seconds since the epoch; 0: all of them), or None; agent: the
+                             transcript is a subagent's own
+  policy()                   {models, denied, effort}: the models an administrator allows and denies (None: no list) and
+                             the highest effort allowed (None: no cap), as far as the host's own files say
+  forced_effort()            the effort the host gives every agent whatever a call asks, or None
   version()                  the host program's version, or None when it can't be read
   SHELL_TOOLS                the names of its tools that run a shell command
   MAIN_SHELL                 the one of them a project's own delivery tools never name
   HANDOVER_TOOLS             patterns for the names of its tools that hand work over
+  FILE_TOOLS                 the names of those that only send files to the work owner
   keeps_record(tool, given)  whether a call only keeps a record beside the work, so it hands nothing over
 
 An Event is read lazily: a field is looked up when a check asks for it, so a malformed one fails that check
@@ -36,6 +43,9 @@ class Event(abc.ABC):
     source = None                     # how the session started
     transcript = scratchpad = None    # the session's record and its scratch folder
     agent_role = None                 # the role the host names for the subagent, with its plugin prefix
+    model = effort = None             # what the session (or the subagent that makes the call) really runs on
+    agent_transcript = None           # a stopped subagent's own record
+    limited = False                   # whether the turn ended because the plan's usage limit was reached
 
     # ----- the tool call
     tool = kind = call_id = None
@@ -76,6 +86,11 @@ class Event(abc.ABC):
     def started_model(self):
         """The model the call starts an agent on."""
 
+    @property
+    @abc.abstractmethod
+    def started_effort(self):
+        """The effort the call starts an agent at."""
+
     # ----- what the call gave back
     @property
     @abc.abstractmethod
@@ -91,6 +106,11 @@ class Event(abc.ABC):
     @abc.abstractmethod
     def started_agent_id(self):
         """The id of the agent the call started."""
+
+    @property
+    @abc.abstractmethod
+    def given_model(self):
+        """The model the host really started the agent on, or None."""
 
     @property
     @abc.abstractmethod

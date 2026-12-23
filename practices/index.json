@@ -370,6 +370,26 @@
         "check": "model_fits_work",
         "stage": "shell",
         "mode": "warn"
+      },
+      {
+        "check": "team_fits_budget",
+        "stage": "shell",
+        "mode": "warn"
+      },
+      {
+        "check": "record_level_given",
+        "stage": "after-check",
+        "mode": "warn"
+      },
+      {
+        "check": "record_agent_usage",
+        "stage": "agent-stop",
+        "mode": "warn"
+      },
+      {
+        "check": "record_usage_limit",
+        "stage": "turn-failed",
+        "mode": "warn"
       }
     ]
   },

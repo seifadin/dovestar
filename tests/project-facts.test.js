@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SCRIPTS } from './guard-helpers.js';
@@ -172,4 +172,19 @@ test('detect: pytest-testmon declared narrows pytest on a change; Bazel with tes
   assert.deepEqual(noTests.fullCommands, [], 'no test rule: bazel test would exit 4, so nothing is added');
   const checked = run('project_facts.py', project({ 'MODULE.bazel': '', 'src/BUILD.bazel': 'go_test(name = "t")\n', 'package.json': JSON.stringify({ scripts: { check: 'make all' } }) }));
   assert.deepEqual(checked.fullCommands, ['npm run check'], 'a root check script is the whole set');
+});
+
+test('reading a repository runs no program its own git settings name (core.fsmonitor)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dovestar-fsmonitor-'));
+  try {
+    const git = (...args) => assert.equal(spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).status, 0);
+    git('init', '-q');
+    writeFileSync(join(dir, 'spy.sh'), `#!/bin/sh\ntouch "${dir}/ran"\n`, { mode: 0o755 });
+    git('config', 'core.fsmonitor', join(dir, 'spy.sh'));
+    const read = (...extra) => spawnSync('python3', ['-B', '-c', `import subprocess\nfrom hook_support import GIT\nsubprocess.run([*GIT, *${JSON.stringify(extra)}, "-C", ${JSON.stringify(dir)}, "status", "--porcelain"], check=True, capture_output=True)`], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: join(import.meta.dirname, '..', 'plugin', 'scripts') } });
+    assert.equal(read().status, 0);
+    assert.equal(existsSync(join(dir, 'ran')), false);
+    read('-c', `core.fsmonitor=${join(dir, 'spy.sh')}`);
+    assert.equal(existsSync(join(dir, 'ran')), true, 'the planted program does run when git is let to');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

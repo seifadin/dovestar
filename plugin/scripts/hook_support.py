@@ -23,7 +23,8 @@ except ImportError:   # Windows: no file locks here, and hooks rarely run side b
 LOG_LIMIT = 64 * 1024
 SEPARATOR = "\n=== "
 NAME_LIMIT, NAME_KEPT = 100, 80   # file names have a length limit; long chat ids keep a digest
-GIT = ["git", "-c", "core.quotePath=false"]   # git as every script calls it: names are not \-escaped
+# git as every script calls it: names are not \-escaped, and a repository's own setting can't have a read run a program
+GIT = ["git", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false"]
 
 
 def now():

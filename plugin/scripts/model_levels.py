@@ -27,12 +27,14 @@ import os
 import re
 import sys
 
+from levels import EFFORTS, ORDER
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 VENDORS_FILE = os.path.join(HERE, "vendors.json")
 
 # The levels a reader may answer, strongest first; "other" is a model for a special task, "unlisted" one the
 # pages don't mention.
-LEVELS = ("top", "middle", "entry", "lite")
+LEVELS = ORDER[::-1]
 DATE_PARTS_AFTER_YEAR, MONTHS = 2, 12   # a year's month and day; a month is 1 to 12
 # A model ID as vendors write them; anything else (a line break, a table bar) could forge a row.
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
@@ -127,16 +129,20 @@ def prompt(vendor, ids=(), table=None):
 
 def price_prompt(vendor, ids, table=None):
     known = (table or vendors())[vendor]
-    url, docs = known["pricing"], " and ".join(known.get("docs") or [])
+    url, docs = known["pricing"], " and ".join([*(known.get("docs") or []), *([known["effort"]] if known.get("effort")
+                                                                               else [])])
     return (
         f"Read only these pages: {url}" + (f" and {docs}" if docs else "") + " . For each model ID below give, from "
         f"{url}, its standard price in US dollars per 1 million tokens: input, output (including thinking), cache "
         "read (a cache hit) and cache write (the shortest cache lifetime the page lists); and, from the models "
         "page, its context window in tokens. If a page gives no value for a model ID, use null for it. If a "
-        "price changes with the prompt's length, give the price for the shortest prompts.\n"
+        "price changes with the prompt's length, give the price for the shortest prompts, and in long_prompt the "
+        "length in tokens past which it changes with the prices past it (null when it doesn't change). default_effort: "
+        "the reasoning effort the model runs at when none is set, if a page says it, else null.\n"
         f"Model IDs: {', '.join(ids)}\n"
         'Answer only JSON, no other text: [{"id":"","input":0,"output":0,"cache_read":0,"cache_write":0,'
-        '"context_window":0}]'
+        '"context_window":0,"default_effort":null,"long_prompt":{"above":0,"input":0,"output":0,"cache_read":0,'
+        '"cache_write":0}}]'
     )
 
 
@@ -216,6 +222,23 @@ def read_prices(text):
         window = number(r.get("context_window"))
         out[model_id] = (i, o, number(r.get("cache_read")), number(r.get("cache_write")),
                          int(window) if window else None)
+    return out
+
+
+def read_extras(text):
+    """A price reply → {id: (default effort or "", long-prompt cell or "")}: the cell is "<tokens>: in / out, cache
+    read / write", and only when every number of it is there."""
+    out = {}
+    for r in json_array(text) or []:
+        if not isinstance(r, dict) or not isinstance(r.get("id"), str):
+            continue
+        effort, long = str(r.get("default_effort") or "").lower(), r.get("long_prompt")
+        values = [number(long.get(k)) for k in ("above", "input", "output", "cache_read", "cache_write")] \
+            if isinstance(long, dict) else [None]
+        cell = ""
+        if None not in values and values[0]:
+            cell = "{:d}: {:g} / {:g}, {:g} / {:g}".format(int(values[0]), *values[1:])
+        out[r["id"].strip()] = (effort if effort in EFFORTS else "", cell)
     return out
 
 
@@ -302,11 +325,13 @@ def table(answer_a, answer_b, prices=None, kept=GENERATIONS_KEPT, read_on=""):
     a, b = read_answer(answer_a["answer"]), read_answer(answer_b["answer"])
     merged = {i: merge(a.get(i), b.get(i)) for i in {*a, *b}}
     rows, open_ones = classify(merged, kept)
-    price = read_prices(prices["answer"]) if isinstance(prices, dict) and isinstance(prices.get("answer"), str) else {}
+    reply = prices["answer"] if isinstance(prices, dict) and isinstance(prices.get("answer"), str) else ""
+    price, extras = read_prices(reply), read_extras(reply)
     read_on = re.sub(r"[^0-9A-Za-z: .-]", "", str(read_on))
     header = ("| Level | Model | Price in / out (USD per 1M tokens) | Cache read / write (USD per 1M tokens) | "
-              "Context window (tokens) | Quote | Read |")
-    lines = [header, "|---|---|---|---|---|---|---|"]
+              "Context window (tokens) | Default effort | "
+              "Past a prompt length (tokens: in / out, cache read / write) | Quote | Read |")
+    lines = [header, "|---|---|---|---|---|---|---|---|---|"]
     for level, model_id in rows:
         p = price.get(model_id)
         cost = f"{p[0]:g} / {p[1]:g}" if p else "not found"
@@ -314,9 +339,10 @@ def table(answer_a, answer_b, prices=None, kept=GENERATIONS_KEPT, read_on=""):
         window = f"{p[4]}" if p and p[4] else "not found"
         quote = " ".join((merged[model_id]["quotes"] or [""])[0].split())
         quote = link_urls(quote.replace("\\", "\\\\").replace("|", "\\|"))
-        lines.append(f"| {level} | {model_id} | {cost} | {cache} | {window} | {quote} | {read_on} |")
+        lines.append(f"| {level} | {model_id} | {cost} | {cache} | {window} | "
+                     f"{' | '.join(extras.get(model_id, ('', '')))} | {quote} | {read_on} |")
     for model_id in open_ones:
-        lines.append(f"| {merged[model_id]['level']}? | {model_id} | — | — | — | the work owner decides | {read_on} |")
+        lines.append(f"| {merged[model_id]['level']}? | {model_id} | {'— | ' * 5}the work owner decides | {read_on} |")
     return "\n".join(lines)
 
 

@@ -46,7 +46,7 @@ git rev-parse --git-dir >/dev/null 2>&1 || { echo "audit.sh: not inside a git re
 git rev-parse --verify --quiet "${base}" >/dev/null || { echo "audit.sh: unknown base '${base}'" >&2; exit 2; }
 top=$(git rev-parse --show-toplevel) || exit 2
 cd "${top}" || exit 2   # every path is relative to the repository root
-g() { git -c core.quotePath=false "$@"; }        # file names as they are, not \-escaped
+g() { git -c core.quotePath=false -c core.fsmonitor=false "$@"; }   # names not \-escaped; no program run to read
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "${tmp}"' EXIT
 

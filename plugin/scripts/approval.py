@@ -163,7 +163,6 @@ def confirm(ctx, prompt_id, open_lines=(), ahead_from=None):
                                "approvedPaths": list(ahead_from["paths"])}
     if plan.pop("follows", None):   # new work, not a rewrite of work in hand: its own counts, once
         guard_state.start_plan_counts(state)
-    state["pastTop"] = {}   # a yes to go past the top was for the plan as it was; a confirmed rewrite starts again
     state["confirmedAt"] = now()
     state["startedAt"] = state.get("startedAt") or state["confirmedAt"]   # the sprint's first yes
     entries = [] if ahead_from else _granted(plan, state["confirmedAt"], open_lines)

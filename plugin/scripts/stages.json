@@ -7,5 +7,6 @@
  {"name":"after-check","event":"PostToolUse","matcher":"Bash|Agent|Task","failClosed":false,"canBlock":false},
  {"name":"agent-stop","event":"SubagentStop","matcher":null,"failClosed":false,"canBlock":false},
  {"name":"delivery","event":"PreToolUse","matcher":"*","failClosed":false,"canBlock":true},
- {"name":"compaction","event":"PreCompact","matcher":"manual|auto","failClosed":false,"canBlock":false}
+ {"name":"compaction","event":"PreCompact","matcher":"manual|auto","failClosed":false,"canBlock":false},
+ {"name":"turn-failed","event":"StopFailure","matcher":"rate_limit","failClosed":false,"canBlock":false}
 ]}

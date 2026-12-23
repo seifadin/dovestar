@@ -35,6 +35,20 @@
    "profileSection": "Caps"
   },
   {
+   "key": "roleEfforts",
+   "label": "Effort of each role",
+   "default": "`high` for an agent that checks high-risk parts, else its model's default",
+   "value": null,
+   "profileSection": "Caps"
+  },
+  {
+   "key": "budget",
+   "label": "Budget, and the levels and effort allowed",
+   "default": "read from the host and from use (`limits.py`); none until enough was seen",
+   "value": null,
+   "profileSection": "Caps"
+  },
+  {
    "key": "models",
    "label": "Models for each level",
    "default": "built in (models.json, read from the vendor's pages and refreshed with each release)",
@@ -365,6 +379,9 @@
   "housekeeping_in_plan",
   "repeat_run_reused"
  ],
+ "learnedLimits": {
+  "windowHours": 5
+ },
  "referenceClass": {
   "minimum": 5,
   "top": 0.9

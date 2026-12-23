@@ -24,7 +24,7 @@ Show the trailer line to the user before it goes into the commit message.
 
 ## Guard modes
 
-For each guard the overrides file's Guard modes section puts in warn for some sprints (a project with no such line needs nothing here: its guards warn, and only the hand-over gate asks), count a sprint off its warn period (`<N> sprints left`). When a guard has none left, ask the user whether to switch it to block, or to give it more sprints, one guard at a time (ladder, Guards). Record each answer in that section after their yes.
+For each guard the overrides file's Guard modes section puts in warn for some sprints (a project with no such line needs nothing here: its guards warn, and only the hand-over gate and the plan's budget ask), count a sprint off its warn period (`<N> sprints left`). When a guard has none left, ask the user whether to switch it to block, or to give it more sprints, one guard at a time (ladder, Guards). Record each answer in that section after their yes.
 
 ## Tune
 

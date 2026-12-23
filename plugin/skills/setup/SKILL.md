@@ -64,7 +64,7 @@ The sections the file can hold (each optional):
 <only when the host runs another vendor's models, or the pages say otherwise than the built-in levels: the rows `model_levels.py table` printed (references/model-levels.md); or "none" for no levels at all>
 
 ## Caps
-<changes from the ladder's Defaults (its Caps rows)>
+<changes from the ladder's Defaults (its Caps rows), one "- Setting: value" line each, as the `settings` skill's Advanced settings lists them>
 ```
 
 ## Readiness check

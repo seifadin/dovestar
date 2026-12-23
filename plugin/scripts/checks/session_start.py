@@ -203,7 +203,12 @@ def profile_health(ctx):
     origin = profile.get("from") if profile else None
     if not profile or (origin and "file" not in origin.values()):
         return None   # no overrides file: the built-in and detected values are no profile to correct
-    found = []
+    unread = (profile.get("caps") or {}).get("unread") or []
+    found = [f"the Caps line {line!r} is none of the settings skill's Advanced settings" for line in unread]
+    if origin and all(key in ("caps", "models") for key, layer in origin.items() if layer == "file"):
+        # only a few settings of the owner's: not a profile that should list its checks and modes
+        return {"finding": "the overrides file has problems: " + "; ".join(found) + ".",
+                "fix": "correct them in the file"} if found else None
     if not profile.get("commandsByPath") and not profile.get("fullCommands"):
         found.append("it lists no checks")
     for section in ("deliveryTools", "deliveryCommands"):

@@ -6,7 +6,9 @@ import os
 import re
 import subprocess
 import tempfile
+from collections import Counter
 
+import hosts
 import plan_file
 from hook_support import GIT, base_role, glob_match, record_error
 from open_points import open_points, path_for
@@ -40,6 +42,30 @@ def end_plan(ctx):
         ctx.plan_dirty = True
 
 
+def handover_agreed(ctx, still_open):
+    """Whether the work owner's yes covers this call: given since his last message, for the same plan, with every
+    point that is open now already open then, to a tool that sends files. A yes that no longer holds for the plan or
+    the points is dropped; one given while the list couldn't be read (points None) holds only for such a list. (Any
+    other call is agreed to on its own, once, by the engine's pass.)"""
+    plan = plan_file.identity(ctx.plan)
+
+    def holds(given):
+        points = given.get("points")
+        if given.get("plan") != plan or (points is None) != (still_open is None):
+            return False
+        return still_open is None or not Counter(still_open) - Counter(points)
+
+    ctx.state["passes"] = [p for p in ctx.state["passes"] if p.get("check") != "done_gate" or holds(p)]
+    return any(p.get("check") == "done_gate" and p.get("tool") and p["tool"] == file_tool(ctx)
+               for p in ctx.state["passes"])
+
+
+def file_tool(ctx):
+    """The tool a yes covers for the rest of the hand-over: one that only sends files to the work owner. None for any
+    other, such as a command, a merge or a deletion: the next call may do something else, and may not be undone."""
+    return ctx.event.tool if ctx.event.tool in hosts.current().FILE_TOOLS else None
+
+
 @check(fail_closed=True)
 def done_gate(ctx):
     what = ctx.handover()
@@ -49,14 +75,20 @@ def done_gate(ctx):
     try:
         still_open = open_points(ctx.session)
     except OSError as error:
+        handover_agreed(ctx, None)   # a yes to a list that could be read is no yes to one that can't
         return {"finding": f"{what} hands work over, but the open-points list {path_for(ctx.session)} can't be read "
-                           f"({error.__class__.__name__}).", "fix": "fix or remove the list first"}
-    if not still_open:
+                           f"({error.__class__.__name__}).", "fix": "fix or remove the list first",
+                "holds": {"points": None, "plan": plan_file.identity(ctx.plan)},
+                "covers": f"the next {what} call, whichever files it sends" if file_tool(ctx) else None}
+    if not still_open or handover_agreed(ctx, still_open):
         return None
     shown = "; ".join(still_open[:SHOWN_POINTS]) + ("; ..." if len(still_open) > SHOWN_POINTS else "")
     return {"finding": f"{what} hands work over, but {len(still_open)} point(s) are still open in "
                        f"{path_for(ctx.session)}: {shown}.",
-            "fix": "settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first"}
+            "fix": "settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first",
+            "holds": {"tool": file_tool(ctx), "points": still_open, "plan": plan_file.identity(ctx.plan)},
+            "covers": f"every {what} call for this plan until your next message, unless another point is opened"
+                      if file_tool(ctx) else None}
 
 
 @check()

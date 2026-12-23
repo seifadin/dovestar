@@ -1,9 +1,13 @@
 """The Claude Code adapter: its hook input, tool names, replies, transcript and version, read into the host
 port (port.py). Field and tool names are Claude Code's own (its hooks reference and tools reference); the
 wiring of its events to Dovestar's stages is hooks/hooks.json, described by stages.json."""
+import functools
+import glob
 import json
 import os
 import subprocess
+import sys
+from datetime import datetime
 
 from hosts import port
 
@@ -25,6 +29,14 @@ HANDOVER_TOOLS = [
     r"mcp__.*Claude_Docs__(batch|update|create|delete)",
     r"mcp__.*github__(?!(?:get|list|search)_)(?!.*_read$).+",
 ]
+FILE_TOOLS = ("SendUserFile",)   # those of them that only send files to the user
+# Where an administrator's settings file is, by system (Claude Code's managed settings page). A policy delivered another
+# way (from claude.ai, a device profile, the registry) is in none of these, so it is not seen.
+POLICY_FOLDERS = {"darwin": "/Library/Application Support/ClaudeCode", "win32": r"C:\Program Files\ClaudeCode"}
+POLICY_FOLDER = "/etc/claude-code"
+EFFORT_VARIABLE = "CLAUDE_CODE_EFFORT_LEVEL"   # comes before the effort any call or agent file gives
+MOST_TOKENS = 10**12   # no response comes near it; a larger number is damage, and counts as none
+EFFORT_UNSET = ("", "auto", "unset")
 PROJECT_WRITES = {"project_write", "project_delete"}
 
 
@@ -45,6 +57,11 @@ class ClaudeEvent(port.Event):
         self.prompt, self.prompt_id = text_or_none(data.get("prompt")), data.get("prompt_id")
         self.source, self.transcript = data.get("source"), data.get("transcript_path")
         self.scratchpad = data.get("scratchpad_dir")
+        self.model = text_or_none(data.get("model"))
+        effort = data.get("effort")
+        self.effort = text_or_none(effort.get("level")) if isinstance(effort, dict) else None
+        self.agent_transcript = text_or_none(data.get("agent_transcript_path"))
+        self.limited = data.get("error") == "rate_limit"
 
     @staticmethod
     def kind_of(tool):
@@ -90,6 +107,10 @@ class ClaudeEvent(port.Event):
         return self.input.get("model")
 
     @property
+    def started_effort(self):
+        return self.input.get("effort")
+
+    @property
     def response(self):
         return self.data.get("tool_response")
 
@@ -115,6 +136,11 @@ class ClaudeEvent(port.Event):
     @property
     def started_agent_id(self):
         return self.response.get("agentId") if isinstance(self.response, dict) else None
+
+    @property
+    def given_model(self):
+        """The Agent tool's result names it, for a background start too (hooks reference, PostToolUse)."""
+        return text_or_none(self.response.get("resolvedModel")) if isinstance(self.response, dict) else None
 
     @property
     def output(self):
@@ -156,47 +182,120 @@ def keeps_record(tool, given):
     return not any(w in str(given).lower() for w in PROJECT_WRITES)
 
 
+TOKENS = {"input": "input_tokens", "cacheRead": "cache_read_input_tokens",
+          "cacheWrite": "cache_creation_input_tokens", "output": "output_tokens"}
+
+
 def context_of(usage):
     """The tokens a turn's request carried in all: new input, cache reads and cache writes."""
-    keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    keys = (TOKENS["input"], TOKENS["cacheRead"], TOKENS["cacheWrite"])
     values = [usage.get(k) for k in keys]
     if not any(isinstance(v, int) and not isinstance(v, bool) for v in values):
         return None
     return sum(v for v in values if isinstance(v, int) and not isinstance(v, bool) and v > 0)
 
 
-def turns(path):
-    """[(context tokens, model ID)] of the main session's model responses in a transcript (JSON lines), or None when
-    the file can't be read. A response written as several lines (one per content block, the same message id) counts
-    once, at its last line; subagents' lines (isSidechain) are left out."""
-    if not isinstance(path, str) or not path or not os.path.isfile(path):
+def responses(path, sidechains):
+    """[(entry, message)] of the model responses in a transcript (JSON lines), or None when the file can't be read. A
+    response written as several lines (one per content block, the same message id) counts once, at its last line;
+    subagents' lines (isSidechain) are left out unless sidechains."""
+    if not isinstance(path, str) or not os.path.isfile(os.path.expanduser(path)):
         return None
+    path = os.path.expanduser(path)
+    try:
+        now = os.stat(path)
+    except OSError:
+        return None
+    return read_responses(path, sidechains, (now.st_mtime_ns, now.st_size))
+
+
+@functools.lru_cache(maxsize=2)   # several checks of one hook ask for the same transcript, which may be long
+def read_responses(path, sidechains, _stamp):
     seen, ids = [], {}
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
                     entry = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
-                if not isinstance(entry, dict) or entry.get("type") != "assistant" or entry.get("isSidechain"):
+                if not isinstance(entry, dict) or entry.get("type") != "assistant" or \
+                        (entry.get("isSidechain") and not sidechains):
                     continue
                 message = entry.get("message")
-                usage = message.get("usage") if isinstance(message, dict) else None
-                size = context_of(usage) if isinstance(usage, dict) else None
-                if not size:
+                if not isinstance(message, dict) or not isinstance(message.get("usage"), dict) or \
+                        not context_of(message["usage"]):
                     continue
-                model = text_or_none(message.get("model")) or ""
                 given = text_or_none(message.get("id"))
                 if given in ids:   # the same request written again (another content block): keep its last line
-                    seen[ids[given]] = (size, model)
+                    seen[ids[given]] = (entry, message)
                     continue
                 if given:
                     ids[given] = len(seen)
-                seen.append((size, model))
+                seen.append((entry, message))
     except OSError:
         return None
     return seen
+
+
+def turns(path):
+    """[(context tokens, model ID)] of the main session's model responses in a transcript, or None when the file can't
+    be read."""
+    seen = responses(path, sidechains=False)
+    return None if seen is None else [(context_of(m["usage"]), text_or_none(m.get("model")) or "") for _, m in seen]
+
+
+def when(entry):
+    """A transcript line's time in seconds since the epoch, or None when it has none that can be read."""
+    try:
+        return datetime.fromisoformat(str(entry.get("timestamp")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def usage(path, since=0, agent=False):
+    """What each model response in a transcript used, from a time on (a line whose time can't be read is then left
+    out). A subagent keeps its own transcript, every line of it a sidechain's; the main one's leaves them out."""
+    seen = responses(path, sidechains=agent)
+    if seen is None:
+        return None
+    found = []
+    for entry, message in seen:
+        if since and (when(entry) or 0) < since:
+            continue
+        given = message["usage"]
+        found.append({"model": text_or_none(message.get("model")) or "", "at": when(entry),
+                      **{name: given[key] if isinstance(given.get(key), int) and not isinstance(given.get(key), bool)
+                         and 0 < given[key] < MOST_TOKENS else 0 for name, key in TOKENS.items()}})
+    return found
+
+
+def policy(folder=None):
+    """What an administrator's settings files allow: managed-settings.json, then each file of managed-settings.d by
+    name, lists joined and a later single value over an earlier one, as Claude Code combines them. A file that can't be
+    read says nothing here (Claude Code itself refuses to start on a broken one), nor does a highest effort set for one
+    model alone (modelSettings)."""
+    folder = folder or POLICY_FOLDERS.get(sys.platform, POLICY_FOLDER)
+    merged = {}
+    for path in [os.path.join(folder, "managed-settings.json"),
+                 *sorted(glob.glob(os.path.join(glob.escape(folder), "managed-settings.d", "*.json")))]:
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                given = json.load(f)
+        except (OSError, ValueError, RecursionError):
+            continue
+        for key in ("availableModels", "deniedModels") if isinstance(given, dict) else ():
+            if isinstance(given.get(key), list):
+                merged[key] = [*merged.get(key, []), *(v for v in given[key] if isinstance(v, str))]
+        if isinstance(given, dict) and isinstance(given.get("maxEffortLevel"), str):
+            merged["maxEffortLevel"] = given["maxEffortLevel"]
+    return {"models": merged.get("availableModels"), "denied": merged.get("deniedModels"),
+            "effort": merged.get("maxEffortLevel")}
+
+
+def forced_effort():
+    value = os.environ.get(EFFORT_VARIABLE, "").strip().lower()
+    return None if value in EFFORT_UNSET else value
 
 
 def version():

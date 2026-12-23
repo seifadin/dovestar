@@ -17,6 +17,10 @@
 - **Enforced by:** record_passing_code (after-check, warn)
 - **Enforced by:** hook_time_share (after-check, warn)
 - **Enforced by:** model_fits_work (shell, warn)
+- **Enforced by:** team_fits_budget (shell, warn)
+- **Enforced by:** record_level_given (after-check, warn)
+- **Enforced by:** record_agent_usage (agent-stop, warn)
+- **Enforced by:** record_usage_limit (turn-failed, warn)
 
 ## Practice
 
@@ -38,4 +42,4 @@ Checking everything at the depth of its riskiest part, and repeating whole round
 
 ## How to check
 
-The plan names each part's risk level and its checks, and the reviewer confirms each level; the checks run match it; after fixes, the re-checks cover the fixed parts and the findings they answer, and a new full round is explained. Checks keep the agents, check runs and rounds within the plan's allowance, stop the same check running again on unchanged code, hold each agent to its level, keep the full set for delivery, and flag when the hooks' own time grows past its share. Which level a part belongs to, and how narrow a re-check's brief is, stay judgment.
+The plan names each part's risk level and its checks, and the reviewer confirms each level; the checks run match it; after fixes, the re-checks cover the fixed parts and the findings they answer, and a new full round is explained. Checks keep the agents, check runs and rounds within the plan's allowance, stop the same check running again on unchanged code, hold each agent to its level and effort, keep the full set for delivery, flag when the hooks' own time grows past its share, and note a plan whose team goes past the budget learned from past use. Which level a part belongs to, and how narrow a re-check's brief is, stay judgment.

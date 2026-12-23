@@ -9,9 +9,11 @@ import approval
 import context_cost
 import estimates
 import levels
+import limits
 import plan_file
 import powershell
 import release_guard as judge_module
+import team_sizing
 from data_guard import REDIRECT, DataGuard
 from hook_support import base_role, data_folder
 from hosts.port import POWERSHELL
@@ -320,21 +322,6 @@ def one_check(matched):
     return next((c for _, c in matched if "{file}" in c), None)
 
 
-def limit(ctx, kind, top_key):
-    """(cap, who) for a count: the top of the plan's range, or the plan's confirmed worst case when that is higher
-    (confirmed as such), and how the message names it; (None, None) with neither."""
-    row = ctx.allowance() or {}
-    top = row.get(top_key)
-    confirmed = ctx.plan and plan_file.was_confirmed(ctx.plan)
-    points = estimates.three_points((ctx.plan.get("estimate") or {}).get(kind)) if confirmed else None
-    worst = points[2] if points else None
-    if top is None and worst is None:
-        return None, None
-    if top is None or (worst is not None and worst > top):
-        return worst, "the confirmed plan's worst case"
-    return top, ctx.range_name()
-
-
 def past_estimate(ctx, kind, value):
     """The plan's own likely estimate for a count, when the value goes past it (a note, inside the range)."""
     points = estimates.three_points((ctx.plan.get("estimate") or {}).get(kind)) if ctx.plan else None
@@ -344,14 +331,15 @@ def past_estimate(ctx, kind, value):
 def against_top(ctx, total):
     """(past the top, notes) for this many check runs and the rounds run so far."""
     over, notes = [], []
-    cap, who = limit(ctx, "checkRuns", "checkRuns")
+    cap, who = ctx.limit("checkRuns", "checkRuns")
     if cap is not None and total > cap:
-        over.append(("checkRuns", f"this would be check run {total}; {who} is {cap}"))
+        over.append(f"this would be check run {total}; {who} is {cap}")
     elif past_estimate(ctx, "checkRuns", total) is not None:
         notes.append(f"check run {total} goes past the plan's estimate of {past_estimate(ctx, 'checkRuns', total)}")
-    cap, who = limit(ctx, "rounds", "rounds")
-    if cap is not None and ctx.state["rounds"] > cap:
-        over.append(("rounds", f"{ctx.state['rounds']} re-check rounds have run; {who} is {cap}"))
+    cap, who = ctx.limit("rounds", "rounds")
+    rounds = ctx.counts()["rounds"]
+    if cap is not None and rounds > cap:
+        over.append(f"{rounds} re-check rounds have run; {who} is {cap}")
     return over, notes
 
 
@@ -378,14 +366,10 @@ def check_run_budget(ctx):
         ctx.after_allow.append(lambda k=key: count_run(ctx, k, role))
     if role:
         return None
-    over, notes = against_top(ctx, sum(ctx.state["checkRuns"].values()) + len(keys))
+    over, notes = against_top(ctx, ctx.counts()["checkRuns"] + len(keys))
     fix = "run only the commands the selector prints for the files that changed"
-    agreed = ctx.state.setdefault("pastTop", {})
-    for kind, finding in over:   # each count asked on its own: a yes for check runs is not one for rounds
-        if not agreed.get(kind):
-            return ctx.ask_once(kind, finding + ".", fix)
     if over:
-        return ctx.ask_once(over[0][0], "; ".join(f for _, f in over) + ".", fix)   # all agreed: a note
+        return ctx.ask_past_top("; ".join(over) + ".", fix)
     return ctx.warn_only("; ".join(notes) + ".") if notes else None
 
 
@@ -874,16 +858,17 @@ def level_needed(plan):
 @check()
 def model_fits_work(ctx):
     """Before new work starts, whether the main session's model fits it (decision 0024): a note when it runs a level
-    above what the plan calls for, or below it. The model comes from the session's transcript, else from the plan's
-    own mainModel. Nothing is said when either can't be told: the note is only worth showing when it is right."""
+    above what the plan calls for, or below it. The model comes from the hook's own field, else from the session's
+    transcript, never from what the plan says; its effort from the hook. Nothing is said when either can't be told:
+    the note is only worth showing when it is right."""
     found = new_work(ctx)
     plan = found[0] if found else None
     if not plan or plan.get("size") not in plan_file.SIZES:
         return None
     measured = context_cost.measure(ctx.event.transcript)
-    model = (measured or {}).get("model") or plan.get("mainModel")
+    model = ctx.event.model or (measured or {}).get("model")
     models = ctx.profile.get("models") or {}
-    running, needed = levels.row_of(models, model)[0], level_needed(plan)
+    running, needed = levels.level_of(models, model, ctx.event.effort), level_needed(plan)
     if running not in levels.ORDER or running == needed:   # unknown, or a level of the project's own naming
         return None
     named = (models.get(needed) or {}).get("model", needed)
@@ -900,6 +885,22 @@ def model_fits_work(ctx):
                              "whole conversation without the cache)")
     return ctx.warn_only(f"the session runs {model} ({running}); this work ({why}) calls for {needed} ({named}).",
                          f"start the work in a chat on {named}, before it begins")
+
+
+@check()
+def team_fits_budget(ctx):
+    """When a new plan is written, whether its team stays within the budget (what the project's Caps set, and what is
+    left of the usage window as learned from past limits: limits.py) and uses only levels that are allowed and offered.
+    Nothing is said of a measure while either side of it is unknown."""
+    found = new_work(ctx)
+    plan = found[0] if found else None
+    if not plan or not isinstance(plan.get("team"), list):
+        return None
+    said = team_sizing.judge(plan, ctx.profile, limits.known(ctx.profile, ctx.defaults, ctx.event.transcript))
+    if not said["problems"]:
+        return None
+    return ctx.warn_only(f"the plan's team doesn't fit: {'; '.join(said['problems'])}.",
+                         f"{said['advice']}; the work owner decides")
 
 
 def prefetch(ctx):

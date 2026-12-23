@@ -1,5 +1,7 @@
 """Checks of the agent-stop stage: when a subagent stops (SubagentStop)."""
 import guard_state
+import hosts
+import limits
 from hook_support import base_role
 
 from checks import check
@@ -17,3 +19,24 @@ def record_review_done(ctx):
         return None
     guard_state.note_finished(ctx.state, role, ctx.defaults)
     return None
+
+
+def learns(ctx):
+    """Whether this stop is one to learn from: the host names the agent's transcript, and learning is not off."""
+    return bool(ctx.event.agent_transcript) and (ctx.profile.get("caps") or {}).get("learned") is not False
+
+
+def prefetch(ctx):
+    """Before the lock: the agent's transcript, which may be long."""
+    if learns(ctx):
+        ctx.cache["agentUsage"] = hosts.current().usage(ctx.event.agent_transcript, 0, True)
+
+
+@check()
+def record_agent_usage(ctx):
+    """What the subagent that stops used, from its own transcript: the tokens and list price of a run of its level
+    (decision 0033)."""
+    if learns(ctx) and ctx.cache.get("agentUsage"):
+        role = base_role(ctx.event.agent_role or (ctx.state["agents"].get(ctx.agent_id) or {}).get("role"))
+        limits.note_run(ctx.agent_id, ctx.cache["agentUsage"], ctx.profile.get("models") or {},
+                        {"role": role, "effort": ctx.event.effort}, ctx.defaults)

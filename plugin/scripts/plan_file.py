@@ -297,6 +297,12 @@ def owner_for_path(plan, rel):
             and any(isinstance(g, str) and glob_match(g, rel) for g in rows(p.get("files")))}
 
 
+def identity(plan):
+    """What a yes about a plan is tied to: the ID each write of a plan gives it (None with no plan, "" for one written
+    before 0.9.0). A file that joins a part, a snapshot and the plan's state keep the ID; a rewrite has its own."""
+    return (plan.get("id") or "") if isinstance(plan, dict) else None
+
+
 def is_confirmed(plan):
     """Confirmed and not yet delivered: a delivered plan has ended, so it confirms no new work."""
     if not plan or plan.get("state") not in STATES:
@@ -427,7 +433,7 @@ def write_command(path, args):
              + (f"they fit {sized}, the smallest row that holds them (the fit table in the ladder)" if sized else
                 "no row of the ladder's fit table holds them"))
     old = load(path)
-    plan = {**plan, "version": 1, "state": "planned", "confirmedBy": None}
+    plan = {**plan, "version": 1, "id": os.urandom(8).hex(), "state": "planned", "confirmedBy": None}
     plan.pop("allowance", None)   # the range is the snapshot's to read from the project's history, never the plan's
     # A plan written over one that isn't work in hand (a delivered plan, or one never confirmed, as a plan handed
     # over by an older Dovestar is) starts its own counts once confirmed (record_confirmation). A rewrite before

@@ -10,8 +10,9 @@ Enforced-by lines), the chat's plan file and its state file, then runs the stage
     deny is always warn);
   - the fail-closed checks run first in a stage;
   - a check at block that returns a finding denies the call with a 🔴 y/N question the user alone answers
-    (the next message, read by the prompt stage): a yes lets the next matching call through once; a check
-    without an override denies plainly; the first denial ends the stage;
+    (the next message, read by the prompt stage): a yes lets the next matching call through once, or what the
+    question says it covers (decision 0034); a check without an override denies plainly; the first denial ends
+    the stage;
   - an error inside a check is a warning (details in errors.log) and lets the call through, except in a
     fail-closed check at block, which denies; a missing guards.json falls back to the registered checks;
   - slow work (the audit, git, a fingerprint, the version of Claude Code) is done before the lock is
@@ -90,7 +91,7 @@ def effective_mode(ctx, guard, entry):
     itself); "block" asks the human y/N; "warn" lets it through with the message. At a stage whose event can't
     deny: warn. A check that can't be overridden: deny. A Guard modes line, which the owner asked for, wins. With
     no line: deny for a check in defaults' denyFromStart (the boundaries), the card's mode for one in
-    blockFromStart (the hand-over gate, the one question), and warn for every other."""
+    blockFromStart (the hand-over gate and the two budgets, the only questions), and warn for every other."""
     if not ctx.can_block:
         return "warn"
     if not entry.override:
@@ -115,17 +116,45 @@ def sentence(text):
     return text if text.rstrip().endswith((".", "!", "?", ":")) else text.rstrip() + "."
 
 
-def ask(ctx, guard, finding, fix):
+def ask(ctx, guard, finding, fix, result):
     waiting = ctx.state.get("pending")
+    holds = (waiting or {}).get("holds") or {}
+    if not ctx.agent_id and "plan" in holds and holds["plan"] != plan_file.identity(ctx.plan):
+        # Asked about a plan written again since: a yes to it would open nothing (checks/prompt.py). An agent's call
+        # doesn't replace it: the work owner doesn't see that call's question, and his yes would answer it unread.
+        waiting = None
     if waiting and (waiting.get("check"), waiting.get("key")) != (guard["check"], ctx.key()):
         # One question at a time: a second stopped call never replaces the one the work owner is reading.
         suffix = f" Suggested fix: {fix.rstrip('.')}." if fix else ""
         return (f"Dovestar {guard['check']}: {sentence(finding)}{suffix} A question about "
                 f"{waiting.get('check')} is already waiting for the work owner; this call stays stopped. Show that "
                 "question, and try this call again after the answer.")
-    ctx.state["pending"] = {"check": guard["check"], "key": ctx.key(), "message": finding}
+    covers = f"A yes covers {result['covers']}. " if result.get("covers") else ""
+    if not (waiting and ctx.agent_id):   # an agent's repeat of the call doesn't change the question he is reading
+        ctx.state["pending"] = {"check": guard["check"], "key": ctx.key(), "message": finding,
+                                "holds": result.get("holds")}   # what a yes covers beyond this call (record_yes_no)
     return QUESTION.format(check=guard["check"], finding=sentence(finding),
-                           fix=f"Suggested fix: {fix.rstrip('.')}. " if fix else "")
+                           fix=(f"Suggested fix: {fix.rstrip('.')}. " if fix else "") + covers)
+
+
+def stopped(ctx, guard, entry, result):
+    """What a finding at block or deny does to the call: (the denial, None), or (None, a note) when the work owner's
+    yes lets it through."""
+    name, finding, fix = guard["check"], result["finding"], result.get("fix")
+    pass_ = next((p for p in ctx.state["passes"] if (p.get("check"), p.get("key")) == (name, ctx.key())), None)
+    if entry.override and pass_:
+        ctx.state["passes"].remove(pass_)
+        return None, f"Dovestar: {name} let this one through, as the user answered yes."
+    if entry.override and ctx.mode == "block":
+        return ask(ctx, guard, finding, fix, result), None
+    return told(guard, finding, fix), None   # denied: no question, Claude fixes it
+
+
+def told(guard, finding, fix):
+    """A finding as a message that asks nothing."""
+    card = f" (card {guard['card']})" if guard.get("card") else ""
+    return f"Dovestar {guard['check']}{card}: {sentence(finding)}" + (
+        f" Suggested fix: {fix.rstrip('.')}." if fix else "")
 
 
 def run_stage(ctx, guards, warnings, notes):
@@ -152,20 +181,18 @@ def run_stage(ctx, guards, warnings, notes):
         if "note" in result:
             notes.append(result["note"])
             continue
-        finding, fix = result["finding"], result.get("fix")
-        card = f" (card {guard['card']})" if guard.get("card") else ""
-        suffix = f" Suggested fix: {fix.rstrip('.')}." if fix else ""
         if result.get("warn_only") or ctx.mode == "warn":
-            warnings.append(f"Dovestar {name}{card}: {sentence(finding)}{suffix}")
+            warnings.append(told(guard, result["finding"], result.get("fix")))
             continue
-        pass_ = {"check": name, "key": ctx.key()}
-        if entry.override and pass_ in ctx.state["passes"]:
-            ctx.state["passes"].remove(pass_)
-            notes.append(f"Dovestar: {name} let this one through, as the user answered yes.")
-            continue
-        if entry.override and ctx.mode == "block":
-            return ask(ctx, guard, finding, fix)
-        return f"Dovestar {name}{card}: {sentence(finding)}{suffix}"   # denied: no question, Claude fixes it
+        # The guard has decided: an error from here on (a damaged question, a name no encoding holds) stops the call.
+        answer, failure = guarded(lambda g=guard, e=entry, r=result: stopped(ctx, g, e, r), f"guard {ctx.stage} {name}")
+        if failure:
+            return told(guard, result["finding"], result.get("fix")) + (
+                f" The question could not be asked ({failure}), so the call was denied to be safe.")
+        denial, note = answer
+        if denial:
+            return denial
+        notes.append(note)
     return None
 
 
@@ -216,7 +243,7 @@ def held(files, warnings):
 def save_quietly(writer, label, warnings):
     try:
         writer()
-    except OSError as error:
+    except (OSError, ValueError) as error:   # ValueError: text no file can hold (half an emoji)
         warnings.append(f"the {label} could not be saved ({error.__class__.__name__}); what this call learned is lost.")
         return False
     return True
@@ -267,6 +294,8 @@ def execute(entry, event, warnings):
         plan, state = load_plan_and_state(session, warnings)
         ctx = make_context(entry, event, plan, state, started)
         ctx.cache.update(early)
+        if isinstance(event.transcript, str) and event.transcript and not event.agent_id:   # the chat's, not an agent's
+            state["transcript"] = event.transcript
         denial = run_stage(ctx, guards, warnings, notes)
         if denial is None:
             for later in ctx.after_allow:

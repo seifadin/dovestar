@@ -1,5 +1,5 @@
 {
-  "description": "Dovestar: one guard per stage (session start, each message, write, agent start, shell, after a check, a subagent's end, delivery, compaction): agents never commit, push or release; nobody pushes with hooks skipped; nothing is written or started before the plan is confirmed; nothing is handed over while a point is open; every message carries the working reminder.",
+  "description": "Dovestar: one guard per stage (session start, each message, write, agent start, shell, after a check, a subagent's end, delivery, compaction, a turn ended by the plan's usage limit): agents never commit, push or release; nobody pushes with hooks skipped; nothing is written or started before the plan is confirmed; nothing is handed over while a point is open; every message carries the working reminder.",
   "hooks": {
     "SessionStart": [
       {
@@ -97,6 +97,18 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh\" agent-stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "matcher": "rate_limit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh\" turn-failed",
             "timeout": 10
           }
         ]

@@ -77,9 +77,9 @@ const reply = (rows) => JSON.stringify(rows.map(([id, level, certainty = 'stated
 test('model levels: the table keeps confirmed, current models; open ones go to the work owner', () => {
   const a = { reader: 'model-a', answer: reply([['x-5', 'top'], ['x-4', 'top'], ['x-2', 'top'], ['y-5', 'middle'], ['z-5', 'lite', 'inferred'], ['old-5', 'entry', 'stated', true], ['img-5', 'other'], ['w-2', 'entry'], ['v-5', 'top', 'inferred'], ['u-5', 'top']]) };
   const b = { reader: 'model-b', answer: reply([['x-5', 'top'], ['x-4', 'top'], ['x-2', 'top'], ['y-5', 'entry'], ['z-5', 'lite'], ['old-5', 'entry', 'stated', true], ['img-5', 'other'], ['w-2', 'middle']]) };
-  const prices = { reader: 'model-a', answer: JSON.stringify([{ id: 'x-5', input: 8, output: 40, cache_read: 0.2, cache_write: 10, context_window: 1000000 }, { id: 'x-4', input: null, output: null }]) };
+  const prices = { reader: 'model-a', answer: JSON.stringify([{ id: 'x-5', input: 8, output: 40, cache_read: 0.2, cache_write: 10, context_window: 1000000, default_effort: 'Medium', long_prompt: { above: 100000, input: 9, output: 45, cache_read: 0.3, cache_write: 11 } }, { id: 'x-4', input: null, output: null }]) };
   const out = py(`import model_levels as m; print(json.dumps(m.table(${JSON.stringify(a)}, ${JSON.stringify(b)}, ${JSON.stringify(prices)}, read_on="2026-12-13")))`);
-  assert.match(out, /^\| top \| x-5 \| 8 \/ 40 \| 0\.2 \/ 10 \| 1000000 \| x-5 is top \| 2026-12-13 \|$/m, 'cache prices and the context window are read too');
+  assert.match(out, /^\| top \| x-5 \| 8 \/ 40 \| 0\.2 \/ 10 \| 1000000 \| medium \| 100000: 9 \/ 45, 0\.3 \/ 11 \| x-5 is top \| 2026-12-13 \|$/m, 'cache prices and the context window are read too');
   assert.equal(py('import model_levels as m; print(json.dumps(m.link_urls("https://a.example/p: said so")))'), '<https://a.example/p>: said so');
   assert.match(out, /^\| top \| x-4 \| not found \|/m);
   assert.doesNotMatch(out, /x-2/, 'two generations behind the newest top model');
@@ -118,9 +118,10 @@ test('model levels: a reply cannot forge a row: odd model IDs are dropped, quote
   const out = py(`import model_levels as m; print(json.dumps(m.table(${JSON.stringify(a)}, ${JSON.stringify(b)}, ${JSON.stringify(prices)}, read_on="2026-12-13\\n| top | z |")))`);
   const lines = out.split('\n');
   assert.equal(lines.length, 3, out);
-  assert.match(lines[2], /^\| top \| x-5 \| not found \| not found \| not found \| line one line \\\| two \| 2026-12-13[^|]*\|$/);
+  assert.match(lines[2], /^\| top \| x-5 \| not found \| not found \| not found \|  \|  \| line one line \\\| two \| 2026-12-13[^|]*\|$/);
   assert.deepEqual(py('import model_levels as m; print(json.dumps(m.read_prices(json.dumps([{"id":"a-1","input":True,"output":1},{"id":"b-1","input":1,"output":2}]))))'), { 'b-1': [1, 2, null, null, null] });
   assert.deepEqual(py('import model_levels as m; print(json.dumps(m.read_prices(json.dumps([{"id":"c-1","input":1,"output":2,"cache_read":-1,"cache_write":True,"context_window":"1M"}]))))'), { 'c-1': [1, 2, null, null, null] }, 'odd cache prices and windows are no values');
+  assert.deepEqual(py('import model_levels as m; print(json.dumps(m.read_extras(json.dumps([{"id":"a-1","default_effort":"x | y","long_prompt":{"above":5,"input":1}},{"id":"b-1","long_prompt":"no"}]))))'), { 'a-1': ['', ''], 'b-1': ['', ''] }, 'an odd effort and a half-given long price are left out');
 });
 
 test('model levels: the same reader is refused however it is spelled (letters and digits compared), and a reader must be named', () => {
@@ -150,7 +151,7 @@ test('model levels: odd replies and odd files give a message, never a traceback 
   const rowsB = [{ id: 'm-9', level: 'top', certainty: 'stated', quotes: [], deprecated: true }, { id: 'm-5', level: 'top', certainty: 'stated', quotes: [], deprecated: false }, { id: 'y-5', level: 'entry', certainty: 'stated', quotes: [], deprecated: false }];
   const prices = JSON.stringify({ reader: 'x', answer: '[{"id":"m-5","input":-1,"output":2}]' });
   const out = t({ reader: 'a', answer: JSON.stringify(rowsA) }, { reader: 'b', answer: JSON.stringify(rowsB) }, prices);
-  assert.match(out, /^\| top \| m-5 \| not found \| not found \| not found \| q1 \|/m, 'a deprecated m-9 sets no generation; level read without case; a negative price is no price');
+  assert.match(out, /^\| top \| m-5 \| not found \| not found \| not found \|  \|  \| q1 \|/m, 'a deprecated m-9 sets no generation; level read without case; a negative price is no price');
   assert.match(out, /^\| middle\/entry\? \| y-5 \|/m, 'a deprecated m-9 does not hide an open row');
   const merged = py(`import model_levels as m; print(json.dumps(m.read_answer(${JSON.stringify(JSON.stringify(rowsA))})["m-5"]["quotes"]))`);
   assert.equal(merged.length, 6, 'quotes kept to six');

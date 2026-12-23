@@ -6,6 +6,7 @@
     ],
     "deprecations": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
     "pricing": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "effort": "https://platform.claude.com/docs/en/build-with-claude/effort",
     "list_reference": {
       "note": "Reference only: nothing in the plugin reads it, since it needs a key.",
       "url": "https://api.anthropic.com/v1/models",

@@ -21,7 +21,8 @@ const FULL_STAGES = [...STAGE_LIST,
   { name: 'agent-start', event: 'PreToolUse', matcher: 'Agent|Task', failClosed: false },
   { name: 'after-check', event: 'PostToolUse', matcher: 'Bash|Agent|Task', failClosed: false },
   { name: 'agent-stop', event: 'SubagentStop', matcher: null, failClosed: false },
-  { name: 'compaction', event: 'PreCompact', matcher: 'manual|auto', failClosed: false }];
+  { name: 'compaction', event: 'PreCompact', matcher: 'manual|auto', failClosed: false },
+  { name: 'turn-failed', event: 'StopFailure', matcher: 'rate_limit', failClosed: false }];
 const DEFAULT_DATA = {
   version: 1,
   settings: [
