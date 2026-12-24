@@ -2,8 +2,9 @@
 
 One file per chat (session), in the plugin's own data folder, never in a project or a repository:
     <the plugin's data folder>/open-points/<session id>.md      (hook_support.data_folder)
-One point per line: "- [ ] point" while open; "- [x] point" once it is done, decided, or set aside
-by the user. Used by prompt_reminder.py (which names the file) and delivery_gate.py (which reads it).
+One point per line while open: "- [ ] Question: ..." for what waits on the user's answer, "- [ ] Task: ..." for work to
+do (one with neither mark counts as a question); "- [x] ..." once it is done, decided, or set aside by the user. Used by
+prompt_reminder.py (which names the file) and the gates (conditions.py).
 """
 import os
 import re
@@ -12,7 +13,16 @@ from hook_support import chat_file, data_folder
 
 # An unticked box in any list style ("-", "*", "+", "1.", "1)", quoted with ">"), any indent and
 # spacing; linear, so a very long line stays fast.
-OPEN = re.compile(r"[ \t>]*(?:[-*+]|\d+[.)])[ \t]*\[[ \t]?\]")
+MARKS = "\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069"   # direction marks an editor may put in front
+OPEN = re.compile(rf"[\s>{MARKS}]*(?:(?:[-*+•\u2013\u2014]|\d+[.)])[\s{MARKS}]*){{0,3}}\[\s*\](?!\()")
+
+
+TASK = re.compile(rf"[*_`{MARKS}]*(?:tasks?|(?:ال)?مهمّ?ة)\b[*_`]*\s*(?:\([^)]{{0,40}}\))?\s*:", re.IGNORECASE)
+
+
+def is_question(point):
+    """Whether an open point waits on the user: every one not marked as a task (card 0014)."""
+    return not TASK.match(point)
 
 
 def folder():

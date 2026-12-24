@@ -1,10 +1,11 @@
 """Dovestar approval: how a plan becomes confirmed (decision 0029).
 
-Two ways, both from the work owner's own message, never from Claude's own words:
+Three ways, each from the work owner's own message, never from Claude's own words:
 
 - **His answer:** a bare yes (defaults "yes"), or for a plan a bare go-ahead word (defaults "goAhead"), alone or with
   only courtesy words and plain punctuation (bare). A y/N question is answered by a bare yes alone: its stakes are
   higher, and its words are fewer on purpose.
+- **His own words:** any other message, where a separate reader finds a clear approval (reading.py).
 - **Approval ahead:** a plan may list the work that follows it (`then`); his own confirmation of that plan approves
   those too, within their limits, and the ready gates confirm the next plan of that name with no question while
   every criterion of decision 0029 holds (unmet reads them). A plan started this way keeps the files approved

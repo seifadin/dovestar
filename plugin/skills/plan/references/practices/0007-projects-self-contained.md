@@ -13,7 +13,8 @@
 
 ## Practice
 
-A project keeps its own rules in full; it may use tools, but never depends on another project's files or rules. What one project learns reaches another only as a generic practice, with no names, files or rules of the first.
+- **own-rules:** A project keeps its own rules in full; it may use tools, but never depends on another project's files or rules. *(judgment: whether rules are complete without another project's is a matter of reading them)*
+- **no-other-names:** What one project learns reaches another only as a generic practice, with no names, files or rules of the first. *(checked by `projects_self_contained`; judgment: a name the profile doesn't list)*
 
 ## Why
 

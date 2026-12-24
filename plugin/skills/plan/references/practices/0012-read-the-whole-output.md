@@ -14,7 +14,8 @@
 
 ## Practice
 
-Every check is judged on its whole output, never on its last line or its exit status alone. Output is never shortened before it is judged; every warning and note is reported with its line. The warnings a project accepts are listed in its profile or docs, each with its reason, and anything not on that list is a finding. Where a script can judge it, a hook fails on any warning that isn't accepted.
+- **whole-output:** Every check is judged on its whole output, never on its last line or its exit status alone. Output is never shortened before it is judged. *(checked by `pipes_hide_output`; judgment: whether the whole output was really read)*
+- **warnings-reported:** Every warning and note is reported with its line. The warnings a project accepts are listed in its profile or docs, each with its reason, and anything not on that list is a finding. Where a script can judge it, a hook fails on any warning that isn't accepted. *(checked by `accepted_warnings_listed`; judgment: whether an accepted warning is still acceptable)*
 
 ## Why
 

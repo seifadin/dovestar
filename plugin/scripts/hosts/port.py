@@ -25,6 +25,8 @@ An adapter is a module with these names:
   MAIN_SHELL                 the one of them a project's own delivery tools never name
   HANDOVER_TOOLS             patterns for the names of its tools that hand work over
   FILE_TOOLS                 the names of those that only send files to the work owner
+  MESSAGE_TOOLS              the names of those that speak to an agent already started
+  sends_nothing(tool)        whether a tool is known to hand nothing over
   keeps_record(tool, given)  whether a call only keeps a record beside the work, so it hands nothing over
   writes_handoff(tool, given)  whether a call writes the handoff another chat continues from
   process()                  what tells the host process that runs this hook from any other, or None

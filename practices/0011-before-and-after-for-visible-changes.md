@@ -11,7 +11,7 @@
 
 ## Practice
 
-Before delivering a change that can alter what users see, compare screenshots or rendered states before and after, in every language and text direction the project supports, and explain every difference.
+- **compared:** Before delivering a change that can alter what users see, compare screenshots or rendered states before and after, in every language and text direction the project supports, and explain every difference. *(checked by `ui_comparison`; judgment: whether every language was compared and every difference explained)*
 
 ## Why
 

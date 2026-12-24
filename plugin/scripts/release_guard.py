@@ -39,13 +39,17 @@ from shell_commands import (
     changed_directory,
     command_word,
     commands_only,
+    has_other_ways,
+    in_this_way,
     inner_texts,
     locate,
+    other_ways,
     positional,
     scan,
     shell_options,
     simple_commands,
     split,
+    ways_of,
 )
 
 GIT_GLOBAL_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix",
@@ -231,7 +235,7 @@ def handed_on(words, args, state, given):
         found.append([*before, *after_options(args)])
     if program in SHELLS:
         found += passed_to_shell(args)
-    return [t for t in found if t]
+    return [way for t in found if t for way in ways_of(t)]
 
 
 def before_forward(words):
@@ -246,7 +250,8 @@ def before_forward(words):
 
 def forwards_in(text):
     with contextlib.suppress(Unreadable):
-        return [b for b in (before_forward(words) for words, _, _ in split(scan(text)[0])) if b is not None]
+        every = [reading for words, _, _ in split(scan(in_this_way(text))[0]) for reading in ways_of(words)]
+        return [b for b in map(before_forward, every) if b is not None]
     return []
 
 
@@ -446,7 +451,8 @@ def check(words, agent, state, direct=None):
     from_pipe = program == "git" and "xargs" in words[:len(words) - len(args)]
     if from_pipe and args[git_options(args, {}):][:1] in ([], ["{}"]):
         block("git's command comes from a pipe here (xargs git), so it can't be read; write it out.")
-    for one in handed_on(words, args, state, given):
+    in_variables = ways_of(words)[1:] if words != given else []   # C='dotenv run git push'; $C
+    for one in [*handed_on(words, args, state, given), *in_variables]:
         if state.get("depth", 0) >= DEEPEST:
             block("the command hands on commands too deeply to read, so it was blocked to be safe.")
         check(one, agent, {**state, "forwards": {}, "depth": state.get("depth", 0) + 1}, direct)
@@ -476,22 +482,24 @@ def places(command, cwd):
         seen.add(here)
         spent += len(text)
         try:
-            outer, inner, _ = scan(text)
+            outer, inner, _ = scan(in_this_way(text))
         except Unreadable:
             continue
         texts += [(t, folder, place) for t in inner]
         previous = None
         for words, after, inputs in split(outer):
-            try:
-                now, queued = inner_texts(words, inputs, previous, folder)
-            except ScriptUnreadable:
-                now, queued = [], []
-            texts += [(t, folder, SCRIPT if from_file(words, inputs) else place) for t in now + queued]
+            for reading in ways_of(words):
+                try:
+                    now, queued = inner_texts(reading, inputs, previous, folder)
+                except ScriptUnreadable:
+                    now, queued = [], []
+                texts += [(t, folder, SCRIPT if from_file(reading, inputs) else place) for t in now + queued]
             folder = changed_directory(words, folder)
             previous = (words, inputs) if after in ("|", "|&") else None
         for words, _, _ in split(commands_only(outer)):
-            if found.get(tuple(words)) != LINE:
-                found[tuple(words)] = place
+            for reading in ways_of(words):
+                if found.get(tuple(reading)) != LINE:
+                    found[tuple(reading)] = place
     return found
 
 
@@ -519,6 +527,9 @@ def judge(event):
     try:
         if event.kind == SHELL:
             judge_line(event.command, event)
+            if isinstance(event.command, str) and has_other_ways(event.command, event.cwd):
+                with other_ways():
+                    judge_line(event.command, event)
     except RecursionError:
         return "the command is too deeply nested to read, so it was blocked to be safe."
     except Unreadable as reason:

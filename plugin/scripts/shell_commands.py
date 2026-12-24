@@ -31,12 +31,47 @@ the same line writes first, a path built from other variables, a command built w
 here-document piped on a later line (`cat <<EOF |` with the shell after the body), a here-document
 fed to a group (`{ …; } <<EOF`), and programs it doesn't know that run other commands
 (`python -c`, `ssh host …`).
+
+A few lines may be read in more than one way (other_ways): a guard that must not miss a command judges the line again
+there. The first reading stays what it is, so a second one can only stop more.
 """
+import contextlib
 import functools
 import os
 import re
 import shlex
 from collections import deque
+
+
+class Mode:
+    """How lines are read now. Each reading is kept apart (simple_commands)."""
+    files = True   # whether the scripts a line runs are opened (typed_only)
+    ways = False   # whether a line's other ways are read too (other_ways)
+
+
+_mode = Mode()
+
+
+@contextlib.contextmanager
+def typed_only():
+    """Lines read inside are read as typed: no script they run is opened."""
+    _mode.files = False
+    try:
+        yield
+    finally:
+        _mode.files = True
+
+
+@contextlib.contextmanager
+def other_ways():
+    """Lines read inside are read in their other ways too: `a &>f b` as bash reads it, one command `a b` (the first
+    reading takes it as sh does, for two), and each word a wrapper in SPLITS may start its command at."""
+    _mode.ways = True
+    try:
+        yield
+    finally:
+        _mode.ways = False
+
 
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 SUB = "__dovestar_substitution__"
@@ -399,11 +434,86 @@ class Scanner:
         self.i = min(self.i, len(text))
 
 
+SPLITS = {"dotenv", "xargs"}   # wrappers whose options may have a value or none: two programs, or versions, of one name
+SPLIT_WORDS = 500   # how far their options are read; one whose command is still unclear there is stopped as too large
+WITH_VALUE = re.compile(r"--[^=]+=|-[nPLs]\d+$|-I.")   # an option written with its value: the next word is none
+JOINED = re.compile(r"&>(>?)")   # &>file and &>>file, which end no command in bash
+
+
+def has_other_ways(command, cwd=None):
+    """Whether a text the line reads holds what other_ways reads anew (yes where the line was not read whole)."""
+    texts = texts_read(command, cwd)
+    return texts is None or any("&>" in text or any(name in text for name in SPLITS) for text in texts)
+
+
+def in_this_way(text):
+    """A text as the reading in hand takes it (other_ways)."""
+    return JOINED.sub(r">\1", text) if _mode.ways else text
+
+
+def ways_of(words):
+    """A command's words, and in other_ways every command its wrappers may run instead."""
+    return [words, *(every_reading(words) if _mode.ways else [])]
+
+
+def mode_now():
+    """What a kept result of reading must be kept by."""
+    return _mode.files, _mode.ways
+
+
+def other_readings(words):
+    """The commands that dotenv or xargs in front of them may run, whichever of its options take a value: one from each
+    word that could start it."""
+    at = next((i for i, word in enumerate(words) if program_name(word) in SPLITS
+               and command_word([*words[:i], "probe"])[0] == "probe"), None)
+    if at is None:
+        at = next((i for i, word in enumerate(words) if re.fullmatch(r"-[A-Za-z]*m(?:dotenv)?", word)
+                   and "dotenv" in (word[-6:], *words[i + 1:i + 2])
+                   and command_word(words)[0].startswith("python")), None)   # python3 -u -m dotenv run <command>
+    if at is None:
+        return []
+    found, after_option = [], False
+    for k in range(at + 1, len(words)):
+        if k > at + SPLIT_WORDS:
+            raise TooLarge
+        if words[k] == "--":
+            return [*found, words[k + 1:]]
+        if words[k].startswith("-"):
+            after_option = not WITH_VALUE.match(words[k])
+            continue
+        found.append(words[k:])
+        if words[k] in ("run", "dotenv"):   # python-dotenv's own word before the command
+            after_option = False
+            continue
+        if words[k].startswith("$") or SUB in words[k]:   # $OPTS: options, perhaps, and the command comes after them
+            after_option = True
+            continue
+        if not after_option:
+            break
+        after_option = False
+    return found
+
+
+def every_reading(words):
+    """other_readings, and those of the commands found there."""
+    found, waiting = [], [words]
+    while waiting:
+        for reading in other_readings(waiting.pop()):
+            if reading and reading not in found:
+                found.append(reading)
+                waiting.append(reading)
+    return found
+
+
 # Kept for the whole process, which judges one call: each check of a stage reads the same texts, and a limit would let
 # the hundreds of small texts inside a large script push the script itself out before the next check asks for it.
-@functools.cache
 def scan(text):
     """(the outer text, the texts run inside it, its here-documents) of a whole text (Scanner)."""
+    return scan_once(text, _mode.ways)   # a here-document's shell may be found in one way only
+
+
+@functools.cache
+def scan_once(text, _ways):
     scanner = Scanner(text.replace("\0", ""))
     outer, inner = scanner.run()
     return outer, tuple(inner), tuple(scanner.documents)
@@ -422,8 +532,12 @@ def runs_a_shell(text):
         entries = split(outer)
     except (ValueError, Unreadable):
         return False
-    name, args, _ = command_word(entries[0][0] if entries else [])
-    return name in SHELLS or (name in ("source", ".") and args[:1] != [] and args[0] in STDIN_PATHS)
+    first = entries[0][0] if entries else []
+    for words in ways_of(first):
+        name, args, _ = command_word(words)
+        if name in SHELLS or (name in ("source", ".") and args[:1] != [] and args[0] in STDIN_PATHS):
+            return True
+    return False
 
 
 def piped_into_shell(rest_of_line):
@@ -537,6 +651,15 @@ ARRAY = re.compile(r"(\b[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=)\((?:[^()]|\([^()]*\))
 def commands_only(outer):
     """A scanned text without what stands where a command could and is none (COMPARISON, CASE_PATTERN, ARRAY)."""
     return ARRAY.sub(r"\1", CASE_PATTERN.sub(r"\1\2;", COMPARISON.sub(r"\1 : ", outer)))
+
+
+def texts_read(command, cwd=None):
+    """Every text the line's reading went through (its own, and each script it runs), in order, or None where it was not
+    read whole. A line no longer kept is read again."""
+    with contextlib.suppress(Unreadable):
+        simple_commands(command, cwd)
+    found = _read.get((command, cwd, *mode_now()))
+    return None if found is None or found[1] is not None else [text for text, _ in found[2].seen]
 
 
 # --- Which program a simple command runs -------------------------------------------------------
@@ -691,7 +814,7 @@ def read_file(path, cwd):
     """The text of a file the command runs, if it is a regular file now; None when it isn't there.
     Unreadable if it can't be read or is larger than FILE_LIMIT."""
     full = resolve(path, cwd)
-    if not os.path.isfile(full):
+    if not _mode.files or not os.path.isfile(full):
         return None
     try:
         with open(full, "rb") as f:
@@ -895,7 +1018,7 @@ def with_assignments(text, assignments):
 
 class Reader:
     def __init__(self, command, cwd):
-        self.budget, self.seen, self.result, self.unreadable = Budget(command), set(), [], None
+        self.budget, self.seen, self.result, self.unreadable = Budget(command), {}, [], None   # seen: in order
         self.queue = deque([(command, cwd)])
 
     def read_all(self):
@@ -914,8 +1037,9 @@ class Reader:
     def read(self, text, cwd, depth):
         if (text, cwd) in self.seen:   # each distinct text once
             return
-        self.seen.add((text, cwd))
+        self.seen[text, cwd] = True
         self.budget.spend(text)
+        text = in_this_way(text)
         outer, inner, _ = scan(text)
         if len(outer) > 2 * max(len(text), COMMAND_LIMIT):   # placeholders can grow a text: keep it bounded
             raise TooLarge
@@ -924,6 +1048,9 @@ class Reader:
         for words, after, inputs in split(outer):
             self.result.append(words)
             here, queued = self.inside(words, inputs, previous, cwd)
+            for other in ways_of(words)[1:]:
+                self.result.append(other)
+                queued = [*queued, *(text for texts in self.inside(other, inputs, previous, cwd) for text in texts)]
             for text_here in here:   # eval and source run in this shell: read them now, in order
                 if depth < INLINE_DEPTH:
                     self.read(text_here, cwd, depth + 1)
@@ -954,15 +1081,16 @@ def simple_commands(command, cwd=None):
     again by each of them cost the stage several seconds. Each caller gets its own copy of the words."""
     if len(command) > COMMAND_LIMIT:
         raise TooLarge
-    key = (command, cwd)
+    key = (command, cwd, *mode_now())
     if key not in _read:
         if len(_read) >= READ_KEPT:
             _read.clear()
+        reader = Reader(command, cwd)
         try:
-            _read[key] = (Reader(command, cwd).read_all(), None)
+            _read[key] = (reader.read_all(), None, reader)
         except Unreadable as error:
-            _read[key] = (getattr(error, "commands", []), error)
-    commands, error = _read[key]
+            _read[key] = (getattr(error, "commands", []), error, reader)
+    commands, error, _ = _read[key]
     copied = [list(words) for words in commands]
     if error is not None:
         error.commands = copied

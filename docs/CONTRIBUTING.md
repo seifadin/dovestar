@@ -81,11 +81,11 @@ Guards follow cards [0002](../practices/0002-guards-never-loosened.md) (never lo
 
 A guard is a line on a card and a function:
 
-1. Put `- **Enforced by:** <check> (<stage>, <mode>)` after the card's Status ([the card format](../plugin/skills/plan/references/practices.md#card-format) is the one place it is defined). A card no check can enforce says `none (judgment)`.
+1. Put `- **Enforced by:** <check> (<stage>, <mode>)` after the card's Status ([the card format](../plugin/skills/plan/references/practices.md#card-format) is the one place it is defined). A card no check can enforce says `none (judgment)`. Name the check on the condition of the card's Practice section that it checks.
 2. Write the function of that name in the stage's module under `plugin/scripts/checks/`, with a planted case that must fail and one that must pass ([card 0003](../practices/0003-planted-case-per-guard.md)).
-3. Run `npm run indexes`: it checks the line and writes `plugin/scripts/guards.json`. The tests fail when a line has no function, a function has no line, or a check name is on two cards.
+3. Run `npm run indexes`: it checks the lines and the conditions, and writes both to `plugin/scripts/guards.json`. A condition for a gate (`ready_gate`, `ready_gate_shell`, `ready_gate_agents`, `done_gate`) needs its evaluator in `plugin/scripts/conditions.py`. The tests fail when a line has no function, a function has no line, or a check name is on two cards.
 
-A new blocking guard starts as `warn` for two sprints ([0020](adr/0020-guards-check-themselves-and-warn-first.md)). The principle is [card 0017](../practices/0017-mechanical-safeguards-over-remembered-rules.md).
+A guard acts as its card says from the start ([0045](adr/0045-the-gates-run-the-cards-conditions.md)): one marked `block` is in `denyFromStart`, or in `blockFromStart` where the answer is the user's, in `plugin/scripts/defaults.json`. One still being tried says `warn` on its card. The principle is [card 0017](../practices/0017-mechanical-safeguards-over-remembered-rules.md).
 
 Only `Accepted` Core cards are bundled into the plugin: `npm run indexes` (and the commit hook) writes them into `plugin/skills/plan/references/practices/`, which is never edited by hand. A card reaches users when the maintainer moves `stable`.
 

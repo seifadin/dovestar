@@ -11,7 +11,8 @@
 
 ## Practice
 
-A plan lists what it relies on outside its own code: how a host, a tool, a system or a service behaves. Each entry says what is assumed, where it must hold, and how it was checked. It is checked in that place itself before building starts, not on a stand-in, and not by a test that builds the assumption in. What can't be checked is a question for the work owner, who may accept the risk. A plan that relies on nothing outside says so.
+- **listed:** A plan lists what it relies on outside its own code: how a host, a tool, a system or a service behaves. Each entry says what is assumed, where it must hold, and how it was checked. A plan that relies on nothing outside says so. *(checked by `assumptions_in_plan`; judgment: whether the list is complete)*
+- **checked-in-place:** It is checked in that place itself before building starts, not on a stand-in, and not by a test that builds the assumption in. Exception: what can't be checked is shown to the work owner, who may accept the risk. *(checked by `assumptions_in_plan`; judgment: whether the check was really made there)*
 
 ## Why
 

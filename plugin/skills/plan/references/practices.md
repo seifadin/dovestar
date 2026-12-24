@@ -47,7 +47,7 @@ A card answers 6W1H (card 0016), in these fields and sections:
 
 ## Practice
 
-…
+- **<name>:** <the condition, with its exceptions> *(checked by `<check>`, `<check>`; judgment: <what no check can tell>)*
 
 ## Why
 
@@ -57,3 +57,5 @@ A card answers 6W1H (card 0016), in these fields and sections:
 
 …
 ```
+
+The Practice section holds the rule once, as conditions: one list line for each, with a name of its own in the card and a mark that names its checks, or says why it is judgment, or both. Every condition is required; an exception is written in it, or there is none. A check on an Enforced-by line stands on at least one condition. (Decision 0045.)

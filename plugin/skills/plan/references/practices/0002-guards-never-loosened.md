@@ -13,7 +13,8 @@
 
 ## Practice
 
-When a guard fails, fix the change, not the guard. A test is never skipped, weakened or rewritten to pass, and no new exception is added to an allow-list, unless the human decides it, for a reason recorded next to the exception. When a guard must let something through that it stopped, the change names, before it is built, the ways around it that the narrower guard must still stop (another spelling, a value set out of sight, a step that runs code from elsewhere), and each becomes a case the tests try.
+- **fix-the-change:** When a guard fails, fix the change, not the guard. A test is never skipped, weakened or rewritten to pass, and no new exception is added to an allow-list. Exception: the human decides it, for a reason recorded next to it. *(checked by `guards_not_loosened`; judgment: a weakening no pattern shows)*
+- **ways-around:** When a guard must let something through that it stopped, the change names, before it is built, the ways around it that the narrower guard must still stop (another spelling, a value set out of sight, a step that runs code from elsewhere), and each becomes a case the tests try. *(judgment: no script knows every way around a guard)*
 
 ## Why
 

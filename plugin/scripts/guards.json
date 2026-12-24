@@ -183,6 +183,16 @@
       "matcher": "Agent|Task"
     },
     {
+      "check": "reading_brief",
+      "card": "0017",
+      "file": "0017-mechanical-safeguards-over-remembered-rules.md",
+      "priority": "Core",
+      "stage": "agent-start",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Agent|Task"
+    },
+    {
       "check": "read_only_roles",
       "card": "0004",
       "file": "0004-independent-review.md",
@@ -269,6 +279,26 @@
       "priority": "Core",
       "stage": "shell",
       "mode": "warn",
+      "event": "PreToolUse",
+      "matcher": "Bash|Monitor|PowerShell"
+    },
+    {
+      "check": "confirm_by_reading",
+      "card": "0017",
+      "file": "0017-mechanical-safeguards-over-remembered-rules.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "warn",
+      "event": "PreToolUse",
+      "matcher": "Bash|Monitor|PowerShell"
+    },
+    {
+      "check": "reader_only_answers",
+      "card": "0017",
+      "file": "0017-mechanical-safeguards-over-remembered-rules.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
       "event": "PreToolUse",
       "matcher": "Bash|Monitor|PowerShell"
     },
@@ -368,7 +398,7 @@
       "file": "0014-ready-and-done.md",
       "priority": "Core",
       "stage": "tool-batch",
-      "mode": "block",
+      "mode": "warn",
       "event": "PostToolBatch",
       "matcher": null
     },
@@ -378,7 +408,7 @@
       "file": "0014-ready-and-done.md",
       "priority": "Core",
       "stage": "tool-batch",
-      "mode": "block",
+      "mode": "warn",
       "event": "PostToolBatch",
       "matcher": null
     },
@@ -493,6 +523,16 @@
       "matcher": "*"
     },
     {
+      "check": "reader_alone",
+      "card": "0017",
+      "file": "0017-mechanical-safeguards-over-remembered-rules.md",
+      "priority": "Core",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
       "check": "keep_instructions",
       "card": "0014",
       "file": "0014-ready-and-done.md",
@@ -518,7 +558,7 @@
       "file": "0018-guards-check-themselves.md",
       "priority": "Core",
       "stage": "config-change",
-      "mode": "block",
+      "mode": "warn",
       "event": "ConfigChange",
       "matcher": "user_settings|project_settings|local_settings"
     },
@@ -531,6 +571,637 @@
       "mode": "warn",
       "event": "StopFailure",
       "matcher": "rate_limit"
+    }
+  ],
+  "conditions": [
+    {
+      "card": "0001",
+      "name": "hooks",
+      "text": "Every check that must pass (lint, tests, generated files, docs) runs automatically from the repository's own hooks: on commit for fast checks, on push for slower ones. A failure stops the commit or push.",
+      "checks": [
+        "hooks_wired"
+      ],
+      "judgment": "whether the checks are the right ones, and whether each runs at the right step"
+    },
+    {
+      "card": "0001",
+      "name": "one-command",
+      "text": "Hooks live in the repository and are installed per clone with one documented command.",
+      "checks": [
+        "hooks_wired"
+      ],
+      "judgment": "whether the command is documented"
+    },
+    {
+      "card": "0002",
+      "name": "fix-the-change",
+      "text": "When a guard fails, fix the change, not the guard. A test is never skipped, weakened or rewritten to pass, and no new exception is added to an allow-list. Exception: the human decides it, for a reason recorded next to it.",
+      "checks": [
+        "guards_not_loosened"
+      ],
+      "judgment": "a weakening no pattern shows"
+    },
+    {
+      "card": "0002",
+      "name": "ways-around",
+      "text": "When a guard must let something through that it stopped, the change names, before it is built, the ways around it that the narrower guard must still stop (another spelling, a value set out of sight, a step that runs code from elsewhere), and each becomes a case the tests try.",
+      "checks": [],
+      "judgment": "no script knows every way around a guard"
+    },
+    {
+      "card": "0003",
+      "name": "planted-case",
+      "text": "Each guard is tested against a planted case: a small example that breaks the rule, which the guard must catch, and one that follows it, which the guard must let through.",
+      "checks": [],
+      "judgment": "no script can tell whether a planted case is a good one"
+    },
+    {
+      "card": "0004",
+      "name": "not-the-author",
+      "text": "Whoever wrote a change never reviews or audits it.",
+      "checks": [
+        "read_only_roles"
+      ],
+      "judgment": "who wrote what through a program the edit tools don't see"
+    },
+    {
+      "card": "0004",
+      "name": "fresh-review",
+      "text": "A fresh reviewer checks it against the plan and the project's rules before it is shared, after its last edit.",
+      "checks": [
+        "review_after_last_edit",
+        "record_review_done"
+      ],
+      "judgment": "whether the review was a good one, and files changed through the shell"
+    },
+    {
+      "card": "0004",
+      "name": "scripts-first",
+      "text": "Mechanical checks run as scripts; judgment comes from the reviewer.",
+      "checks": [],
+      "judgment": "which part of a review is mechanical is a matter of reading it"
+    },
+    {
+      "card": "0005",
+      "name": "no-secret-written",
+      "text": "Secrets live in local environment files that version control ignores, or in a secret store. The repository holds only an example file naming each variable without its value.",
+      "checks": [
+        "secrets_in_write"
+      ],
+      "judgment": "whether the ignore file and the example file are complete"
+    },
+    {
+      "card": "0005",
+      "name": "no-secret-shipped",
+      "text": "Anything a build ships to users never contains a secret.",
+      "checks": [],
+      "judgment": "the guards don't read what a build makes"
+    },
+    {
+      "card": "0006",
+      "name": "human-releases",
+      "text": "Agents may build, test and prepare a change, but committing, pushing, publishing and releasing stay with the human, enforced by a hook rather than by trust. No answer opens it.",
+      "checks": [
+        "release_guard",
+        "pushes_turned_off"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0007",
+      "name": "own-rules",
+      "text": "A project keeps its own rules in full; it may use tools, but never depends on another project's files or rules.",
+      "checks": [],
+      "judgment": "whether rules are complete without another project's is a matter of reading them"
+    },
+    {
+      "card": "0007",
+      "name": "no-other-names",
+      "text": "What one project learns reaches another only as a generic practice, with no names, files or rules of the first.",
+      "checks": [
+        "projects_self_contained"
+      ],
+      "judgment": "a name the profile doesn't list"
+    },
+    {
+      "card": "0008",
+      "name": "record",
+      "text": "Each significant decision gets a short record: its context, the decision, the alternatives set aside and the consequences, and names the files it touches.",
+      "checks": [
+        "records_linked"
+      ],
+      "judgment": "the check sees only that a changed record names a changed file; whether a decision is worth a record, and whether its parts are there, is for the reviewer"
+    },
+    {
+      "card": "0008",
+      "name": "superseded",
+      "text": "A changed decision gets a new record that supersedes the old one; records are never rewritten.",
+      "checks": [],
+      "judgment": "no check compares a record with its older text"
+    },
+    {
+      "card": "0009",
+      "name": "one-source",
+      "text": "Everything (a piece of logic, a component, a style, a test helper, a fact, a rule, a setting, a decision, or similar) has one source, at the highest abstraction that still serves every use clearly, and every other use calls it or points to it.",
+      "checks": [],
+      "judgment": "no check reads for near-copies"
+    },
+    {
+      "card": "0009",
+      "name": "search-first",
+      "text": "Before anything is added, or a new situation handled, what already exists is searched first: the code and its shared parts, practice cards, decision records, docs, skills and agent instructions, configuration, the project's profile and its own rules, or similar. What already covers it, fully or partly, is reused, widened or pointed to, never repeated.",
+      "checks": [
+        "reuse_map_followed"
+      ],
+      "judgment": "whether a reuse is a good fit, and additions outside the profile's shared paths"
+    },
+    {
+      "card": "0009",
+      "name": "points-to-the-earlier",
+      "text": "A change to part of an earlier decision says so and points to it.",
+      "checks": [],
+      "judgment": "a script can't tell that a decision changes another"
+    },
+    {
+      "card": "0009",
+      "name": "rule-whole-once",
+      "text": "Each rule is whole in one place; everywhere else names it and points to it, adding nothing: no part, no condition, no rewording. A tool's own mechanics (which agent, which model, which hook) are rules of their own, not parts of a principle.",
+      "checks": [],
+      "judgment": "a reworded rule shares no text a script could match"
+    },
+    {
+      "card": "0009",
+      "name": "value-named-once",
+      "text": "A value that can change (a model, a version, a limit, an address, or similar) is named once, kept where the project keeps its settings, and read by that name where it is used; a fixed value used in more than one place is a named constant.",
+      "checks": [],
+      "judgment": "a script can't tell which equal values are the same value"
+    },
+    {
+      "card": "0009",
+      "name": "list-generated",
+      "text": "A list that can be derived is generated, never copied.",
+      "checks": [],
+      "judgment": "a script can't tell that a list could be derived"
+    },
+    {
+      "card": "0010",
+      "name": "never-by-hand",
+      "text": "A file written by a script is never edited by hand: it says so at its top.",
+      "checks": [
+        "generated_current"
+      ],
+      "judgment": "a generated file that doesn't say so"
+    },
+    {
+      "card": "0010",
+      "name": "kept-current",
+      "text": "The commit hook regenerates it, and a test fails when the committed copy differs from what the script writes.",
+      "checks": [],
+      "judgment": "the project's own test does this; the guards don't run its generators"
+    },
+    {
+      "card": "0011",
+      "name": "compared",
+      "text": "Before delivering a change that can alter what users see, compare screenshots or rendered states before and after, in every language and text direction the project supports, and explain every difference.",
+      "checks": [
+        "ui_comparison"
+      ],
+      "judgment": "whether every language was compared and every difference explained"
+    },
+    {
+      "card": "0012",
+      "name": "whole-output",
+      "text": "Every check is judged on its whole output, never on its last line or its exit status alone. Output is never shortened before it is judged.",
+      "checks": [
+        "pipes_hide_output"
+      ],
+      "judgment": "whether the whole output was really read"
+    },
+    {
+      "card": "0012",
+      "name": "warnings-reported",
+      "text": "Every warning and note is reported with its line. The warnings a project accepts are listed in its profile or docs, each with its reason, and anything not on that list is a finding. Where a script can judge it, a hook fails on any warning that isn't accepted.",
+      "checks": [
+        "accepted_warnings_listed"
+      ],
+      "judgment": "whether an accepted warning is still acceptable"
+    },
+    {
+      "card": "0013",
+      "name": "scope-line",
+      "text": "Before acting on a request, state on three lines what will be done, what won't, and where the work stops, each starting with a bullet (•), a label and a colon, in the order below. Exception: a reply that only answers a question needs none.",
+      "checks": [
+        "working_reminder"
+      ],
+      "judgment": "the reminder asks for the lines; no hook reads the reply"
+    },
+    {
+      "card": "0013",
+      "name": "reading-stated",
+      "text": "When an instruction holds an ambiguous word (\"all\", \"fix\", \"continue\", \"finish\"), state the reading taken, or ask when a wrong reading would be costly.",
+      "checks": [],
+      "judgment": "whether the reading is right is the person's to say"
+    },
+    {
+      "card": "0014",
+      "name": "plan-confirmed",
+      "text": "The work is described in a plan (card 0016), small follow-ups included, and the work owner confirmed that plan with his own message. Agreed work ends when it is handed over: a follow-up after that is new work, with its own Ready. Exception: an agent that only reads may start before the yes.",
+      "checks": [
+        "ready_gate",
+        "ready_gate_shell",
+        "ready_gate_agents",
+        "record_confirmation",
+        "change_before_yes",
+        "yes_on_record"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0014",
+      "name": "no-open-question",
+      "text": "No question on the open-points list is open: a question waits for the work owner's answer, and an open point not marked as a task counts as a question. Exception: an agent that only reads may start, to help answer it.",
+      "checks": [
+        "ready_gate",
+        "ready_gate_shell",
+        "ready_gate_agents"
+      ],
+      "judgment": "whether every question was put on the list"
+    },
+    {
+      "card": "0014",
+      "name": "sized",
+      "text": "The work is sized from scored facts (how many files and lines, the surfaces, the risk, whether users see it, the unknowns), never by default, and the plan's size is the one its scores give. Exceptions: a plan already larger than its scores keeps its size; a plan kept from before scores were asked for keeps its own.",
+      "checks": [
+        "ready_gate",
+        "ready_gate_shell",
+        "ready_gate_agents"
+      ],
+      "judgment": "whether the scores are true"
+    },
+    {
+      "card": "0014",
+      "name": "team-complete",
+      "text": "The plan's team holds every role the ladder calls for at its size. Exceptions: a role the ladder gives to the main session at that size; the explorer, when the plan says how the main session came to hold the map; a developer, when the main session builds every part.",
+      "checks": [
+        "ready_gate",
+        "ready_gate_shell",
+        "ready_gate_agents"
+      ],
+      "judgment": "whether the main session really holds the map, and whether an unknown needs a researcher"
+    },
+    {
+      "card": "0014",
+      "name": "scope-stated",
+      "text": "The scope line is stated (card 0013).",
+      "checks": [],
+      "judgment": "no hook reads the reply"
+    },
+    {
+      "card": "0014",
+      "name": "stays-in-size",
+      "text": "Work that grows past what was agreed joins it while the size holds; when it would change the size, the work owner decides first.",
+      "checks": [
+        "ready_gate",
+        "ready_gate_shell"
+      ],
+      "judgment": "a file written by a command line, which the shell gate holds only to the files approved ahead"
+    },
+    {
+      "card": "0014",
+      "name": "points-kept",
+      "text": "Every point raised (a question, a fix, a choice, \"what about…?\") goes on the open-points list, marked as a question or a task, and closes only when it is done, decided, or set aside by the work owner.",
+      "checks": [
+        "save_snapshot",
+        "keep_instructions",
+        "snapshot_restored",
+        "profile_health"
+      ],
+      "judgment": "the checks keep the list and the plan through a compaction; whether every point is on it, and rightly closed, is for the reader"
+    },
+    {
+      "card": "0014",
+      "name": "no-open-point",
+      "text": "No point is open, question or task. Exception: the work owner lets the hand-over through with his own yes.",
+      "checks": [
+        "done_gate"
+      ],
+      "judgment": "text in a reply hands over too, and no hook reads it"
+    },
+    {
+      "card": "0014",
+      "name": "team-ran",
+      "text": "Every role in the plan's team ran and finished. Exception: a developer the plan lists, when the main session built every part.",
+      "checks": [
+        "done_gate"
+      ],
+      "judgment": "an agent that was stopped counts as finished, since the host says only that it ended; whether each did its work well"
+    },
+    {
+      "card": "0014",
+      "name": "checks-pass",
+      "text": "The checks pass at each part's risk level (card 0015), each judged on its whole output (card 0012).",
+      "checks": [],
+      "judgment": "the project's own hooks run them; whether they are the right ones is for the reviewer"
+    },
+    {
+      "card": "0014",
+      "name": "misses-logged",
+      "text": "The misses found are recorded, or that there were none. Work that misses the DoD isn't finished: it goes back, and a miss found after hand-over is added to the DoD.",
+      "checks": [
+        "misses_logged"
+      ],
+      "judgment": "whether every miss was seen"
+    },
+    {
+      "card": "0014",
+      "name": "lists-revised",
+      "text": "Both lists are revised when they slow the work or let a miss through.",
+      "checks": [],
+      "judgment": "when a list slows the work is for the people who work with it"
+    },
+    {
+      "card": "0015",
+      "name": "risk-named",
+      "text": "Each part of a change is checked as deeply as its risk calls for, by the table below; a change that mixes risks gets each part checked at its own level. A part that fits more than one row takes the highest of them; a generated file takes its source's level. A part that fits no row is checked as High, and the work owner (card 0014) is asked which level it belongs to; a case likely to recur is proposed as a line in this table, or as a card.",
+      "checks": [],
+      "judgment": "which row a part fits is a matter of reading it"
+    },
+    {
+      "card": "0015",
+      "name": "level-fits",
+      "text": "Each part of a change, and each check of it, is led by a model whose level fits it, chosen before the work starts.",
+      "checks": [
+        "agent_level",
+        "record_level_given",
+        "model_fits_work"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0015",
+      "name": "within-range",
+      "text": "The agents, check runs and rounds stay within the range the plan was confirmed with. Exception: the work owner agrees to go past its top.",
+      "checks": [
+        "agent_budget",
+        "check_run_budget",
+        "team_fits_budget",
+        "record_agent_usage",
+        "record_usage_limit"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0015",
+      "name": "always",
+      "text": "Independent review, the mechanical checks and a final check for shortcuts hold at every level, and a change users can see is still compared before and after.",
+      "checks": [
+        "review_after_last_edit",
+        "guards_not_loosened",
+        "ui_comparison"
+      ],
+      "judgment": "a review the plan's team doesn't name, and a visible change in files the profile doesn't list"
+    },
+    {
+      "card": "0015",
+      "name": "level-reviewed",
+      "text": "The reviewer also says whether each part's level is right; a part rated higher is checked at that level before delivery.",
+      "checks": [],
+      "judgment": "the reviewer's reading"
+    },
+    {
+      "card": "0015",
+      "name": "recheck-the-fixes",
+      "text": "After fixes, only what the fixes touched is checked again, at that part's level after the fix (when a fix raises it by this table, the work owner is told): the project's checks again, an independent read of the fixed parts against the findings they answer, and for a high-risk part the attempts to get past it and the old-and-new comparison too. A whole new round happens only when a fix changes the design; that changes the plan, so the work owner agrees first.",
+      "checks": [],
+      "judgment": "how narrow a re-check may be depends on the fix"
+    },
+    {
+      "card": "0015",
+      "name": "changed-files-only",
+      "text": "While building and in fix rounds, only the checks the changed files call for run, found by mapping the project's paths to its checks, and only for those files; a check that passed is not run again on unchanged files. The full set of checks runs once, at delivery.",
+      "checks": [
+        "full_set_once",
+        "repeat_run_reused",
+        "record_passing_code"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0015",
+      "name": "hooks-stay-light",
+      "text": "The hooks' own time stays within its share of the work.",
+      "checks": [
+        "hook_time_share"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0016",
+      "name": "answered",
+      "text": "Anything others act on (a practice card, a brief, a plan, a handoff, a task, a request, or similar) answers who, what, whom, when, where, why and how. Each question is answered once, in one place. Exception: a question that doesn't apply.",
+      "checks": [
+        "brief_6w1h"
+      ],
+      "judgment": "whether an answer is a good one, and anything but a brief"
+    },
+    {
+      "card": "0016",
+      "name": "one-owner",
+      "text": "Each file has one owner, named where the work is described, and only that owner changes it.",
+      "checks": [
+        "one_owner_per_file",
+        "record_agent_owner"
+      ],
+      "judgment": "a file changed through the shell"
+    },
+    {
+      "card": "0016",
+      "name": "unanswered-is-open",
+      "text": "A question that can't be answered yet is an open point (card 0014).",
+      "checks": [],
+      "judgment": "a script can't tell that a question was left out"
+    },
+    {
+      "card": "0017",
+      "name": "checked-not-recalled",
+      "text": "A rule a check can enforce is enforced by a check, not left to recall. A rule no check can enforce stays text, and says so.",
+      "checks": [],
+      "judgment": "whether a check could enforce a rule is a design question; the cards' own marks are tested in Dovestar's repository"
+    },
+    {
+      "card": "0017",
+      "name": "planned-once",
+      "text": "Each safeguard is planned once, in one place, with no overlap or bottleneck: one guard per risk, at the earliest point it can be caught.",
+      "checks": [],
+      "judgment": "whether two checks catch the same case is for the reviewer"
+    },
+    {
+      "card": "0017",
+      "name": "before-it-runs",
+      "text": "It catches its case before the action runs, blocks it, and reports what it found, with a suggested fix where it has one. Exception: a check that can only see its case afterwards, that watches what may be the human's own change, or that can't be sure of its case, warns, and its card says so.",
+      "checks": [],
+      "judgment": "where a case can first be seen is a design question"
+    },
+    {
+      "card": "0017",
+      "name": "human-answers",
+      "text": "What is the human's to decide is asked as a question with a default of no, and goes through only when the human's own next message says yes: once, or for what the question says it covers. Every other finding stops the action with no question. The guard reads that message, so the assistant can't answer for the human.",
+      "checks": [
+        "record_yes_no"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0017",
+      "name": "confirmation-is-his",
+      "text": "The human's confirmation of a plan comes from the human's own message, in his own words, within the limits the ladder's Limits name, recorded by a hook, never taken from the reading of the assistant whose work waits on it.",
+      "checks": [
+        "reading_brief",
+        "reader_only_answers",
+        "reader_alone",
+        "confirm_by_reading"
+      ],
+      "judgment": "a separate reader judges words that aren't a plain yes"
+    },
+    {
+      "card": "0018",
+      "name": "wired",
+      "text": "At the start of a session a check confirms that the guards are wired and that the values they read are present, and saves a fingerprint of what it checked: the guards' own version, the list of the guards, the data files they read (hook wiring, stages, defaults, secret patterns), and the version of the tool that runs the session and fires the hooks. It runs again only when one of those changes.",
+      "checks": [
+        "self_integrity",
+        "fixed_clock",
+        "session_settings"
+      ],
+      "judgment": "a start the host never ran"
+    },
+    {
+      "card": "0018",
+      "name": "first-use",
+      "text": "A value that appears only when it is used (for example, the role of an agent) is checked on its first use, once.",
+      "checks": [],
+      "judgment": "each check that reads such a value does this itself"
+    },
+    {
+      "card": "0018",
+      "name": "fails-closed",
+      "text": "A guard whose failure would let a release or a hand-over through blocks when a value it needs is missing, and so does a gate that can't read its conditions; every other guard lets the work go on and warns. Exception: the hand-over decision as a whole runs on every action, so if it fails to run, the work goes on rather than stopping everything.",
+      "checks": [],
+      "judgment": "which guards fail closed is named where they are registered, and tested in Dovestar's repository"
+    },
+    {
+      "card": "0018",
+      "name": "records-protected",
+      "text": "The folder the guards keep their state in (the plans, the state and the fingerprint) is protected from the assistant, so a guard's own record can't be rewritten to let work through: an edit there is denied, and so is a shell command that names the folder. Exceptions: a command that runs the plugin's own tools from the plugin's scripts folder, only reads, or keeps the open-points list or the error log by a path named in full; a script with a pattern that could stand for the folder, when the human answers yes to the question about it.",
+      "checks": [
+        "guard_data_protected",
+        "guard_data_protected_shell"
+      ],
+      "judgment": "a path built out of sight"
+    },
+    {
+      "card": "0018",
+      "name": "settings-kept",
+      "text": "A settings file that starts to loosen the guards during a session is reported.",
+      "checks": [
+        "settings_not_loosened"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0018",
+      "name": "mode-as-written",
+      "text": "A guard acts as its card says: one marked block stops the action, or asks where the human decides; one marked warn reports. Exception: the project's owner sets another mode for it.",
+      "checks": [],
+      "judgment": "tested in Dovestar's repository"
+    },
+    {
+      "card": "0019",
+      "name": "weighed",
+      "text": "Before a new piece of work starts, the session weighs two costs for that work: going on here (its estimated turns, each carrying the context it holds now) against a handoff (writing a short handoff, then the same turns in a fresh session that starts from the handoff). It also checks whether the context, growing at its own rate, would pass the model's window before the work ends. When a handoff is cheaper, or the window would be passed, the session says so, with its figures, and the human chooses before the work starts here. Exceptions: rewriting the work already in hand starts no new work; a figure that can't be read means nothing is said.",
+      "checks": [
+        "handoff_before_new_work"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0019",
+      "name": "real-figures",
+      "text": "The figures come from the session itself, the model's prices and window as the vendor publishes them, and the new work's estimate, never from a fixed size.",
+      "checks": [
+        "handoff_before_new_work"
+      ],
+      "judgment": "whether the estimate is a good one"
+    },
+    {
+      "card": "0019",
+      "name": "evidence-stays",
+      "text": "A follow-up that needs this conversation's evidence stays, whatever the figures say.",
+      "checks": [],
+      "judgment": "what a follow-up needs is a matter of reading it"
+    },
+    {
+      "card": "0020",
+      "name": "reviewed",
+      "text": "Before every plan, a read-only review of what the change touches: repetition to merge; unused code, files and docs to remove; architectural clean-up, and the structure the change needs added — structure, never behaviour; compliance with the project's own patterns (its ADRs and architecture) and, beyond them, the closest recognised standard or practice, where a gap between the two is raised as a decision, never silently changed; and the refactoring that makes the change easy and integral to the architecture. Each finding names its source and reason.",
+      "checks": [
+        "housekeeping_in_plan"
+      ],
+      "judgment": "whether the review was really made, and its findings right"
+    },
+    {
+      "card": "0020",
+      "name": "only-proposals",
+      "text": "Findings are proposals; nothing changes before the owner's yes.",
+      "checks": [],
+      "judgment": "the yes itself is checked by card 0014's plan-confirmed"
+    },
+    {
+      "card": "0020",
+      "name": "tidy-first",
+      "text": "Agreed tidying goes first, as its own commit, changing no behaviour.",
+      "checks": [],
+      "judgment": "whether behaviour changed is for the review of that commit"
+    },
+    {
+      "card": "0020",
+      "name": "routed",
+      "text": "A finding the change doesn't need joins the plan only when it is in a file the change already touches and keeps the plan at its size; otherwise it goes to the backlog.",
+      "checks": [
+        "housekeeping_in_plan"
+      ],
+      "judgment": "whether the change needs the finding"
+    },
+    {
+      "card": "0021",
+      "name": "closed-before-shipping",
+      "text": "A guard ships with no known gap and no false alarm; a gap found is closed, never accepted. Either one, once known, is closed before the guard ships, with a planted case (card 0003) that shows it closed.",
+      "checks": [],
+      "judgment": "no script knows a gap nobody has found"
+    },
+    {
+      "card": "0021",
+      "name": "narrowed-and-said",
+      "text": "Where closing a gap would make the guard flag harmless work, the guard is narrowed to what it can judge, and what it doesn't judge is written in its own description, so nobody takes its silence for a pass.",
+      "checks": [],
+      "judgment": "whether a description names every limit is for the reviewer"
+    },
+    {
+      "card": "0022",
+      "name": "listed",
+      "text": "A plan lists what it relies on outside its own code: how a host, a tool, a system or a service behaves. Each entry says what is assumed, where it must hold, and how it was checked. A plan that relies on nothing outside says so.",
+      "checks": [
+        "assumptions_in_plan"
+      ],
+      "judgment": "whether the list is complete"
+    },
+    {
+      "card": "0022",
+      "name": "checked-in-place",
+      "text": "It is checked in that place itself before building starts, not on a stand-in, and not by a test that builds the assumption in. Exception: what can't be checked is shown to the work owner, who may accept the risk.",
+      "checks": [
+        "assumptions_in_plan"
+      ],
+      "judgment": "whether the check was really made there"
     }
   ]
 }

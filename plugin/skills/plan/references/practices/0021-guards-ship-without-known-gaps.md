@@ -13,7 +13,10 @@
 
 ## Practice
 
-A guard ships with no known gap and no false alarm; a gap found is closed, never accepted. A gap is a case the guard should stop and lets through; a false alarm is a harmless case it stops or flags. Either one, once known, is closed before the guard ships, with a planted case (card 0003) that shows it closed. Where closing a gap would make the guard flag harmless work, the guard is narrowed to what it can judge, and what it doesn't judge is written in its own description, so nobody takes its silence for a pass.
+A gap is a case the guard should stop and lets through; a false alarm is a harmless case it stops or flags.
+
+- **closed-before-shipping:** A guard ships with no known gap and no false alarm; a gap found is closed, never accepted. Either one, once known, is closed before the guard ships, with a planted case (card 0003) that shows it closed. *(judgment: no script knows a gap nobody has found)*
+- **narrowed-and-said:** Where closing a gap would make the guard flag harmless work, the guard is narrowed to what it can judge, and what it doesn't judge is written in its own description, so nobody takes its silence for a pass. *(judgment: whether a description names every limit is for the reviewer)*
 
 ## Why
 

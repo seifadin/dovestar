@@ -11,7 +11,8 @@
 
 ## Practice
 
-A file written by a script is never edited by hand: it says so at its top, the commit hook regenerates it, and a test fails when the committed copy differs from what the script writes.
+- **never-by-hand:** A file written by a script is never edited by hand: it says so at its top. *(checked by `generated_current`; judgment: a generated file that doesn't say so)*
+- **kept-current:** The commit hook regenerates it, and a test fails when the committed copy differs from what the script writes. *(judgment: the project's own test does this; the guards don't run its generators)*
 
 ## Why
 

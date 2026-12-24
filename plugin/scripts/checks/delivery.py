@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from collections import Counter
 
+import conditions
 import hosts
 import plan_file
 from hook_support import GIT, base_role, glob_match, record_error
@@ -33,13 +34,14 @@ def delivering(ctx):
     """The hand-over's reason when the plan is confirmed (at any hand-over after that, not only at the delivery
     state), else None: the Misses, the review and the comparison apply then."""
     what = ctx.handover()
-    return what if what and plan_file.was_confirmed(ctx.plan) else None
+    return what if what and plan_file.in_work(ctx.plan) else None
 
 
 def end_plan(ctx):
     """A hand-over the guards let through ends a plan being delivered: the next work needs its own plan."""
     if plan_file.end_at_handover(ctx.plan):
         ctx.plan_dirty = True
+        ctx.state["finishedRoles"] = {}
 
 
 def handover_agreed(ctx, still_open):
@@ -75,39 +77,66 @@ def file_tool(ctx):
     and may not be undone."""
     if ctx.event.tool in hosts.current().FILE_TOOLS:
         return ctx.event.tool
-    return None if ctx.handover() else handoff(ctx)   # a project may list the Projects tool as one that hands over
+    return None if ctx.handover() else handoff(ctx) or unknown(ctx)   # a project may list the Projects tool too
 
 
-def doing(what):
-    return f"{what} hands work over" if what else f"this call writes {HANDOFF}"
+def unknown(ctx):
+    """The tool's name when the guards know it neither as one that hands work over nor as one that sends nothing out: it
+    counts as a hand-over while points are open, until it is decided which it is. It never ends the plan."""
+    tool = ctx.event.tool
+    known = not isinstance(tool, str) or not tool or ctx.handover() or hosts.current().sends_nothing(tool)
+    return None if known else tool
+
+
+def doing(ctx, what):
+    if what:
+        return f"{what} hands work over"
+    return f"this call writes {HANDOFF}" if handoff(ctx) else f"{unknown(ctx)} may hand work over"
 
 
 @check(fail_closed=True)
 def done_gate(ctx):
+    """Runs the Done conditions of the cards (conditions.py)."""
     what = ctx.handover()
     if what:
         ctx.after_allow.append(lambda: end_plan(ctx))   # runs only if nothing denies the hand-over
-    elif not handoff(ctx):
-        return None
+    elif not handoff(ctx) and (not unknown(ctx) or conditions.of("done_gate") is None):
+        return None   # a tool that may send nothing isn't stopped for a list of conditions that can't be read
+    ctx.cache["pointsOpen"] = lambda: points_open(ctx, what)
+    return conditions.run(ctx, "done_gate")
+
+
+def points_open(ctx, what):
+    """The hand-over's question while a point is open, or None when none is, or the work owner's yes covers it."""
     try:
         still_open = open_points(ctx.session)
     except OSError as error:
         handover_agreed(ctx, None)   # a yes to a list that could be read is no yes to one that can't
-        return {"finding": f"{doing(what)}, but the open-points list {path_for(ctx.session)} can't be read "
+        return {"finding": f"{doing(ctx, what)}, but the open-points list {path_for(ctx.session)} can't be read "
                            f"({error.__class__.__name__}).", "fix": "fix or remove the list first",
                 "holds": {"points": None, "plan": plan_file.identity(ctx.plan)},
                 "covers": f"the next {what} call, whichever files it sends" if what and file_tool(ctx) else None}
     if not still_open or handover_agreed(ctx, still_open):
         return None
     shown = "; ".join(still_open[:SHOWN_POINTS]) + ("; ..." if len(still_open) > SHOWN_POINTS else "")
-    calls = f"{what} call" if what else f"write of {HANDOFF}"
-    return {"finding": f"{doing(what)}, but {len(still_open)} point(s) are still open in "
+    calls = f"write of {HANDOFF}" if handoff(ctx) and not what else f"{what or unknown(ctx)} call"
+    return {"finding": f"{doing(ctx, what)}, but {len(still_open)} point(s) are still open in "
                        f"{path_for(ctx.session)}: {shown}.",
             "fix": "settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first"
-                   if what else "write it once, when the work moves to another chat or stops, not after each step",
+                   if not handoff(ctx) or what else
+                   "write it once, when the work moves to another chat or stops, not after each step",
             "holds": {"tool": file_tool(ctx), "points": still_open, "plan": plan_file.identity(ctx.plan)},
             "covers": f"every {calls} for this plan until your next message, unless another point is opened"
                       if file_tool(ctx) else None}
+
+
+@check(override=False)
+def reader_alone(ctx):
+    """While a reader judges the work owner's answer, no message goes to an agent: none may lead it."""
+    if not ctx.state["reading"] or ctx.event.tool not in hosts.current().MESSAGE_TOOLS:
+        return None
+    return {"finding": "a reader is judging the work owner's answer, and nothing may be said to it.",
+            "fix": "wait until it has ended"}
 
 
 @check()

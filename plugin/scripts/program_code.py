@@ -27,8 +27,10 @@ from shell_commands import (
     Unreadable,
     changed_directory,
     head_of,
+    in_this_way,
     inner_texts,
     locate,
+    mode_now,
     piped_text,
     positional,
     resolve,
@@ -36,6 +38,7 @@ from shell_commands import (
     simple_commands,
     split,
     takes_value,
+    ways_of,
 )
 
 PYTHON, OTHER = "python", "other"
@@ -202,12 +205,13 @@ def fed_program(text):
         words = split(scan(text)[0])[-1][0]
     except (Unreadable, IndexError):
         return None
-    name, args = program_of(words)
-    family = interpreter(name)
-    if not family:
-        return None
-    inline, script, reads = options_of(name, args)
-    return family if reads and not inline and not script else None
+    for name, args in map(program_of, ways_of(words)):
+        family = interpreter(name)
+        if family:
+            inline, script, reads = options_of(name, args)
+            if reads and not inline and not script:
+                return family
+    return None
 
 
 def of_document(before, rest, body):
@@ -230,9 +234,13 @@ def program_of(words):
     return name, args
 
 
-@functools.cache   # as scan: the release guard and the data folder guard ask about the same lines
 def codes(command, cwd):
     """Every program text the line gives an interpreter, in the texts its shells and substitutions run too."""
+    return codes_once(command, cwd, mode_now())
+
+
+@functools.cache   # as scan: the release guard and the data folder guard ask about the same lines
+def codes_once(command, cwd, _mode):
     found, texts, seen = [], [(command, cwd)], set()
     while texts:
         here = texts.pop()
@@ -240,14 +248,15 @@ def codes(command, cwd):
             continue
         seen.add(here)
         text, folder = here
-        outer, inner, documents = scan(text)
+        outer, inner, documents = scan(in_this_way(text))
         found += [c for document in documents for c in of_document(*document)]
         texts += [(t, folder) for t in inner]
         previous = None
         for words, after, inputs in split(outer):
-            found += of_command(words, inputs, previous, folder)
-            now, queued = inner_texts(words, inputs, previous, folder)
-            texts += [(t, folder) for t in now + queued]
+            for reading in ways_of(words):
+                found += of_command(reading, inputs, previous, folder)
+                now, queued = inner_texts(reading, inputs, previous, folder)
+                texts += [(t, folder) for t in now + queued]
             folder = changed_directory(words, folder)
             previous = (words, inputs) if after in ("|", "|&") else None
     return tuple(found)

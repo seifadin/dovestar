@@ -11,7 +11,8 @@
 
 ## Practice
 
-Every check that must pass (lint, tests, generated files, docs) runs automatically from the repository's own hooks: on commit for fast checks, on push for slower ones. A failure stops the commit or push. Hooks live in the repository and are installed per clone with one documented command.
+- **hooks:** Every check that must pass (lint, tests, generated files, docs) runs automatically from the repository's own hooks: on commit for fast checks, on push for slower ones. A failure stops the commit or push. *(checked by `hooks_wired`; judgment: whether the checks are the right ones, and whether each runs at the right step)*
+- **one-command:** Hooks live in the repository and are installed per clone with one documented command. *(checked by `hooks_wired`; judgment: whether the command is documented)*
 
 ## Why
 

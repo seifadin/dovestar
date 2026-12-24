@@ -3,44 +3,18 @@ import os
 import re
 
 import approval
+import conditions
 import plan_file
 from hook_support import base_role
 
 from checks import check
-from checks.prompt import open_lines
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATTERNS_FILE = os.path.join(HERE, "secret-patterns.txt")
 
 
-def not_ready(ctx):
-    """The finding when no plan is confirmed yet (shared with the agent-start stage), else None."""
-    if plan_file.is_confirmed(ctx.plan):
-        return None
-    lines = open_lines(ctx) if ctx.plan and ctx.state.get("approvedAhead") else None
-    note = approval.confirm_ahead(ctx, lines) if lines is not None else None
-    if note:
-        ctx.cache["approvedAheadNote"] = note   # the gate that asked says it (ahead_note)
-        return None
-    if not ctx.plan:
-        return {"finding": "there is no plan file for this chat, so nothing is confirmed.",
-                "fix": "write the plan with the plan skill and ask the work owner to confirm it"}
-    if ctx.plan.get("state") == "delivered":
-        return {"finding": "the plan was delivered, so it confirms no new work (a small follow-up included).",
-                "fix": "size the new work by the ladder, write its plan with the plan skill and ask the work owner "
-                       "to confirm it"}
-    if ctx.state.get("approvedAhead"):
-        why = approval.unmet(ctx.plan, ctx.state, lines) if lines is not None else \
-            ["the open-points list can't be read, so nothing is known to be settled"]
-        ahead = f" It can't start on the approval given ahead: {'; '.join(why)}."
-    else:
-        ahead = ""
-    return {"finding": f"the plan is not confirmed yet.{ahead}",
-            "fix": "ask the work owner to confirm the plan, then try again"}
-
-
 def ahead_note(ctx, result=None):
-    """A gate's result with the note of a confirmation by approval ahead, when not_ready just made one."""
+    """A gate's result with the note of a confirmation by approval ahead, when conditions.py just made one."""
     note = ctx.cache.pop("approvedAheadNote", None)
     if not note:
         return result
@@ -77,12 +51,12 @@ def ready_gate(ctx):
         return {"finding": "the write names no file, so it can't be judged.", "fix": None}
     if ctx.is_free_path(path) or ctx.relpath(path) is None:
         return None
-    found = not_ready(ctx)
-    if found:
-        return {"finding": f"writing {ctx.relpath(path)} before the work is ready: {found['finding']}",
-                "fix": found["fix"]}
+    ctx.cache["staysInSize"] = lambda: outside_plan(ctx, ctx.plan_path(path))
+    found = conditions.run(ctx, "ready_gate")
+    if found and found.get("finding"):
+        return {**found, "finding": f"writing {ctx.relpath(path)} before the work is ready: {found['finding']}"}
     ctx.after_allow.append(lambda: start_building(ctx))
-    return ahead_note(ctx, outside_plan(ctx, ctx.plan_path(path)))
+    return ahead_note(ctx, found)
 
 
 def writer(ctx):

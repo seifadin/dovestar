@@ -119,6 +119,56 @@ export function records(kind, dir = KINDS[kind].dir) {
     });
 }
 
+// A card's conditions: the list lines of its Practice section, `- **name:** text *(checked by `check`, …; judgment: why)*`,
+// with either mark or both. The rule is written there once: people read it, and guards.json carries it to the gates.
+const CONDITION = /^- \*\*([^*]+):\*\* (.+)$/;
+const CONDITION_NAME = /^[a-z][a-z0-9-]*$/;
+const MARK = /^(.*\S) \*\((?:checked by ((?:`[a-z][a-z0-9_]*`(?:, )?)+))?(?:; )?(?:judgment: (.+))?\)\*$/;
+export function conditionsOf(text) {
+  const practice = text.split('\n## Practice\n')[1]?.split('\n## ')[0] ?? '';
+  return practice.split('\n').filter((l) => /^\s*[-*+] /.test(l)).map((line) => {
+    const [, name, rest] = line.match(CONDITION) ?? [];
+    const [, said, checks, judgment] = (rest ?? '').match(MARK) ?? [];
+    const marked = Boolean(said && (checks || judgment));
+    return { line, name, text: said, checks: marked && checks ? [...checks.matchAll(/`([^`]+)`/g)].map((m) => m[1]) : [], judgment: judgment ?? null, marked };
+  });
+}
+
+// The gates that hold no condition of their own: they run the ones the cards give them, each by its evaluator there.
+const CONDITIONS_PY = join(REPO, 'plugin', 'scripts', 'conditions.py');
+export const GATES = ['ready_gate', 'ready_gate_shell', 'ready_gate_agents', 'done_gate'];
+const evaluators = () => {
+  if (!isRegular(CONDITIONS_PY)) throw new GenerateError(`${relative(REPO, CONDITIONS_PY)} is missing (the gates' conditions)`);
+  return new Set([...readFileSync(CONDITIONS_PY, 'utf8').matchAll(/^@condition\("(\d{4})", "([a-z0-9-]+)"\)$/gm)].map((m) => `${m[1]}/${m[2]}`));
+};
+
+export function conditionProblems(list, known = evaluators()) {
+  const out = [];
+  const accepted = list.filter((r) => r.status === 'Accepted' && !r.notFile);
+  const checks = new Set(accepted.flatMap((r) => r.enforcedBy.map((g) => g.check)));
+  const run = new Set();
+  for (const r of accepted) {
+    const found = conditionsOf(r.text);
+    const names = new Set();
+    if (!found.length) out.push(`${r.file}: its Practice section names no condition`);
+    for (const c of found) {
+      if (!CONDITION_NAME.test(c.name ?? '')) out.push(`${r.file}: a condition needs a name ("- **name:** …"): "${c.line.slice(0, 60)}"`);
+      else if (names.has(c.name)) out.push(`${r.file}: the condition ${c.name} is there twice`);
+      if (!c.marked) out.push(`${r.file}: the condition ${c.name} names neither its check nor why it is judgment`);
+      names.add(c.name);
+      for (const k of c.checks) if (!checks.has(k)) out.push(`${r.file}: the condition ${c.name} names the check ${k}, which no card has`);
+      if (c.checks.some((k) => GATES.includes(k))) {
+        run.add(`${r.number}/${c.name}`);
+        if (!known.has(`${r.number}/${c.name}`)) out.push(`${r.file}: a gate should check ${c.name}, but conditions.py has no evaluator for it`);
+      }
+    }
+    const named = new Set(found.flatMap((c) => c.checks));
+    for (const g of r.enforcedBy) if (!named.has(g.check)) out.push(`${r.file}: no condition names its check ${g.check}`);
+  }
+  for (const k of known) if (!run.has(k)) out.push(`plugin/scripts/conditions.py: ${k} is on no card's condition for a gate`);
+  return out;
+}
+
 // What makes a record unreadable for its index, one line each (empty = fine).
 // `stages` are the stages a guard may name (loaded from plugin/scripts/stages.json when a card is checked).
 export function problems(kind, list = records(kind), stages) {
@@ -216,7 +266,9 @@ export function guardsJson(list, stages = loadStages()) {
     event: stages[at.get(g.stage)]?.event, matcher: stages[at.get(g.stage)]?.matcher ?? null,
   })));
   guards.sort((a, b) => at.get(a.stage) - at.get(b.stage) || a.card.localeCompare(b.card) || a.check.localeCompare(b.check));
-  return `${JSON.stringify({ generatedBy: 'scripts/records.js', generatedFrom: 'practices/*.md', guards }, null, 2)}\n`;
+  const conditions = list.filter((r) => r.status === 'Accepted').flatMap((r) => conditionsOf(r.text ?? '')
+    .map(({ name, text, checks, judgment }) => ({ card: r.number, name, text, checks, judgment })));
+  return `${JSON.stringify({ generatedBy: 'scripts/records.js', generatedFrom: 'practices/*.md', guards, conditions }, null, 2)}\n`;
 }
 
 // The ladder's three generated blocks: from the line `<!-- BEGIN generated: NAME (...) -->` to `<!-- END generated: NAME -->`.
@@ -294,6 +346,7 @@ export function strays(out = outputs(), dir = BUNDLE) {
 
 function main() {
   const bad = [...problems('adr'), ...problems('practices')];
+  if (!bad.length) bad.push(...conditionProblems(records('practices')));
   if (bad.length) {
     console.error(bad.join('\n'));
     process.exit(1);

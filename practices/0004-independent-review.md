@@ -13,7 +13,9 @@
 
 ## Practice
 
-Whoever wrote a change never reviews or audits it. A fresh reviewer checks it against the plan and the project's rules before it is shared; mechanical checks run as scripts, judgment comes from the reviewer.
+- **not-the-author:** Whoever wrote a change never reviews or audits it. *(checked by `read_only_roles`; judgment: who wrote what through a program the edit tools don't see)*
+- **fresh-review:** A fresh reviewer checks it against the plan and the project's rules before it is shared, after its last edit. *(checked by `review_after_last_edit`, `record_review_done`; judgment: whether the review was a good one, and files changed through the shell)*
+- **scripts-first:** Mechanical checks run as scripts; judgment comes from the reviewer. *(judgment: which part of a review is mechanical is a matter of reading it)*
 
 ## Why
 

@@ -31,6 +31,31 @@ HANDOVER_TOOLS = [
     r"mcp__.*Claude_Docs__(batch|update|create|delete)",
     r"mcp__.*github__(?!(?:get|list|search)_)(?!.*_read$).+",
 ]
+MESSAGE_TOOLS = ("SendMessage",)   # that speak to an agent already started
+# Tools known to send nothing out of the chat: Claude Code's own that read, work or ask; memory; the browsers (what
+# they do on a page is asked by the host); and any server's tool whose name says it only reads.
+QUIET_TOOLS = [
+    r"Read|Grep|Glob|LS|Edit|Write|NotebookEdit|NotebookRead|Bash|BashOutput|KillShell|KillBash|Monitor|PowerShell",
+    r"Agent|Skill|ToolSearch|AskUserQuestion|SendMessage|SendUserMessage|SubagentHandback|StructuredOutput",
+    r"(?:Task|Todo|Enter|Exit|Web|List|Read|Search|Suggest|Refresh|Report|Show|Mcp)[A-Z]\w*|Task|ReadNotifications",
+    r"(?:Cron|Schedule|Push)[A-Z]\w*|enable__\w+|propose_skills",
+    r"LSP|Sleep|mcp__(?:memory|claude-in-chrome|remote-browser|computer-use|Claude_Browser|ide|context7)__.+",
+]
+# Another server's tool is judged by the words of its own name: the first or the last says it reads, and none says that
+# it writes.
+READS_FIRST = {"get", "list", "search", "read", "fetch", "find", "query", "describe", "show", "view", "count", "guide",
+               "help", "compare", "lookup", "recent"}
+# What a reading name can end in, though it is a writing word too: get_commit reads one.
+THINGS = {"comment", "commit", "copy", "email", "mail", "merge", "message", "patch", "post", "run", "set", "share",
+          "update"}
+READS_LAST = {"search", "find", "fetch", "query", "get", "status", "info", "read", "tree", "list"}
+# Words of a name that say it changes or sends something, whatever else it says (find_and_replace).
+WRITING_WORDS = {"add", "append", "apply", "approve", "archive", "assign", "broadcast", "cancel", "change", "clear",
+                 "close", "comment", "commit", "copy", "create", "delete", "deploy", "drop", "edit", "email",
+                 "execute", "forward", "insert", "invite", "mail", "mark", "merge", "message", "move", "notify",
+                 "patch", "post", "publish", "purge", "push", "put", "remove", "rename", "replace", "reply",
+                 "resolve", "run", "save", "send", "set", "share", "submit", "sync", "transfer", "trigger", "tweet",
+                 "update", "upload", "upsert", "write"}
 FILE_TOOLS = ("SendUserFile",)   # those of them that only send files to the user
 # Where an administrator's settings file is, by system (Claude Code's managed settings page). A policy delivered another
 # way (from claude.ai, a device profile, the registry) is in none of these, so it is not seen.
@@ -187,6 +212,23 @@ def keeps_record(tool, given):
     if isinstance(method, str):
         return method.strip().lower() not in PROJECT_WRITES
     return not any(w in str(given).lower() for w in PROJECT_WRITES)
+
+
+def sends_nothing(tool):
+    """Whether a tool is known to hand nothing over (Projects is judged by what the call does: keeps_record and
+    writes_handoff)."""
+    if tool == "Projects":
+        return True
+    if any(re.fullmatch(p, tool) for p in QUIET_TOOLS):
+        return True
+    if not tool.startswith("mcp__"):
+        return False
+    words = [w.lower() for w in re.split(r"[_\W]+|(?<=[a-z0-9])(?=[A-Z])", tool.rpartition("__")[2]) if w]
+    if len(words) > 1 and words[0] in tool.lower().rpartition("__")[0]:   # slack_read_channel, of a server named slack
+        words.pop(0)
+    if len(words) > 1 and words[0] in READS_FIRST and words[-1] in THINGS and not {"and", "or", "then"} & set(words):
+        words.pop()
+    return bool(words) and (words[0] in READS_FIRST or words[-1] in READS_LAST) and not set(words) & WRITING_WORDS
 
 
 def writes_handoff(tool, given):

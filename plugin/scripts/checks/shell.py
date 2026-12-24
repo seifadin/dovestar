@@ -1,11 +1,14 @@
 """Checks of the shell stage: before a shell command (Bash, or Monitor, which runs one in the background). A PowerShell
 command is judged by the release guard and the data folder guard only (powershell.py)."""
+import contextlib
+import hashlib
 import json
 import os
 import re
 import shlex
 
 import approval
+import conditions
 import context_cost
 import estimates
 import hosts
@@ -14,24 +17,71 @@ import limits
 import plan_file
 import powershell
 import program_code
+import reading
 import release_guard as judge_module
 import team_sizing
 from data_guard import DATA_VARIABLE, ENTRY_LOADED, ENTRY_STARTED, HOOK_ENTRIES, RUNS_TEXT, DataGuard
 from guard_context import MAIN, PROTECTED
 from hook_support import base_role, data_folder
 from hosts.port import POWERSHELL
-from shell_commands import SUB, Unreadable, command_word, plain_words, simple_commands
+from shell_commands import (
+    SUB,
+    Unreadable,
+    command_word,
+    has_other_ways,
+    other_ways,
+    plain_words,
+    simple_commands,
+    texts_read,
+)
 from shell_pipelines import PIPED, pipelines, run_text
 from shell_writes import DOUBT, RAW, shell_targets, writes
 
 from checks import check
-from checks.write import ahead_note, not_ready, start_building
+from checks.prompt import open_lines
+from checks.write import ahead_note, start_building
 
 
 @check(fail_closed=True, override=False)
 def release_guard(ctx):
     reason = judge_module.judge(ctx.event)
     return {"finding": reason, "fix": None} if reason else start_missed(ctx)
+
+
+def by_reader(ctx):
+    return bool(ctx.agent_id) and base_role(ctx.event.agent_role) == reading.ROLE
+
+
+@check(fail_closed=True, override=False)
+def reader_only_answers(ctx):
+    """The reader of the work owner's answer runs the one command that gives its verdict."""
+    if not by_reader(ctx) or reading.SAID.fullmatch(ctx.command.strip()):
+        return None
+    return {"finding": "the reader only gives its verdict.", "fix": "run one of the three commands in the brief"}
+
+
+@check()
+def confirm_by_reading(ctx):
+    """The plan is confirmed when the reader's own command says that the work owner's message approves it. The host
+    names the agent that runs a command, so no other caller can say it; the message, the plan and any question must
+    still be the ones it was started for, and the first verdict is the only one."""
+    said = reading.SAID.fullmatch(ctx.command.strip()) if by_reader(ctx) else None
+    given = ctx.state["reading"]
+    if not said or not given or ctx.event.agent_role != reading.AGENT or \
+            ctx.agent_id in ctx.state["readers"].get("ended", []):   # one that ended can be spoken to again
+        return None
+    ctx.state["reading"] = {}
+    last, pending = ctx.state["lastWords"], ctx.state.get("pending")
+    same = ctx.plan and ctx.plan.get("state") == "planned" and given.get("plan") == reading.plan_digest(ctx.plan) and \
+        last.get("prompt") == given.get("prompt") and reading.digest(str(last.get("text"))) == given.get("words")
+    if said.group(1) != "approves" or not same or \
+            (pending and pending.get("check") not in ctx.defaults.get("readyChecks", [])):
+        return {"note": "Dovestar: nothing is confirmed by this reading."}
+    approval.confirm(ctx, given["prompt"], open_lines(ctx) or ())
+    ctx.plan["confirmedBy"]["reading"] = given["words"]
+    ctx.state["pending"] = None
+    return {"note": "Dovestar: the plan is recorded as confirmed by the work owner's message, as a separate reader "
+                    "read it."}
 
 
 def start_missed(ctx):
@@ -109,6 +159,46 @@ def protected_paths(ctx):
     return [os.path.join(base, name) for base in {ctx.data_dir, os.path.realpath(ctx.data_dir)} for name in PROTECTED]
 
 
+def doubt(ctx, held):
+    """The question about a script's doubt (decision 0046). His yes covers what was read (held: the scripts and the code
+    of the programs they run, in each way the line can be read), in the folder it runs in; one given for anything else
+    is dropped."""
+    read = hashlib.sha256(json.dumps([ctx.cwd or ctx.project_dir, *held]).encode()).hexdigest()
+    ctx.state["passes"] = [p for p in ctx.state["passes"]
+                           if p.get("check") != ctx.check_name or p.get("scripts") == read]
+    return {"ask": True, "holds": {"scripts": read},
+            "covers": "this command once, while the scripts that could be read stay as they are",
+            "finding": "a script this command runs holds a pattern that could stand for the folder of the guards' own "
+                       "records. Reading it can't tell whether it touches them, and it may change or delete them. "
+                       "A file it finds only while it runs is not read.",
+            "fix": "answer y only if you trust the script; or leave it out"}
+
+
+def read_one_way(ctx, guard, where):
+    """The line judged as the reading in hand takes it: (why it is refused, or None; its fix; whether a doubt stays)."""
+    why = guard.judge(ctx.command, where)
+    doubted, fix = bool(why) and guard.in_doubt(ctx.command, where) is not None, guard.fix
+    if why and not doubted:
+        return why, fix, False
+    harder = program_touches(ctx, guard)
+    if harder:
+        return harder, guard.fix, False
+    return None, None, doubted
+
+
+def everything_read(command, where):
+    """The scripts' texts a line runs, the code of its programs, and the same for each line those programs start."""
+    lines, held = [command], []
+    with contextlib.suppress(Unreadable):
+        lines += [line for _, line in program_code.lines_started(command, where)]
+    for line in lines:
+        held.append(line)
+        with contextlib.suppress(Unreadable):
+            held += texts_read(line, where) or []
+            held += [code.text for code in program_code.codes(line, where)]
+    return held
+
+
 @check(fail_closed=True, override=False)
 def guard_data_protected_shell(ctx):
     """A command may not name the plugin's data folder, where the guards keep their own records, except to run
@@ -129,13 +219,24 @@ def guard_data_protected_shell(ctx):
     default = (os.path.normpath(ctx.data_dir) == os.path.normpath(data_folder())
                and not os.environ.get("CLAUDE_PLUGIN_DATA"))
     guard = DataGuard(ctx.data_dir, ctx.defaults, os.path.dirname(os.path.dirname(os.path.abspath(__file__))), default)
-    why = guard.judge(ctx.command, ctx.cwd or ctx.project_dir) or program_touches(ctx, guard)
+    where = ctx.cwd or ctx.project_dir
+    why, fix, doubted = read_one_way(ctx, guard, where)
+    if not why and has_other_ways(ctx.command, where):   # a second reading can only stop more, or add a doubt
+        with other_ways():
+            why, fix, also = read_one_way(ctx, guard, where)
+        doubted = doubted or also
+    if not why and doubted:
+        held = everything_read(ctx.command, where)
+        with other_ways():
+            held += everything_read(ctx.command, where)
+        return doubt(ctx, held)
     if not why:
         return None
     return {"finding": f"{why}; the guards' own records (the plans, the state files, the integrity file) are written "
                        "only by the hooks and the plan_file.py and guard_state.py tools.",
-            "fix": guard.fix or ("use plan_file.py or guard_state.py for the plan and the counts; read with cat or "
-                                 "grep; keep the open-points list by a named file inside open-points/")}
+            "fix": fix or (
+                "use plan_file.py or guard_state.py for the plan and the counts; read with cat or grep; keep the "
+                "open-points list by a named file inside open-points/")}
 
 
 @check()
@@ -350,10 +451,17 @@ def ready_gate_shell(ctx):
         [f"{w} (the project folder, or a folder above it)" for w in whole] + doubts
     if not rels:
         return None
-    found = not_ready(ctx)
-    if found:
-        return {"finding": f"this command writes {rels[0]} before the work is ready: {found['finding']}",
-                "fix": found["fix"]}
+    ctx.cache["staysInSize"] = lambda: outside_approved(ctx, paths, unread, whole, doubts)
+    found = conditions.run(ctx, "ready_gate_shell")
+    if found and found.get("finding"):
+        return {**found, "finding": f"this command writes {rels[0]} before the work is ready: {found['finding']}"}
+    if paths:
+        ctx.after_allow.append(lambda: start_building(ctx))
+    return ahead_note(ctx, found)
+
+
+def outside_approved(ctx, paths, unread, whole, doubts):
+    """A plan started on approval ahead keeps to the files approved: the finding for a line that writes others."""
     approved = (ctx.plan.get("confirmedBy") or {}).get("approvedPaths")
     outside = [ctx.relpath(p) for p in paths
                if isinstance(approved, list) and not approval.inside(ctx.plan_path(p) or ctx.relpath(p), approved)]
@@ -364,9 +472,7 @@ def ready_gate_shell(ctx):
         return {"finding": f"this command writes {outside[0]}, outside the files the work owner approved ahead for "
                            f"this plan ({', '.join(approved)}).",
                 "fix": "keep to the files approved, or write the plan again with this file for the work owner's yes"}
-    if paths:
-        ctx.after_allow.append(lambda: start_building(ctx))
-    return ahead_note(ctx)
+    return None
 
 
 @check()

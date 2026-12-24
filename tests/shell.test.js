@@ -266,7 +266,7 @@ test('a large script is read once, however many checks of the shell stage ask fo
     '        asked[name][text] += len(text) > 5000',
     '        return real(text, *more)',
     '    return count',
-    's.scan = functools.lru_cache(**s.scan.cache_parameters())(counted("scan", s.scan.__wrapped__))',
+    's.scan_once = functools.lru_cache(**s.scan_once.cache_parameters())(counted("scan", s.scan_once.__wrapped__))',
     's.words_of = counted("split", s.words_of)',
     'import guard_engine',
     'try:',

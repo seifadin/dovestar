@@ -5,14 +5,14 @@ Enforced-by lines), the chat's plan file and its state file, then runs the stage
 
   - a guard runs when its card is Core, or the profile says it follows that card (nothing here names a
     card); a check that can't be overridden always runs, at block; the effective mode is the profile's Guard
-    modes line, else the card's mode for a check named in defaults' blockFromStart, else warn (decision 10: a
-    new guard warns first); a check at warn reports its finding and never denies (a stage whose event can't
-    deny is always warn);
+    modes line, else deny for a check named in defaults' denyFromStart, the card's mode for one in
+    blockFromStart, and warn for the others, whose cards say so (decision 0045); a check at warn reports its
+    finding and never denies (a stage whose event can't deny is always warn);
   - the fail-closed checks run first in a stage;
   - a check at block that returns a finding denies the call with a 🔴 y/N question the user alone answers
     (the next message, read by the prompt stage): a yes lets the next matching call through once, or what the
-    question says it covers (decision 0034); a check without an override denies plainly; the first denial ends
-    the stage;
+    question says it covers (decision 0034); a check without an override denies plainly, unless its finding is
+    one the user alone can judge ("ask": decision 0046); the first denial ends the stage;
   - an error inside a check is a warning (details in errors.log) and lets the call through, except in a
     fail-closed check at block, which denies; a missing guards.json falls back to the registered checks;
   - slow work (the audit, git, a fingerprint, the version of Claude Code) is done before the lock is
@@ -38,6 +38,7 @@ import guard_context
 import guard_state
 import hosts
 import plan_file
+import reading
 from guard_context import MAIN
 from hook_support import base_role, locked, now, read_json, record_error
 
@@ -93,7 +94,7 @@ def effective_mode(ctx, guard, entry):
     deny: warn. A stage that can ask nothing (stages.json: asks false) denies where a line says block. A check that
     can't be overridden: deny. A Guard modes line, which the owner asked for, wins. With
     no line: deny for a check in defaults' denyFromStart (the boundaries), the card's mode for one in
-    blockFromStart (the hand-over gate and the two budgets, the only questions), and warn for every other."""
+    blockFromStart (the questions that are the owner's to answer), and warn for the others, whose cards say warn."""
     if not ctx.can_block:
         return "warn"
     if not entry.override:
@@ -154,10 +155,11 @@ def stopped(ctx, guard, entry, result):
     yes lets it through. A yes is used up only when the call goes through: another guard may still stop it."""
     name, finding, fix = guard["check"], result["finding"], result.get("fix")
     pass_ = next((p for p in ctx.state["passes"] if (p.get("check"), p.get("key")) == (name, ctx.key())), None)
-    if entry.override and pass_:
+    may_ask = result.get("ask") or (entry.override and not result.get("deny"))   # ask: this finding is his to answer
+    if may_ask and pass_:
         ctx.after_allow.append(lambda: spend(ctx, pass_))
         return None, f"Dovestar: {name} let this one through, as the user answered yes."
-    if entry.override and ctx.mode == "block":
+    if result.get("ask") or (may_ask and ctx.mode == "block"):
         return ask(ctx, guard, finding, fix, result), None
     return told(guard, finding, fix), None   # denied: no question, Claude fixes it
 
@@ -213,6 +215,8 @@ def bookkeep(ctx):
     state = ctx.state
     if ctx.stage == "agent-start":
         role = base_role(ctx.event.started_role) or "general-purpose"
+        if role == reading.ROLE:   # no part of the work, so no run of the plan
+            return
         state["agentRuns"] += 1
         state["agentStarts"][role] = state["agentStarts"].get(role, 0) + 1
         owner = OWNER.search(ctx.event.brief)

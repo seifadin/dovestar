@@ -1,14 +1,16 @@
 """Checks of the agent-start stage: before the Agent tool starts a subagent."""
 import re
 
+import conditions
 import estimates
 import hosts
 import levels
 import plan_file
+import reading
 from hook_support import base_role
 
 from checks import check
-from checks.write import ahead_note, not_ready, start_building
+from checks.write import ahead_note, start_building
 
 ABSOLUTE_PATH = re.compile(r"(?<![\w./-])(?:/[\w.@+-]+){2,}|(?<![\w])[A-Za-z]:[\\/][\w.\\/-]+")
 
@@ -26,11 +28,11 @@ def role(ctx):
 def ready_gate_agents(ctx):
     if role(ctx) in ctx.defaults.get("readOnlyRoles", []):
         return None   # a role that only reads may start before the plan is confirmed
-    found = not_ready(ctx)
-    if found:
-        return {"finding": f"starting an agent before the work is ready: {found['finding']}", "fix": found["fix"]}
+    found = conditions.run(ctx, "ready_gate_agents")
+    if found and found.get("finding"):
+        return {**found, "finding": f"starting an agent before the work is ready: {found['finding']}"}
     ctx.after_allow.append(lambda: start_building(ctx))
-    return ahead_note(ctx)
+    return ahead_note(ctx, found)
 
 
 @check()
@@ -39,7 +41,7 @@ def agent_budget(ctx):
     built-in row; estimates.py): past the plan's own estimate, a note (the estimate was a forecast); past the top,
     the work owner is asked once for the plan (decision 0026). A plan with no range is held to its estimate. The
     estimate may be [best, likely, worst]: its worst case is what was confirmed."""
-    if not ctx.plan:
+    if not ctx.plan or role(ctx) == reading.ROLE:
         return None
     points = estimates.three_points((ctx.plan.get("estimate") or {}).get("agentRuns"))
     estimate = points[2] if points else None
@@ -166,6 +168,8 @@ def agent_level(ctx):
 
 @check()
 def brief_6w1h(ctx):
+    if role(ctx) == reading.ROLE:
+        return None   # its brief is written by a script (reading_brief)
     text = brief(ctx)
     missing = [w for w in ctx.defaults.get("briefLabels", [])
                if not re.search(rf"(?im)^[ \t>*_#-]*\**{re.escape(w)}\**[ \t]*[:\-\u2014\u2013]", text)]
@@ -178,3 +182,33 @@ def brief_6w1h(ctx):
     return {"finding": f"the brief for the {role(ctx)} lacks {', '.join(missing)}.",
             "fix": "answer each question once, in one place (who, what, why, where, when, how), and name the files by "
                    "absolute path"}
+
+
+@check(fail_closed=True, override=False)
+def reading_brief(ctx):
+    """The reader of the work owner's answer gets the brief that reading.py writes from his own message, to the letter:
+    nothing the session adds can lead it. It is started once for a message."""
+    if role(ctx) != reading.ROLE:
+        return None
+    if ctx.event.started_role != reading.AGENT:
+        return {"finding": f"{ctx.event.started_role} is not the plugin's own reader.", "fix": f"start {reading.AGENT}"}
+    fix = "print the brief with plan_file.py reading --file <plan file>, and pass it whole and unchanged"
+    why = reading.why_not(ctx.plan, ctx.state, ctx.defaults.get("readyChecks", []))
+    if why:
+        return {"finding": f"{why}.", "fix": "ask the work owner in one short question"}
+    models = ctx.profile.get("models") or {}
+    if isinstance(models.get(reading.LEVEL), dict) and \
+            reading.LEVEL not in levels.named(models, str(ctx.event.started_model or "")):
+        row = models[reading.LEVEL]
+        return {"finding": f"the reader runs on level {reading.LEVEL}.",
+                "fix": f"start it with model {row.get('start') or row.get('model')}"}
+    if brief(ctx).strip() != reading.brief(ctx.plan, ctx.state).strip():
+        return {"finding": "the reader's brief is not the one made from the work owner's message.", "fix": fix}
+
+    def begin():
+        last = ctx.state["lastWords"]
+        last["read"] = True
+        ctx.state["readers"]["open"] = True
+        ctx.state["reading"] = {"plan": last["plan"], "prompt": last["prompt"], "words": reading.digest(last["text"])}
+    ctx.after_allow.append(begin)
+    return None

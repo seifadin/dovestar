@@ -11,7 +11,8 @@
 
 ## Practice
 
-Secrets live in local environment files that version control ignores, or in a secret store. The repository holds only an example file naming each variable without its value. Anything a build ships to users never contains a secret.
+- **no-secret-written:** Secrets live in local environment files that version control ignores, or in a secret store. The repository holds only an example file naming each variable without its value. *(checked by `secrets_in_write`; judgment: whether the ignore file and the example file are complete)*
+- **no-secret-shipped:** Anything a build ships to users never contains a secret. *(judgment: the guards don't read what a build makes)*
 
 ## Why
 

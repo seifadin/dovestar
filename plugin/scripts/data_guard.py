@@ -13,7 +13,9 @@ A reference is the folder's path, `$CLAUDE_PLUGIN_DATA` or `${CLAUDE_PLUGIN_DATA
 the folder, a word that resolves into it (symlinks, `..`, a glob that can select it, the part after an `=`), a
 path to a folder that holds it given to a command that can delete or move it (defaults' parentDestroyingCommands;
 `find` only with -delete or an -exec that runs more than a read-only command), or a relative word after a `cd` into it.
-A `case` pattern such as `/*` is read as a path too, a false alarm. Paths are compared without regard to
+A `case` pattern such as `/*` is read as a path too: reading can't tell it from one safely (decision 0046). Where only
+a pattern in a script the line runs could stand for the folder, the work owner is asked
+(in_doubt). Paths are compared without regard to
 case (a case-insensitive disk). A line that names the folder also makes suspect the commands whose words are
 built (`$`, a substitution; a glob is judged by what it can select), and makes `xargs` and `parallel` suspect
 (what they run comes from a pipe).
@@ -34,8 +36,8 @@ too, since something may take it away again, and the message names the form that
 program this reader does not know to start others (setpriv, su), through words built while the line runs, or fed to a
 shell from its file.
 The plugin's own tool doesn't count on a line that sets or exports a PYTHON… variable. What it can't know: a path
-built from variables the line doesn't name, a loop that reads names from a pipe, and what an interpreter does with
-text.
+built from variables the line doesn't name, names that come from a pipe, a here-document or a here-string, a quoted
+value with a line break in it, a brace list, and what an interpreter does with text.
 """
 import fnmatch
 import itertools
@@ -44,7 +46,16 @@ import re
 from collections import Counter
 
 from guard_context import PROTECTED
-from shell_commands import SHELLS, SUB, Unreadable, command_word, locate, simple_commands
+from shell_commands import (
+    SHELLS,
+    SUB,
+    Unreadable,
+    command_word,
+    locate,
+    simple_commands,
+    texts_read,
+    typed_only,
+)
 
 GLOB = re.compile(r"[*?\[\]{}]")
 HOOK_ENTRIES = ("guard.sh", "guard_engine.py")   # what the host runs for each stage
@@ -112,7 +123,7 @@ def real_path(path):
 
 class DataGuard:
     def __init__(self, data_dir, defaults, scripts_dir, default_folder, root_dir=None):
-        self.defaults, self.judged = defaults, {}
+        self.defaults, self.judged, self.default_folder = defaults, {}, default_folder
         self.scripts = real_path(scripts_dir)
         self.plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or root_dir or os.path.dirname(self.scripts)
         self.data = os.path.normpath(data_dir)
@@ -386,10 +397,29 @@ class DataGuard:
         return (f"`{' '.join(words)[:80]}` names the data folder: {foreign} is not the plugin's own {name}, which is "
                 f"in {self.scripts}")
 
+    def outright(self, word, here, base, args):
+        """Whether a word that names the folder leaves no doubt: the target of a deletion, or a name with no pattern in
+        it (the brackets of a[0]=… are none, nor are those of the folder the line runs in)."""
+        return self.destroys(base, args) or any(
+            text and not GLOB.search(self.expand(text, "")) and self.refers(text, here)
+            for text in (word, word.partition("=")[2]))
+
+    def in_doubt(self, command, cwd):
+        """After judge found something: the texts of the scripts the line runs, when only they raise a doubt no reading
+        can settle, else None. The line as typed is clean, everything was read, and a pattern in a script could stand
+        for the folder, no more: nothing names it without one, runs in it, or gives it to a deletion."""
+        texts = texts_read(command, cwd or None) if self.only_named and not self.fix else None
+        if texts is None or any(self.pattern.search(text) for text in texts):
+            return None
+        with typed_only():
+            typed = DataGuard(self.data, self.defaults, self.scripts, self.default_folder).judge(command, cwd)
+        return texts if typed is None else None
+
     def judge(self, command, cwd):
         """The text of what is wrong with the command, or None. A line that can't be read and names the folder is
         wrong too: it can't be judged."""
         self.fix, self.repeated, self.plain_assignment, self.judged = None, set(), False, {}
+        self.only_named = False   # whether what is wrong is no more than a pattern that could stand for the folder
         try:
             commands, unreadable = simple_commands(command, cwd or None), None
         except Unreadable as reason:
@@ -425,6 +455,7 @@ class DataGuard:
             return f"`{shown[:80]}` runs a hook stage by hand, which could record an answer nobody gave"
         for i, step in enumerate(steps):
             if not self.allowed(step, named, python_set, (steps, i + 1)):
+                self.only_named = not any(s[5] or any(self.outright(w, s[4], s[3], s[2]) for w in s[6]) for s in steps)
                 return self.denied(step[0], step[1], step[2], step[4])
         for target in (self.substitute(strip_quotes(t), known) for t in REDIRECT.findall(command)):
             if named and self.built(target):

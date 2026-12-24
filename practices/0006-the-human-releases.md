@@ -12,7 +12,7 @@
 
 ## Practice
 
-Agents may build, test and prepare a change, but committing, pushing, publishing and releasing stay with the human, enforced by a hook rather than by trust.
+- **human-releases:** Agents may build, test and prepare a change, but committing, pushing, publishing and releasing stay with the human, enforced by a hook rather than by trust. No answer opens it. *(checked by `release_guard`, `pushes_turned_off`)*
 
 ## Why
 
@@ -20,4 +20,4 @@ A release reaches users and can't be taken back quietly; the decision needs some
 
 ## How to check
 
-A hook blocks agents from commit, push, publish and deploy commands; the project's docs say who releases. The release guard blocks those commands for agents, and has no override: the human releases. Where the host lets a session set variables for its commands, pushes are also turned off by git's own setting, so one started inside a program stops too.
+The project's docs say who releases. The release guard blocks agents' commit, push, publish and deploy commands, and has no override. Handing files over, or writing the handoff document, is no release: card 0014's gate asks about those. Where the host lets a session set variables for its commands, pushes are also turned off by git's own setting, so one started inside a program stops too.

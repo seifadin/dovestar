@@ -11,15 +11,14 @@
 
 ## Practice
 
-Before acting on a request, state on three lines what will be done, what won't, and where the work stops, each starting with a bullet (•), a label and a colon, in this order:
+- **scope-line:** Before acting on a request, state on three lines what will be done, what won't, and where the work stops, each starting with a bullet (•), a label and a colon, in the order below. Exception: a reply that only answers a question needs none. *(checked by `working_reminder`; judgment: the reminder asks for the lines; no hook reads the reply)*
+- **reading-stated:** When an instruction holds an ambiguous word ("all", "fix", "continue", "finish"), state the reading taken, or ask when a wrong reading would be costly. *(judgment: whether the reading is right is the person's to say)*
 
 ```text
 • Scope: <what will be done>
 • Not: <what won't be done>
 • Stop: <where the work stops>
 ```
-
-When an instruction holds an ambiguous word ("all", "fix", "continue", "finish"), state the reading taken, or ask when a wrong reading would be costly. A reply that only answers a question needs no scope line.
 
 ## Why
 

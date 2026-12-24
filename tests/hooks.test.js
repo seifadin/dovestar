@@ -440,7 +440,7 @@ test('gate: a "none" line in the profile adds nothing', () => {
   const e = openEnv();
   diskProfile(e.project, '## Delivery commands\n- none\n\n## Delivery tools\n- None.\n');
   assert.equal(gate(e, shell('ls none-such')).status, 0);
-  assert.equal(gate(e, call('None')).status, 0);
+  assert.doesNotMatch(gate(e, call('None')).stderr, /None hands work over/, 'only a tool nobody knows');
 });
 
 test('gate: shell hand-overs pass when nothing is open', () => {

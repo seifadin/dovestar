@@ -229,6 +229,7 @@ function mkRoot() {
     cpSync(join(repo, p), join(root, p), { recursive: true });
   }
   mkdirSync(join(root, 'plugin', 'scripts'), { recursive: true });
+  cpSync(join(repo, 'plugin', 'scripts', 'conditions.py'), join(root, 'plugin', 'scripts', 'conditions.py'));
   writeFileSync(join(root, 'plugin', 'scripts', 'stages.json'), JSON.stringify({ stages: FULL_STAGES }));
   writeFileSync(join(root, 'plugin', 'scripts', 'defaults.json'), JSON.stringify(DEFAULT_DATA));
   writeFileSync(join(root, 'plugin', 'skills', 'plan', 'references', 'ladder.md'), LADDER_TEXT);

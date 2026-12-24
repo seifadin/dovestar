@@ -2,6 +2,7 @@
 import guard_state
 import hosts
 import limits
+import reading
 from hook_support import base_role
 
 from checks import check
@@ -16,6 +17,10 @@ def record_review_done(ctx):
         if ctx.first_use("agent_type at stop", False):
             return ctx.warn_only("the subagent's stop names no agent_type and no linked role, so its review (if it "
                                  "was one) was not recorded.")
+        return None
+    if role == reading.ROLE:   # with or without a verdict, its reading is over, and it is never heard again
+        ctx.state["reading"] = {}
+        ctx.state["readers"] = {"open": False, "ended": [*ctx.state["readers"].get("ended", []), ctx.agent_id]}
         return None
     guard_state.note_finished(ctx.state, role, ctx.defaults)
     return None

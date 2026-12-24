@@ -16,9 +16,11 @@ Skills call only this script:
                                              (estimates.py: P90 of the project's past sprints, else the
                                              built-in row), with each three-point estimate's PERT mean
   python3 plan_file.py fit      --file F     the size the ladder gives the plan's scores
+  python3 plan_file.py reading  --file F     the brief for the yes-reader, on the work owner's last message (reading.py)
 
-Exit 0, or 2 with the reason on stderr. "confirmed" is never set here: only the hooks set it, from the
-work owner's own message (record_confirmation) or his approval ahead at a ready gate (approval.py, decision 0029).
+Exit 0, or 2 with the reason on stderr. "confirmed" is never set here: only the hooks set it, from the work owner's own
+message (record_confirmation, or confirm_by_reading where a reader judged it) or his approval ahead at a ready gate
+(approval.py, decision 0029).
 """
 import importlib
 import json
@@ -28,7 +30,7 @@ import sys
 import time
 
 import estimates
-from hook_support import chat_file, data_folder, glob_match, locked, read_json, why_unwritten, write_json
+from hook_support import base_role, chat_file, data_folder, glob_match, locked, read_json, why_unwritten, write_json
 
 STATES = ["planned", "confirmed", "building", "checking", "delivering", "delivered"]
 SIZES = ["XS", "S", "M", "L"]
@@ -268,6 +270,49 @@ def fit(plan):
     return next((size for size in SIZES if size in rows and fits(rows[size], plan["scores"], risk)), None)
 
 
+def ladder_roles(size, visible, developers, questions, has_map):
+    """[(role, agents)] the ladder calls for at a size, the main session's own roles left out."""
+    if size == "XS":
+        return []
+    if size == "S":
+        return [("reviewer", 1)]
+    if size == "M":
+        return [("developer", developers), ("tester", 1), ("reviewer", 1)]
+    return [("explorer", 0 if has_map else 1), ("researcher", questions), ("orchestrator", 1),
+            ("developer", developers), ("tester", 1), ("visual-checker", int(visible)), ("reviewer", 1), ("auditor", 1)]
+
+
+TEAM_ROLES = ("explorer", "researcher", "orchestrator", "developer", "tester", "visual-checker", "reviewer", "auditor")
+
+
+def others_build(plan):
+    """Whether a part to build has another owner than the main session, so that a developer runs."""
+    return any(isinstance(p, dict) and p.get("role") == "developer" and p.get("owner") != "main"
+               for p in rows(plan.get("parts")))
+
+
+def team_problems(plan):
+    """The roles the ladder calls for at the plan's size that its team lacks, as plain sentences. A developer is called
+    for where a part to build has another owner than the main session. The explorer may be left out only where the plan
+    says, in "map", how the main session came to hold the map."""
+    if not isinstance(plan, dict) or plan.get("size") not in SIZES:
+        return []
+    scores, given = plan.get("scores"), plan.get("map")
+    visible = isinstance(scores, dict) and scores.get("visible") is True
+    held = isinstance(given, str) and bool(given.strip())
+    named = [base_role(t.get("role")) for t in rows(plan.get("team")) if isinstance(t, dict)]
+    idle = [f"the team names {r!r}, which no agent runs as" for r in named if r not in TEAM_ROLES]
+    called = [(role, agents) for role, agents in ladder_roles(plan["size"], visible, 0, 0, held) if role != "developer"]
+    why = {"explorer": ' (or "map": how the main session came to hold the map)',
+           "developer": " for a part the main session doesn't own"}
+    return idle + [f"the team lacks the {role} the ladder calls for at size {plan['size']}{why.get(role, '')}"
+            for role, agents in [*called, ("developer", int(others_build(plan)))] if agents and role not in named]
+
+
+PLAN_TEXTS = {"mainModel": "the main session's model ID",
+              "map": "how the main session came to hold the map, in place of an explorer"}
+
+
 def problems(plan):
     """What is wrong with a plan's shape, as plain sentences (none when it is fine)."""
     if not isinstance(plan, dict):
@@ -290,10 +335,12 @@ def problems(plan):
     for i, item in enumerate(rows(plan.get("team"))):
         if not isinstance(item, dict) or not isinstance(item.get("role"), str):
             found.append(f"team[{i}] needs a role")
-    if "mainModel" in plan and not isinstance(plan["mainModel"], str):
-        found.append("mainModel must be the main session's model ID, as text")
+    found += [f"{key} must be {what}, as text" for key, what in PLAN_TEXTS.items()
+              if key in plan and not (isinstance(plan[key], str) and plan[key].strip())]
     if "profile" in plan and not isinstance(plan["profile"], dict):
         found.append("profile must be an object")
+    if fit(plan) in (None, plan.get("size")):   # the ladder's roles are those of the plan's true size
+        found += team_problems(plan)
     return (found + named_problems(plan) + estimate_problems(plan) + housekeeping_problems(plan)
             + assumption_problems(plan) + ahead_problems(plan))
 
@@ -347,6 +394,12 @@ def is_confirmed(plan):
 def was_confirmed(plan):
     """Confirmed at some point, delivered included: the hand-over checks still apply to a delivered plan's work."""
     return bool(plan) and plan.get("state") in STATES and STATES.index(plan["state"]) >= STATES.index("confirmed")
+
+
+def in_work(plan):
+    """Confirmed at some point, or confirmed work whose plan was written or snapshot again since: what a hand-over must
+    meet still applies."""
+    return was_confirmed(plan) or bool(plan and plan.get("inHand"))
 
 
 def end_at_handover(plan):
@@ -441,8 +494,7 @@ def hooks_silent(path):
     """Warn when no Dovestar hook has run in this chat: its state file (beside the plans folder, with the plan
     file's name) records no message seen by the prompt hook. The guards then aren't running here: a host that
     doesn't run plugin hooks (such as a cloud thread of a Project), or hooks turned off."""
-    state = os.path.join(os.path.dirname(os.path.dirname(path)), "state", os.path.basename(path))
-    found = read_json(state)
+    found = read_json(state_beside(path))
     timings = found.get("timings") if isinstance(found, dict) else None
     prompt = timings.get("prompt") if isinstance(timings, dict) else None
     runs = prompt.get("runs") if isinstance(prompt, dict) else None
@@ -519,9 +571,23 @@ def state_command(path, plan, target):
     save(path, plan)
 
 
+def state_beside(path):
+    """The chat's state file: beside the plans folder, with the plan file's name."""
+    return os.path.join(os.path.dirname(os.path.dirname(path)), "state", os.path.basename(path))
+
+
+def reading_command(path, plan):
+    reading = importlib.import_module("reading")   # late: it reads this module
+    state = read_json(state_beside(path), {})
+    why = reading.why_not(plan, state, defaults().get("readyChecks", []))
+    if why:
+        fail(f"{why}: ask him in one short question")
+    print(reading.brief(plan, state), end="")
+
+
 def main(argv):
-    if len(argv) < MIN_ARGS or argv[1] not in ("write", "snapshot", "state", "show", "score", "fit"):
-        fail("usage: plan_file.py write|snapshot|state|show|score|fit --file F [--from X] [--to STATE]")
+    if len(argv) < MIN_ARGS or argv[1] not in ("write", "snapshot", "state", "show", "score", "fit", "reading"):
+        fail("usage: plan_file.py write|snapshot|state|show|score|fit|reading --file F [--from X] [--to STATE]")
     command, args = argv[1], argv[2:]
     path = option(args, "--file")
     if not path:
@@ -540,6 +606,8 @@ def main(argv):
                 print(score(plan))
             elif command == "fit":
                 print(fit(plan) or "no row fits")
+            elif command == "reading":
+                reading_command(path, plan)
             elif command == "snapshot":
                 snapshot_command(path, plan, args)
             else:

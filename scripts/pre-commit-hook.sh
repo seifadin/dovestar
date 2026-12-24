@@ -37,9 +37,9 @@ bash scripts/check-names.sh
 # Deletions count here too: removing a record or card changes its index.
 LADDER=plugin/skills/plan/references/ladder.md
 GUARDS=plugin/scripts/guards.json
-if printf '%s\n' "${STAGED}" | grep -qE "^(docs/adr/|practices/|plugin/skills/plan/references/practices/|${LADDER}$|${GUARDS}$|plugin/scripts/(stages|defaults)\.json$)"; then
+if printf '%s\n' "${STAGED}" | grep -qE "^(docs/adr/|practices/|plugin/skills/plan/references/practices/|${LADDER}$|${GUARDS}$|plugin/scripts/((stages|defaults)\.json|conditions\.py)$)"; then
   # The generated files are written from the working tree: it must match what is staged.
-  RECORDS=(docs/adr practices plugin/skills/plan/references/practices "${LADDER}" "${GUARDS}" plugin/scripts/stages.json plugin/scripts/defaults.json)
+  RECORDS=(docs/adr practices plugin/skills/plan/references/practices "${LADDER}" "${GUARDS}" plugin/scripts/stages.json plugin/scripts/defaults.json plugin/scripts/conditions.py)
   UNTRACKED=$(git ls-files --others -- "${RECORDS[@]}")   # ignored files too: records.js reads every card
   # A file git is told not to look at (assume-unchanged, skip-worktree) would hide its edits from git diff.
   FLAGS=$(git ls-files -v -- "${RECORDS[@]}")

@@ -11,7 +11,8 @@
 
 ## Practice
 
-Each significant decision gets a short record: its context, the decision, the alternatives set aside and the consequences. A changed decision gets a new record that supersedes the old one; records are never rewritten.
+- **record:** Each significant decision gets a short record: its context, the decision, the alternatives set aside and the consequences, and names the files it touches. *(checked by `records_linked`; judgment: the check sees only that a changed record names a changed file; whether a decision is worth a record, and whether its parts are there, is for the reviewer)*
+- **superseded:** A changed decision gets a new record that supersedes the old one; records are never rewritten. *(judgment: no check compares a record with its older text)*
 
 ## Why
 

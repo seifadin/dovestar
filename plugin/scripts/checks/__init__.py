@@ -9,7 +9,7 @@ which mode, and the engine runs a stage's checks in that file's order.
   fail_closed  an error inside the check (or a missing field it needs) denies the call, instead of letting
                it through with a warning
   override     the user can pass one blocked call with a yes (the engine's 🔴 question); False means the
-               check never asks and its mode can't be lowered
+               check denies and its mode can't be lowered (only a finding marked "ask" is a question)
 """
 import importlib
 import importlib.util

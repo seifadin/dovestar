@@ -48,18 +48,6 @@ class Rules(NamedTuple):
 MEASURES = (("runs", "agent runs"), ("tokens", "tokens"), ("usd", "USD at list price"))
 
 
-def roles(size, visible, developers, questions, has_map):
-    """[(role, agents)] the ladder calls for at a size, the main session's own roles left out."""
-    if size == "XS":
-        return []
-    if size == "S":
-        return [("reviewer", 1)]
-    if size == "M":
-        return [("developer", developers), ("tester", 1), ("reviewer", 1)]
-    return [("explorer", 0 if has_map else 1), ("researcher", questions), ("orchestrator", 1),
-            ("developer", developers), ("tester", 1), ("visual-checker", int(visible)), ("reviewer", 1), ("auditor", 1)]
-
-
 def need(plan, profile, developers=0, questions=0, has_map=False):
     """The team a plan's size, risk and visibility call for: [{role, level, effort, runs, set}], one re-check run
     counted for each checking role. The project's Caps choose a role's level or effort, and the highest effort; `set`
@@ -67,7 +55,7 @@ def need(plan, profile, developers=0, questions=0, has_map=False):
     caps, models = profile.get("caps") or {}, profile.get("models") or {}
     high, scores = plan_file.highest_risk(plan) == "high", plan.get("scores")
     visible, team = isinstance(scores, dict) and bool(scores.get("visible")), []
-    for role, agents in roles(plan.get("size"), visible, developers, questions, has_map):
+    for role, agents in plan_file.ladder_roles(plan.get("size"), visible, developers, questions, has_map):
         if not agents:
             continue
         checking = role in levels.CHECKING_ROLES

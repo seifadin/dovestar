@@ -3,12 +3,13 @@ a command did shows here whatever its text said, and this stage can stop the wor
 so a guard set to block stops the turn with its reason, and the work owner's next message goes on from there."""
 import hosts
 import plan_file
+import reading
 from guard_context import MAIN
 from hook_support import now
 from shell_commands import Unreadable, command_word, simple_commands
 
 from checks import check
-from checks.prompt import is_go_ahead, is_worded, is_yes
+from checks.prompt import is_go_ahead, is_worded, is_yes, own_words
 from checks.shell import may_not_write, reads_only
 
 RECORD_LAG = 15   # seconds: the host writes its record beside the work, so a line can come a little late
@@ -106,9 +107,11 @@ def yes_on_record(ctx):
             return ctx.warn_only("this host keeps no chat record the guards can read, so a recorded yes can't be "
                                  "compared with the message it came from.") \
                 if ctx.first_use("chat record", None) else None
-        answers = [t for t in texts or [] if is_yes(ctx, t) or is_go_ahead(ctx, t) or is_worded(ctx, t)]
+        read = entry.get("reading")   # judged by a reader: the very words it read must stand in the record
+        answers = [t for t in texts or [] if (reading.digest(own_words(ctx, t).strip()) == read if read else
+                                              is_yes(ctx, t) or is_go_ahead(ctx, t) or is_worded(ctx, t))]
         enough = texts == [] or (len(answers) >= (entry.get("number") or 1)   # []: the id, with no text the host shows
-                                 and any(reads(ctx, t) for t in answers for reads in readings))
+                                 and any(read or reads(ctx, t) for t in answers for reads in readings))
         if not enough and (now() - (at or 0) < RECORD_LAG or not entry.get("missed")):
             entry["missed"] = True   # looked for once more: the host may write it only when the batch is over
             ctx.plan_dirty = ctx.plan_dirty or what == "the plan"

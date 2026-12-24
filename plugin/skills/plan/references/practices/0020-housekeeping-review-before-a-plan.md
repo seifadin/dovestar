@@ -13,7 +13,10 @@
 
 ## Practice
 
-Before every plan, a read-only review of what the change touches: repetition to merge; unused code, files and docs to remove; architectural clean-up, and the structure the change needs added — structure, never behaviour; compliance with the project's own patterns (its ADRs and architecture) and, beyond them, the closest recognised standard or practice, where a gap between the two is raised as a decision, never silently changed; and the refactoring that makes the change easy and integral to the architecture. Each finding names its source and reason. Findings are proposals; nothing changes before the owner's yes. Agreed tidying goes first, as its own commit, changing no behaviour. A finding the change doesn't need joins the plan only when it is in a file the change already touches and keeps the plan at its size; otherwise it goes to the backlog.
+- **reviewed:** Before every plan, a read-only review of what the change touches: repetition to merge; unused code, files and docs to remove; architectural clean-up, and the structure the change needs added — structure, never behaviour; compliance with the project's own patterns (its ADRs and architecture) and, beyond them, the closest recognised standard or practice, where a gap between the two is raised as a decision, never silently changed; and the refactoring that makes the change easy and integral to the architecture. Each finding names its source and reason. *(checked by `housekeeping_in_plan`; judgment: whether the review was really made, and its findings right)*
+- **only-proposals:** Findings are proposals; nothing changes before the owner's yes. *(judgment: the yes itself is checked by card 0014's plan-confirmed)*
+- **tidy-first:** Agreed tidying goes first, as its own commit, changing no behaviour. *(judgment: whether behaviour changed is for the review of that commit)*
+- **routed:** A finding the change doesn't need joins the plan only when it is in a file the change already touches and keeps the plan at its size; otherwise it goes to the backlog. *(checked by `housekeeping_in_plan`; judgment: whether the change needs the finding)*
 
 ## Why
 

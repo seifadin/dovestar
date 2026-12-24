@@ -133,7 +133,7 @@ test('score: the estimate against the top of the range for the size, the built-i
   const fitting = { XS: { files: 1, lines: 5, surfaces: 1, visible: false, unknowns: 0 }, S: { files: 3, lines: 100, surfaces: 1, visible: false, unknowns: 0 }, M: { files: 8, lines: 300, surfaces: 1, visible: false, unknowns: 0 }, L: { files: 20, lines: 900, surfaces: 3, visible: true, unknowns: 1 } };
   const low = plan().parts.map((p) => ({ ...p, risk: 'low' }));
   const score = (extra) => {
-    const written = cli('plan_file.py', 'write', '--file', file, '--from', input('in10.json', plan({ parts: low, scores: fitting[extra.size], ...extra, estimate: { turns: 5, ...extra.estimate } })));
+    const written = cli('plan_file.py', 'write', '--file', file, '--from', input('in10.json', plan({ parts: low, scores: fitting[extra.size], ...(extra.size === 'L' ? { map: 'm', team: ['developer', 'orchestrator', 'tester', 'visual-checker', 'reviewer', 'auditor'].map((role) => ({ role, level: 'entry' })) } : {}), ...extra, estimate: { turns: 5, ...extra.estimate } })));
     assert.equal(written.status, 0, written.err);
     return cli('plan_file.py', 'score', '--file', file).out.trim();
   };

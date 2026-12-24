@@ -66,6 +66,57 @@ const CASES = [
   [`command -- ${PUSH}`, true, true],
   [`sudo -u me ${PUSH}`, true, true],
   [`echo x | xargs -I{} ${PUSH}`, true, true],
+  [`echo x | xargs --max-lines ${PUSH}`, true, true],
+  [`echo x | xargs --eof ${PUSH}`, true, true],
+  [`echo x | xargs --max-lines=2 ${PUSH}`, true, true],
+  [`dotenv -c ${PUSH}`, true, true],
+  [`dotenv -c dev ${PUSH}`, true, true],
+  [`dotenv -c bash -c '${PUSH}'`, true, true],
+  [`dotenv -c dotenv -c ${PUSH}`, true, true],
+  [`dotenv run ${PUSH}`, true, true],
+  [`dotenv -f .env run ${PUSH}`, true, true],
+  [`dotenv run --override ${PUSH}`, true, true],
+  [`python3 -m dotenv run ${PUSH}`, true, true],
+  [`python3 -u -m dotenv run ${PUSH}`, true, true],
+  [`python -mdotenv run ${PUSH}`, true, true],
+  [`dotenv -q ${PUSH}`, true, true],
+  [`dotenv -c dev -q ${PUSH}`, true, true],
+  [`npx dotenv -c dev -f ${PUSH}`, true, true],
+  [`sleep 2 &>/dev/null ${PUSH}`, true, true],
+  [`python3 -Im dotenv run ${PUSH}`, true, true],
+  [`cat <<'EOF' | tee NOTES.md && bash build.sh\n${PUSH}\nEOF`, false, false],
+  ['echo xargs --eof git push', false, false],
+  [`dotenv run python3 - <<'E'\nimport os\nos.system('${PUSH}')\nE`, true, true],
+  [`cat <<'E' | dotenv -c python3\nimport os\nos.system('${PUSH}')\nE`, true, true],
+  ['dotenv run $X push origin main', true, true],
+  [`xargs $OPTS sh -c '${PUSH}'`, true, true],
+  [`dotenv $(opts) run sh -c '${PUSH}'`, true, true],
+  [`uv run dotenv run ${PUSH}`, true, true],
+  [`bundle exec dotenv -f .env ${PUSH}`, true, true],
+  [`uv run xargs --max-lines ${PUSH}`, true, true],
+  [`g() { "$@"; }; g dotenv run ${PUSH}`, true, true],
+  [`C="dotenv run ${PUSH}"; $C`, true, true],
+  ['dotenv run docker --context "$CTX" push img', false, true],
+  ['cat imgs | xargs -n1 docker --config "$D" push', false, false],
+  ['ls | xargs grep -n "$X" push', false, false],
+  ['g() { dotenv run git "$@"; }; g push', true, true],
+  ['git &>/dev/null $X origin main', true, true],
+  [`dotenv run docker run ${Array.from({ length: 60 }, (_, i) => `-e A${i}=1`).join(' ')} img`, false, false],
+  [`xargs grep ${Array.from({ length: 60 }, (_, i) => `-e p${i}`).join(' ')}`, false, false],
+  [`dotenv -c sh <<E\n${PUSH}\nE`, true, true],
+  [`echo a &>/dev/null sh <<E\n${PUSH}\nE`, true, true],
+  ['git &>/dev/null push origin main', true, true],
+  ['git &>>/tmp/log push origin main', true, true],
+  [`echo a &>/dev/null ${PUSH}`, true, true],
+  ['git status &>/dev/null', false, false],
+  [`echo x | xargs --process-slot-var X ${PUSH}`, true, true],
+  [`grep -n "if [[ " deploy.sh\n${PUSH}\n[[ $? = 0 ]] && echo ok`, true, true],
+  [`echo do [[ x ; ${PUSH} ; echo ]]`, true, true],
+  [`echo case a in\n(${PUSH})`, true, true],
+  [`sh -c '((${PUSH}))'`, true, true],
+  [`sh -c '[[ a || ${PUSH} ]]'`, true, true],
+  ['echo x | xargs --max-lines git status', false, false],
+  ['dotenv -c dev git status', false, false],
   [`cat <<EOF | bash\n${PUSH}\nEOF`, true, true],
   [`bash <<< '${PUSH}'`, true, true],
   [`echo '${PUSH}' | bash`, true, true],
@@ -456,6 +507,15 @@ test('PowerShell: a command that is no text is blocked; DOVESTAR_ALLOW_PUSH=1 le
 test('no safety net fired during any of these runs', () => {
   const log = join(DATA, 'errors.log');
   assert.equal(existsSync(log), false, existsSync(log) ? readFileSync(log, 'utf8') : '');
+});
+
+test('a push that only the second reading finds in a script is stopped, however many other texts the line reads', () => {
+  const script = join(world.project, 'p.sh');
+  writeFileSync(script, 'git &>/dev/null push origin main\n');
+  for (const n of [0, 8, 12]) {
+    const others = Array.from({ length: n }, (_, i) => `python3 -c "import os;os.system('echo ${i}')"`);
+    assert.equal(runStage(world, 'shell', { tool_name: 'Bash', tool_input: { command: [`bash ${script}`, ...others].join('; ') } }, {}).status, 2, `${n} others`);
+  }
 });
 
 test('a syntax check runs nothing: bash -n on a script that pushes is not a push (POSIX noexec)', () => {

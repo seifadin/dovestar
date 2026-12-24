@@ -20,9 +20,9 @@ def reminder(where, still_open, plan_path=None, state_path=None):
         "• Stop: <where the work stops>",
         "- Ready and Done: keep every point raised in this chat in the open-points file"
         + (f" {where}" if where else "")
-        + ", one per line, '- [ ] point' while open, '- [x] point' once done, decided or set aside by the "
-        "work owner. Start nothing before the Ready checklist is met; "
-        "finish or hand over nothing before Done is met or while a point is open.",
+        + ", one per line, '- [ ] Question: ...' (waits on the work owner; stops the work) or '- [ ] Task: ...' while "
+        "open, '- [x] ...' once done, decided or set aside by the work owner. Start nothing before the Ready checklist "
+        "is met; finish or hand over nothing before Done is met or while a point is open.",
         "- Whole output: judge every check on its whole output; never shorten it, report every warning.",
     ]
     if still_open:

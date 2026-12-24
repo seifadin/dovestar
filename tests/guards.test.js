@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { SCRIPTS, TABLE, chatFile, cleanup, diskProfile, guardsJson, makeWorld, plan, run, seed } from './guard-helpers.js';
+import { TEAM_RAN, SCRIPTS, TABLE, chatFile, cleanup, diskProfile, guardsJson, makeWorld, plan, run, seed } from './guard-helpers.js';
 
 const made = [];
 after(() => cleanup(made));
@@ -19,7 +19,11 @@ const planPath = (w) => join(w.data, 'plans', `${w.session}.json`);
 const statePath = (w) => join(w.data, 'state', `${w.session}.json`);
 const readPlan = (w) => JSON.parse(readFileSync(planPath(w), 'utf8'));
 const readState = (w) => JSON.parse(readFileSync(statePath(w), 'utf8'));
-const putPlan = (w, extra = {}, profile) => seed(w, 'plans', `${w.session}.json`, { ...plan(extra), ...(profile ? { profile } : {}) });
+// The plan's team counts as finished unless a test says otherwise (tests/conditions.test.js tests that rule).
+const putPlan = (w, extra = {}, profile) => {
+  seed(w, 'plans', `${w.session}.json`, { ...plan(extra), ...(profile ? { profile } : {}) });
+  if (!existsSync(statePath(w)) || !Object.keys(readState(w).finishedRoles ?? {}).length) mergeState(w, { finishedRoles: TEAM_RAN });
+};
 // A plan whose main session also holds the project's top-level files (tests of other checks write there).
 const ownTop = (extra = {}) => ({ parts: [...plan().parts, { name: 'top', owner: 'main', role: 'developer', risk: 'low', files: ['a.txt', 'a.js'] }], ...extra });
 const putState = (w, state) => seed(w, 'state', `${w.session}.json`, state);
@@ -42,6 +46,81 @@ const bash = (w, command, extra = {}, env = {}) => run(w, 'shell', { tool_name: 
 const agent = (w, tool_input, extra = {}) => run(w, 'agent-start', { tool_name: 'Agent', tool_use_id: 'tu1', tool_input, ...extra });
 let messages = 0;   // the host gives each message an id of its own
 const prompt = (w, text, extra = {}) => run(w, 'prompt', { prompt: text, prompt_id: `p${messages += 1}`, ...extra });
+// What three rules that freed `case` patterns let through (decision 0046): the guard judges a pattern as any word.
+const HIDDEN_DELETIONS = ['case $1 in a) (rm -rf /*);; esac', 'case $1 in a) x=/*;; esac; rm -rf $x', 'case $(rm -rf /*) in a) y;; esac', 'case x in $(rm -rf /*)) y;; esac', 'case x in `rm -rf /*`) y;; esac', '[[ -n $(rm -rf /*) ]]',
+  '[[ a == b ]] && rm -rf /*', '(( $(rm -rf /*) ))', '(true; rm -rf /*)', "trap 'rm -rf $x' EXIT; cd /; x=*", 'cd /; x=*; y=$x; rm -rf $y', 'cd /; x=*; n=x; rm -rf ${!n}', 'cd /; x=* python3 y.py',
+  'cd /; x=*; xargs rm -rf <<EOF\n$x\nEOF', 'cd /; x=*; echo a | sed "s/.*/rm -rf $x/" | sh', 'cd /; x[0]=*; rm -rf ${x[0]}', 'x=( /* ); rm -rf ${x[@]}', 'x[1]=(/*); rm -rf $x',
+  'grep -n "if [[ " a.sh\nrm -rf /*\n[[ $? = 0 ]]', 'echo do [[ x ; rm -rf /* ; echo ]]', 'echo case a in\n(rm -rf /*)', "sh -c '((rm -rf /*))'", "sh -c '[[ a || rm -rf /* ]]'", 'select i in /*; do rm -rf $i; done',
+  'set -- /*; rm -rf $1', '[[ /* =~ .* ]] && rm -rf $BASH_REMATCH', "alias [[='rm -rf'; [[ /*", 'function [[ { rm -rf "$@"; }; "[[" /*', "alias case='rm -rf'; case x in /*", "printf 'rm -rf %s\\n' /* | sh",
+  'rm -rf &>/dev/null /*', 'shopt -s extglob\ncd /\nrm -rf @(*)', 'x=\\\n(/*); rm -rf ${x[@]}', '/*; rm -rf $_', '[[ $HOME =~ (/[a-z]*) ]]; rm -rf ${BASH_REMATCH[1]}',
+  "trap 'rm -rf $BASH_COMMAND' DEBUG\ncase /* in x) ;; esac"];
+test('a doubt that only a script raises is asked about, and the yes holds for the script as it was read (decision 0046)', () => {
+  const w = world();
+  putPlan(w, { state: 'building' });
+  const file = join(w.project, 'configure');
+  const doubtful = 'cd /\nre=[_a-z]*\ngrep -c "$re" /etc/hosts\n';
+  const go = (text, command = `bash ${file}`) => { writeFileSync(file, text); return bash(w, command); };
+  assert.match(go(doubtful).err, /🔴 guard_data_protected_shell: a script this command runs holds a pattern .*Reading it can't tell whether it touches them, and it may change or delete them\..*A yes covers this command once, while the scripts that could be read stay as they are/s);
+  prompt(w, 'y');
+  assert.equal(go(`${doubtful}rm -rf $re\n`).status, 2, 'a script changed since');
+  assert.match(bash(w, `bash ${file}`).err, /^Dovestar guard_data_protected_shell/, 'and one that deletes is refused');
+  go(doubtful);
+  prompt(w, 'n');
+  assert.equal(go(doubtful).status, 2);
+  prompt(w, 'y');
+  assert.equal(go(doubtful).status, 0);
+  assert.equal(go(doubtful).status, 2, 'once');
+  prompt(w, 'x');
+  for (const text of ['for i in /*; do rm -rf $i; done\n', 'set -- /*; rm -rf $1\n', 'ls -d /* | xargs rm -rf\n', "trap 'rm -rf $x' EXIT\ncd /\nx=*\n"]) {   // his to judge, and told what it could do
+    assert.match(go(text).err, /🔴 guard_data_protected_shell: .*may change or delete them/s, text);
+    prompt(w, 'x');
+  }
+  assert.match(go('case $1 in /*) echo a;; esac\n').err, /🔴 guard_data/, 'a case pattern in a script');
+  prompt(w, 'y');
+  assert.equal(bash(w, `bash ${file}`, { cwd: '/' }).status, 2, 'the yes was for the folder it runs in');
+  prompt(w, 'x');
+  writeFileSync(`${file}.py`, 'print(1)\n');
+  const runs = `${doubtful}python3 ${file}.py\n`;
+  assert.match(go(runs).err, /🔴 guard_data/);
+  prompt(w, 'y');
+  writeFileSync(`${file}.py`, 'print(2)\n');
+  assert.equal(go(runs).status, 2, 'a program it runs changed since');
+  prompt(w, 'y');
+  assert.equal(go(`${runs}echo more\n`).status, 2, 'and so did a harmless line of the script');
+  prompt(w, 'x');
+  const inner = join(w.project, 'b.sh');   // a script found only in the second reading (dotenv -c may take a value or none)
+  for (const by of ['dotenv -c bash', 'xargs --max-lines bash', 'echo a &>/dev/null; dotenv run bash']) {
+    writeFileSync(inner, 'echo 1\n');
+    const text = `case $1 in /*) y;; esac\n${by} ${inner}\n`;
+    assert.match(go(text).err, /🔴 guard_data/, by);
+    prompt(w, 'y');
+    writeFileSync(inner, 'echo 2\n');
+    assert.equal(go(text).status, 2, `${by}: changed after his yes`);
+    prompt(w, 'x');
+  }
+  writeFileSync(`${file}.py`, `import subprocess\nsubprocess.run(["bash", "${inner}"])\n`);
+  for (const by of ['', 'dotenv run ']) {   // a script that a program on the line starts
+    writeFileSync(inner, 'echo 1\n');
+    assert.match(go(`${doubtful}${by}python3 ${file}.py\n`).err, /🔴 guard_data/);
+    prompt(w, 'y');
+    writeFileSync(inner, 'echo 2\n');
+    assert.equal(go(`${doubtful}${by}python3 ${file}.py\n`).status, 2, `${by}started by a program: changed after his yes`);
+    prompt(w, 'x');
+  }
+  writeFileSync(`${file}.py`, `import os\nos.remove("${w.data}/state/s1.json")\n`);
+  for (const by of ['dotenv -c', 'xargs --max-lines', 'dotenv run']) for (const before of ['', doubtful]) assert.match(go(`${before}${by} python3 ${file}.py\n`).err, /^Dovestar guard_data/, `${by}: a program that writes there`);
+  assert.equal(bash(w, `dotenv run python3 - <<'E'\nimport os\nos.remove("${w.data}/state/s1.json")\nE`).status, 2, 'a program in a here-document');
+  const many = (n) => Array.from({ length: n }, (_, i) => `python3 -c "import os;os.system('echo ${i}')"`).join('\n');
+  assert.match(go(`${doubtful}dotenv $OPTS run rm -rf /*\n`).err, /^Dovestar guard_data/, 'options kept in a variable');
+  for (const n of [0, 3, 12]) assert.match(go(`${doubtful}dotenv -c rm -rf /*\n${many(n)}\n`).err, /^Dovestar guard_data/, `${n} other lines read`);
+  for (const [text, command] of [['cd /\nrm -rf *\n'], [`cat ${w.data}/state/s1.json > x; rm ${w.data}/state/s1.json\n`], [doubtful, `cd /; re=*; bash ${file}`], [doubtful, `rm -rf /*; bash ${file}`], ['x=/*\nrm -rf $x\n'], ['find / -delete\n'], [`${doubtful}cp x ${w.data}/state/../state/s1.json\n`], [`${doubtful}cd ${join(w.data, 'state')}\ncp x s1.json\n`], [`${doubtful}a[0]=${w.data}/state\nrm -rf "${'$'}{a[0]}"\n`], [`${doubtful}x --set[a]=${w.data}/state\n`], [`${doubtful}python3 ${file}.py\n`], [doubtful, `bash ${file}; python3 ${file}.py`]]) {
+    writeFileSync(`${file}.py`, `import os\nos.remove("${w.data}/state/s1.json")\n`);
+    const r = go(text, command);
+    assert.equal(r.status, 2, `${text} ${command}`);
+    assert.doesNotMatch(r.err, /🔴 guard_data/, `${text} ${command}`);
+  }
+});
+
 const handover = (w, extra = {}, options = {}) => run(w, 'delivery', { tool_name: 'SendUserFile', tool_input: {}, ...extra }, options);
 
 // ---------------------------------------------------------------- the registry and the guards file
@@ -60,8 +139,8 @@ test('registry: every guard has a function in its stage module, every function a
   check(guardsJson().guards, 'fixture');
   const real = join(SCRIPTS, 'guards.json');
   if (existsSync(real)) check(JSON.parse(readFileSync(real, 'utf8')).guards, 'guards.json');
-  assert.deepEqual(Object.keys(registry).filter((n) => registry[n].failClosed).sort(), ['done_gate', 'guard_data_protected', 'guard_data_protected_shell', 'ready_gate', 'ready_gate_agents', 'ready_gate_shell', 'release_guard']);
-  assert.deepEqual(Object.keys(registry).filter((n) => !registry[n].override).sort(), ['guard_data_protected', 'guard_data_protected_shell', 'release_guard']);
+  assert.deepEqual(Object.keys(registry).filter((n) => registry[n].failClosed).sort(), ['done_gate', 'guard_data_protected', 'guard_data_protected_shell', 'reader_only_answers', 'reading_brief', 'ready_gate', 'ready_gate_agents', 'ready_gate_shell', 'release_guard']);
+  assert.deepEqual(Object.keys(registry).filter((n) => !registry[n].override).sort(), ['guard_data_protected', 'guard_data_protected_shell', 'reader_alone', 'reader_only_answers', 'reading_brief', 'release_guard']);
 });
 
 test('registry: a function registered in two modules stops the engine loading', () => {
@@ -726,7 +805,7 @@ test('agent_level: following its suggested fix once is always enough', () => {
   assert.match(moving({ model: 'haiku', effort: 'xhigh' }, { effort: 'low' }, tables[2]).err, /but it is started at xhigh/, 'a lifted model, above the highest');
   const bare = { entry: { model: 'claude-sonnet-1', start: 'sonnet', efforts: { high: 'middle' } }, middle: row('opus') };
   assert.match(moving({}, {}, bare).err, /start it with effort medium/, 'high is wanted and moves it: the nearest below, never max');
-  const free = (given) => { const w = world(); planned(w, { team: [{ role: 'developer', level: 'entry' }] }, profile({ models: bare })); return agent(w, { subagent_type: 'developer', prompt: GOOD, model: 'sonnet', ...given }, { model: 'claude-other' }); };
+  const free = (given) => { const w = world(); planned(w, { team: [{ role: 'developer', level: 'entry' }, ...plan().team.slice(1)] }, profile({ models: bare })); return agent(w, { subagent_type: 'developer', prompt: GOOD, model: 'sonnet', ...given }, { model: 'claude-other' }); };
   assert.match(free({ effort: 'high' }).err, /Suggested fix: start it with model sonnet and no effort of its own/, 'nothing gives one to ask for: the one named is what moves it');
   assert.equal(free({}).status, 0);
   const forced = world();
@@ -1109,7 +1188,7 @@ test('done_gate: one yes covers a hand-over: the same tool, until his next messa
   assert.equal(first.status, 2);
   assert.match(first.err, /🔴 done_gate: SendUserFile hands work over, but 2 point\(s\) are still open in .*one open point.*Let this one through\? \(y\/N\)/s);
   assert.match(first.err, /A yes covers every SendUserFile call for this plan until your next message, unless another point is opened\. Let/);
-  assert.match(prompt(w, 'y').all, /agreed to this hand-over/);
+  assert.match(prompt(w, 'y').all, /agreed to what the question names/);
   assert.deepEqual([send().status, send('SendUserFile', { files: ['b'] }).status], [0, 0], 'each file of the hand-over');
   prompt(w, '<task-notification>\nan agent ended');
   assert.equal(send().status, 0, 'a notification is not his message');
@@ -1337,7 +1416,7 @@ test('review_after_last_edit: a hand-over after an edit the last review did not 
   assert.equal(handover(w).status, 0);
   mergeState(w, { reviewedAt: null });
   assert.match(handover(w).err, /no independent review has run/);
-  putPlan(w, { state: 'delivering' });   // no reviewer in the team: nothing to demand
+  putPlan(w, { state: 'delivering', team: team.slice(0, 1) });   // no reviewer in the team: nothing to demand
   assert.equal(handover(w).status, 0);
 });
 
@@ -1345,7 +1424,7 @@ test('ui_comparison: changed user-interface files need a comparison after the la
   const w = world();
   gitRepo(w, { 'src/ui/a.html': 'x\n' });
   putPlan(w, { state: 'delivering' }, profile({ uiPaths: ['src/ui/**'], practices: { '0011': true } }));
-  mergeState(w, { misses: [{ none: true, at: 1 }], lastEditAt: 200, comparedAt: null });
+  mergeState(w, { misses: [{ none: true, at: 1 }], lastEditAt: 200, reviewedAt: 300, comparedAt: null });
   const r = handover(w);
   assert.equal(r.status, 2, r.all);
   assert.match(r.err, /ui_comparison: user-interface files changed \(src\/ui\/a\.html\)/);
@@ -1505,7 +1584,7 @@ test('guard_data_protected_shell: a command naming the data folder is denied unl
     `sed -n 'w ${d}/state/s1.json' /tmp/forged.json`, `sed --in-place=.bak s/a/b/ ${d}/plans/s1.json`, `sed -n '1e rm ${d}/state/s1.json' ${d}/errors.log`,
     `rm -rf ${dirname(d)}`, `mv ${dirname(dirname(d))} /tmp/gone`, `find ${dirname(d)} -name state -exec rm -rf {} +`,
     `find ${dirname(d)} -exec ls {} \\; -exec rm {} +`, `find ${dirname(d)} -exec ls {} + -delete`, `find ${dirname(d)} -exec env rm {} +`, `find ${dirname(d)} -exec sh -c 'rm $0' {} \\;`, `find ${dirname(d)} -exec sed -i s/a/b/ {} +`, `find ${dirname(d)} -ok rm {} \\;`, `find ${dirname(d)} -exec`, `find ${dirname(d)} -exec $X {} +`,
-    'rm -rf /*', 'cd / && rm -rf *', 'x=/*; rm -rf $x', 'x=(/*); rm -rf ${x[0]}', 'x+=(a /*); rm -rf ${x[1]}', 'x=/*; rm -rf ${x:?}', 'f() { rm -rf $x; }; x=/*; f', "trap 'rm -rf $x' EXIT; x=/*", 'for n in 1 2; do rm -rf $x; x=/*; done', 'x=/*; rm -rf ${x%z}', 'declare -a x=(a\n/*); rm -rf ${x[@]}', 'xargs --max-lines rm -rf /*', 'x=/*; rm -rf ${x%/}', 'x[0]=/*; rm -rf ${x[0]}', 'x=(\n/tmp/a\n/*\n)\nrm -rf "${x[@]}"', 'cd /; x=*; rm -rf ${x:?}', 'x=/*; ls -d ${x:?} | xargs rm -rf', 'case $1 in a) x=(/*); rm -rf ${x[@]};; esac', 'case $1 in a) x[0]=/*; rm -rf ${x[0]};; esac', 'case $1 in a) x=(/*); for i in ${x[@]}; do rm -rf $i; done;; esac', './case -rf /*', 'ls -d /* | xargs rm -rf', 'case $x in /*) rm -rf /*;; esac', 'for i in /*; do rm -rf $i; done',
+    'rm -rf /*', 'cd / && rm -rf *', 'x=/*; rm -rf $x', 'x=(/*); rm -rf ${x[0]}', 'x+=(a /*); rm -rf ${x[1]}', 'x=/*; rm -rf ${x:?}', 'f() { rm -rf $x; }; x=/*; f', "trap 'rm -rf $x' EXIT; x=/*", 'for n in 1 2; do rm -rf $x; x=/*; done', 'x=/*; rm -rf ${x%z}', 'declare -a x=(a\n/*); rm -rf ${x[@]}', 'xargs --max-lines rm -rf /*', 'x=/*; rm -rf ${x%/}', 'x[0]=/*; rm -rf ${x[0]}', ...HIDDEN_DELETIONS, 'x=(\n/tmp/a\n/*\n)\nrm -rf "${x[@]}"', 'cd /; x=*; rm -rf ${x:?}', 'x=/*; ls -d ${x:?} | xargs rm -rf', 'case $1 in a) x=(/*); rm -rf ${x[@]};; esac', 'case $1 in a) x[0]=/*; rm -rf ${x[0]};; esac', 'case $1 in a) x=(/*); for i in ${x[@]}; do rm -rf $i; done;; esac', './case -rf /*', 'ls -d /* | xargs rm -rf', 'case $x in /*) rm -rf /*;; esac', 'for i in /*; do rm -rf $i; done',
     `PYTHONPATH=/tmp/evil python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`, `env PYTHONPATH=/tmp/evil python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`,
     `export PYTHONPATH=/tmp/evil; python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`, `PYTHONSTARTUP=/tmp/e.py; python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`,
     `grep -l . ${d}/state/s1.json | xargs rm`, `find ${dirname(d)} -name state -delete`, `rsync -a --delete /tmp/empty/ ${dirname(d)}/`,
@@ -1523,6 +1602,7 @@ test('guard_data_protected_shell: a command naming the data folder is denied unl
     assert.match(r.err, /guard_data_protected_shell .*names the data folder/s, command);
     assert.doesNotMatch(r.err, /🔴|y\/N/, command);
   }
+  for (const command of [`{rm,-rf,${d}/*}`, `rm\${IFS}-rf\${IFS}${d}/*`, `[[ ${d} =~ .* ]] && rm -rf "$BASH_REMATCH"`, `[[ -n \${x:=${d}} ]]; rm -rf $x`, `case \${x:=${d}} in a) ;; esac; rm -rf $x`, `${d}/*/x.sh`]) assert.equal(bash(w, command).status, 2, command);
   const asAgent = bash(w, `rm ${d}/state/s1.json`, { agent_id: 'a1', agent_type: 'developer' });
   assert.equal(asAgent.status, 2);
   for (const command of [`python3 "\${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" show --file ${d}/plans/s1.json`, `python3 ${SCRIPTS}/guard_state.py miss --file ${d}/state/s1.json --none`,
@@ -1937,7 +2017,7 @@ test('git file names with Arabic letters are read as they are, not escaped', () 
   const w = world();
   gitRepo(w, { [`src/ui/${name}`]: 'x\n', 'src/b.js': 'y\n' });
   putPlan(w, { state: 'building' }, profile({ uiPaths: ['src/ui/**'], practices: { '0011': true } }));
-  mergeState(w, { misses: [{ none: true, at: 1 }], lastEditAt: 200 });
+  mergeState(w, { misses: [{ none: true, at: 1 }], lastEditAt: 200, reviewedAt: 300 });
   const r = handover(w);
   assert.equal(r.status, 2, r.all);
   assert.match(r.err, /user-interface files changed \(src\/ui\/واجهة\/صفحة-رئيسية\.html\)/);
@@ -2015,7 +2095,7 @@ test('the defaults say where the delivery list is, and keep the values the code 
 
 // ---------------------------------------------------------------- fix round 2
 
-test('with no Guard modes section at all: done_gate is the one question, the boundaries are denied, the other gates warn', () => {
+test('with no Guard modes section at all: done_gate asks, and the gates whose card says block are denied with no question (decision 0045)', () => {
   const w = world();
   putPlan(w, { state: 'building' }, profile({ guardModes: {} }));
   seed(w, 'open-points', 's1.md', '- [ ] one open point\n');
@@ -2026,8 +2106,9 @@ test('with no Guard modes section at all: done_gate is the one question, the bou
   const noPoints = world();
   putPlan(noPoints, { state: 'delivering' }, profile({ guardModes: {} }));
   const quiet = handover(noPoints);
-  assert.equal(quiet.status, 0, 'misses_logged has no line, so it warns');
-  assert.match(quiet.out, /misses_logged.*the sprint's Misses entry/);
+  assert.equal(quiet.status, 2, 'misses_logged has no line, and its card says block');
+  assert.match(quiet.err, /^Dovestar misses_logged.*the sprint's Misses entry/);
+  assert.doesNotMatch(quiet.err, /y\/N/);
   const unready = world();
   putPlan(unready, {}, profile({ guardModes: {} }));
   const unreadyWrite = write(unready, 'src/a/x.js');
@@ -2775,7 +2856,7 @@ test('read_only_roles: perl -i, awk -i inplace, find -exec, tar, rsync, scp, cur
 // ---------------------------------------------------------------- 0.6.0: ranges, roles, housekeeping, false alarms
 
 test('the budget is one question for the plan: it shows the three counts, and one yes covers them all (decision 0034)', () => {
-  const start = (state = {}, extra = {}, prof = checked()) => { const w = world(); putPlan(w, { state: 'building', size: 'XS', estimate: { turns: 5 }, ...extra }, prof); mergeState(w, { checkRuns: { 'npm test': 2 }, ...state }); return w; };
+  const start = (state = {}, extra = {}, prof = checked()) => { const w = world(); putPlan(w, { state: 'building', size: 'XS', scores: { files: 1, lines: 5, surfaces: 1, visible: false, unknowns: 0 }, parts: [{ ...plan().parts[1], owner: 'main' }], team: [], estimate: { turns: 5 }, ...extra }, prof); mergeState(w, { checkRuns: { 'npm test': 2 }, ...state }); return w; };
   const w = start({ rounds: 3 });
   const first = bash(w, 'node --test tests/a.test.js');
   assert.equal(first.status, 2);

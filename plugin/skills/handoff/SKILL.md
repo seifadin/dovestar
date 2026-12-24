@@ -20,6 +20,8 @@ Every new session is one more chat for the user to keep track of, so don't propo
 
 ## Write
 
+Write it once, when the work moves to another chat or stops: while a point is open, the write asks the user first (ladder, The y/N question).
+
 Save it where the next chat can read it, never in the project's repository (decision 0025): in a claude.ai Project, as the Project document `claude/dovestar-handoff.md`; otherwise in the plugin's data folder, one file per project, at the path `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/settings_bundle.py" handoff-path --points <the reminder's open-points file> --project <the project's folder>` prints, which a fresh chat on the same computer finds the same way; and in a cloud chat outside a Project, whose data folder starts empty, show it in the chat for the user to keep. Replace any older handoff for the same work. Keep it short and factual; it answers 6W1H (card 0016):
 
 ```markdown
@@ -35,7 +37,7 @@ Save it where the next chat can read it, never in the project's repository (deci
 <each agent or task, its state, what's left>
 
 ## Open
-<every point still open on the open-points list, as "- [ ] point": questions waiting on the user, findings not yet resolved>
+<every point still open on the open-points list, as "- [ ] Question: …" (waiting on the user) or "- [ ] Task: …" (work still to do)>
 
 ## Next step
 <the single next action>

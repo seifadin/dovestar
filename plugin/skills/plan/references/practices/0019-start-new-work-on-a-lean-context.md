@@ -13,7 +13,11 @@
 
 ## Practice
 
-Every turn of a conversation carries the whole of it again, so a long conversation makes each later turn cost more, and a model's context window sets a hard end to it. Before a new piece of work starts, the session weighs two costs for that work: going on here (its estimated turns, each carrying the context it holds now) against a handoff (writing a short handoff, then the same turns in a fresh session that starts from the handoff). It also checks whether the context, growing at its own rate, would pass the model's window before the work ends. The figures come from the session itself, the model's prices and window as the vendor publishes them, and the new work's estimate, never from a fixed size. When a handoff is cheaper, or the window would be passed, the session says so, with its figures, before the work starts here. Rewriting the work already in hand starts no new work. A follow-up that needs this conversation's evidence stays, whatever the figures say.
+Every turn of a conversation carries the whole of it again, so a long conversation makes each later turn cost more, and a model's context window sets a hard end to it.
+
+- **weighed:** Before a new piece of work starts, the session weighs two costs for that work: going on here (its estimated turns, each carrying the context it holds now) against a handoff (writing a short handoff, then the same turns in a fresh session that starts from the handoff). It also checks whether the context, growing at its own rate, would pass the model's window before the work ends. When a handoff is cheaper, or the window would be passed, the session says so, with its figures, and the human chooses before the work starts here. Exceptions: rewriting the work already in hand starts no new work; a figure that can't be read means nothing is said. *(checked by `handoff_before_new_work`)*
+- **real-figures:** The figures come from the session itself, the model's prices and window as the vendor publishes them, and the new work's estimate, never from a fixed size. *(checked by `handoff_before_new_work`; judgment: whether the estimate is a good one)*
+- **evidence-stays:** A follow-up that needs this conversation's evidence stays, whatever the figures say. *(judgment: what a follow-up needs is a matter of reading it)*
 
 ## Why
 

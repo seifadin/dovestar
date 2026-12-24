@@ -11,7 +11,7 @@
 
 ## Practice
 
-Each guard is tested against a planted case: a small example that breaks the rule, which the guard must catch, and one that follows it, which the guard must let through.
+- **planted-case:** Each guard is tested against a planted case: a small example that breaks the rule, which the guard must catch, and one that follows it, which the guard must let through. *(judgment: no script can tell whether a planted case is a good one)*
 
 ## Why
 

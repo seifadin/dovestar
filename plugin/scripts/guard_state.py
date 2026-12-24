@@ -29,6 +29,10 @@ DEFAULT = {
     "confirmedAt": None,
     "startedAt": None,
     "agentStarts": {},
+    "finishedRoles": {},   # how many agents of each role ended, until the plan is handed over (conditions.py, team-ran)
+    "lastWords": {},      # the work owner's last message while a plan waits for his yes (reading.py)
+    "reading": {},        # the reader at work on it: what a verdict will be taken for
+    "readers": {},        # {open: whether one was started and has not ended, ended: the ids of those that did}
     "agentRuns": 0,
     "checkRuns": {},
     "roleRuns": {},
@@ -64,12 +68,18 @@ PLAN_COUNTS = ("agentStarts", "agentRuns", "checkRuns", "roleRuns", "rehearsalRu
                "passedFiles", "misses", "lastEditAt", "reviewedAt", "comparedAt", "timings")
 
 
+FROM_STARTS = "finished roles from starts"   # a mark that an older file gave finishedRoles
+PLANNING_ROLES = ("explorer", "researcher", "orchestrator")   # these end before a plan is confirmed, and count for it
+
+
 def start_plan_counts(state):
     """Start a new plan's counts, keeping the last plan's in previousPlan (a plan that follows a delivered one)."""
     start = fresh()
     state["previousPlan"] = {key: state.get(key, start[key]) for key in PLAN_COUNTS}
     for key in PLAN_COUNTS:
         state[key] = start[key]
+    kept = () if state["fieldsSeen"].pop(FROM_STARTS, None) else PLANNING_ROLES   # those starts were the last plan's
+    state["finishedRoles"] = {r: n for r, n in state["finishedRoles"].items() if r in kept}
     state["startedAt"] = None
 
 
@@ -101,6 +111,10 @@ def load(path):
         return fresh()
     if not isinstance(found, dict):
         raise NotAState(path)
+    if "finishedRoles" not in found and isinstance(found.get("agentStarts"), dict):
+        seen = found["fieldsSeen"] if isinstance(found.get("fieldsSeen"), dict) else {}
+        found = {**found, "finishedRoles": dict(found["agentStarts"]),   # before 0.9.5: starts are all it has
+                 "fieldsSeen": {**seen, FROM_STARTS: True}}
     return cleaned({**fresh(), **found})
 
 
@@ -112,7 +126,7 @@ def cleaned(state):
             state[key] = count(state[key])
         elif isinstance(empty, (dict, list)) and not isinstance(state[key], type(empty)):
             state[key] = type(empty)()
-    for key in ("agentStarts", "checkRuns", "roleRuns", "answers"):
+    for key in ("agentStarts", "finishedRoles", "checkRuns", "roleRuns", "answers"):
         state[key] = {name: count(runs) for name, runs in state[key].items()}
     state["timings"] = {stage: t for stage, t in state["timings"].items() if isinstance(t, dict)
                         and all(isinstance(t.get(k), (int, float)) for k in ("runs", "totalMs", "maxMs"))}
@@ -141,8 +155,10 @@ def record_time(state, stage, milliseconds):
 
 
 def note_finished(state, role, defaults):
-    """Record when an agent of a review role, or of a comparison role, finished."""
+    """Record that an agent of a role finished, and when one of a review role, or of a comparison role, did."""
     role = base_role(role)
+    if isinstance(role, str) and role:
+        state["finishedRoles"][role] = state["finishedRoles"].get(role, 0) + 1
     if role in defaults.get("reviewRoles", []):
         state["reviewedAt"] = now()
     if role in defaults.get("comparisonRoles", []):

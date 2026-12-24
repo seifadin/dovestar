@@ -15,7 +15,9 @@
 
 ## Practice
 
-Anything others act on (a practice card, a brief, a plan, a handoff, a task, a request, or similar) answers who, what, whom, when, where, why and how. Each question is answered once, in one place, and only where it applies. A question that can't be answered yet is an open point (card 0014).
+- **answered:** Anything others act on (a practice card, a brief, a plan, a handoff, a task, a request, or similar) answers who, what, whom, when, where, why and how. Each question is answered once, in one place. Exception: a question that doesn't apply. *(checked by `brief_6w1h`; judgment: whether an answer is a good one, and anything but a brief)*
+- **one-owner:** Each file has one owner, named where the work is described, and only that owner changes it. *(checked by `one_owner_per_file`, `record_agent_owner`; judgment: a file changed through the shell)*
+- **unanswered-is-open:** A question that can't be answered yet is an open point (card 0014). *(judgment: a script can't tell that a question was left out)*
 
 ## Why
 

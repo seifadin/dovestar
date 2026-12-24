@@ -225,6 +225,7 @@
   "رجاءً"
  ],
  "readOnlyRoles": [
+  "yes-reader",
   "explorer",
   "researcher",
   "tester",
@@ -384,7 +385,8 @@
  "blockFromStart": [
   "done_gate",
   "agent_budget",
-  "check_run_budget"
+  "check_run_budget",
+  "handoff_before_new_work"
  ],
  "denyFromStart": [
   "secrets_in_write",
@@ -395,7 +397,18 @@
   "brief_6w1h",
   "housekeeping_in_plan",
   "assumptions_in_plan",
-  "repeat_run_reused"
+  "repeat_run_reused",
+  "one_owner_per_file",
+  "agent_level",
+  "read_only_roles",
+  "pipes_hide_output",
+  "full_set_once",
+  "review_after_last_edit",
+  "projects_self_contained",
+  "records_linked",
+  "reuse_map_followed",
+  "ui_comparison",
+  "misses_logged"
  ],
  "learnedLimits": {
   "windowHours": 5

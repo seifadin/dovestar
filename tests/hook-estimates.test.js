@@ -29,7 +29,7 @@ test("the engine's budget for a stage fits inside the host's timeout for it", ()
 
 test('the shell reader reads a long command line in time that grows with its length, not faster', () => {
   // The reader's own CPU time in one process (time.process_time), the least of five trials at each size, as Python's
-  // timeit advises: another process's load or a slow hook start doesn't count, so the ratio is the code's.
+  // timeit advises, the two sizes in turn, so that a busy spell of the machine falls on both: another process's load or a slow hook start doesn't count, so the ratio is the code's.
   const probe = `
 import math, sys, time
 sys.path.insert(0, sys.argv[1])
@@ -38,17 +38,15 @@ from shell_writes import redirect_targets
 line = "ls -la /tmp/some/dir && grep -n x file.txt | head -3\\n"
 def read(n):
     command = "echo start\\n" + line * n
-    best = math.inf
-    for _ in range(5):
-        start = time.process_time()
-        try:
-            simple_commands(command)
-        except Unreadable:
-            pass
-        redirect_targets(command)
-        best = min(best, time.process_time() - start)
-    return best
-print(math.log2(read(3000) / read(1500)))
+    start = time.process_time()
+    try:
+        simple_commands(command)
+    except Unreadable:
+        pass
+    redirect_targets(command)
+    return time.process_time() - start
+pairs = [(read(1500), read(3000)) for _ in range(5)]
+print(math.log2(min(b for _, b in pairs) / min(a for a, _ in pairs)))
 `;
   const r = spawnSync('python3', ['-I', '-c', probe, SCRIPTS], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
@@ -58,8 +56,8 @@ print(math.log2(read(3000) / read(1500)))
 });
 
 test('the shell stage takes a time that grows with a script, not faster, whatever fills it', () => {
-  // As above, the CPU time of one process, the least of three, with what the process keeps emptied before each. The
-  // whole stage runs, every check of it. The shapes are those that once took minutes or ran out of time: a huge quoted
+  // As above, the CPU time of one process, the least of five, the two sizes in turn, with what the process keeps
+  // emptied before each. The whole stage runs, every check of it. The shapes are those that once took minutes or ran out of time: a huge quoted
   // text, a huge word, data packed in one, an export per line. (Folder changes are counted in shell.test.js.)
   const probe = `
 import contextlib, functools, io, json, math, os, sys, tempfile, time
@@ -87,18 +85,17 @@ def took(shape, n):
     with open(path, "w") as f:
         f.write(shape(n))
     event = json.dumps({"session_id": "s", "tool_name": "Bash", "tool_input": {"command": f"bash {path}"}, "cwd": folder})
-    best = math.inf
-    for _ in range(3):
-        emptied()
-        sys.stdin, said = io.StringIO(event), io.StringIO()
-        start = time.process_time()
-        with contextlib.redirect_stderr(said):
-            status = guard_engine.main(["guard_engine.py", "shell"])
-        best = min(best, time.process_time() - start)
-        assert status == 0, said.getvalue()
-    return best
+    emptied()
+    sys.stdin, said = io.StringIO(event), io.StringIO()
+    start = time.process_time()
+    with contextlib.redirect_stderr(said):
+        status = guard_engine.main(["guard_engine.py", "shell"])
+    spent = time.process_time() - start
+    assert status == 0, said.getvalue()
+    return spent
 for name, shape in shapes.items():
-    print(name, round(math.log2(took(shape, 400_000) / took(shape, 200_000)), 2), sep="\\t", file=sys.__stdout__)
+    pairs = [(took(shape, 200_000), took(shape, 400_000)) for _ in range(5)]
+    print(name, round(math.log2(min(b for _, b in pairs) / min(a for a, _ in pairs)), 2), sep="\\t", file=sys.__stdout__)
 `;
   const r = spawnSync('python3', ['-B', '-c', probe, SCRIPTS], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);

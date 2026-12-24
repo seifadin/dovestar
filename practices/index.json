@@ -325,12 +325,12 @@
       {
         "check": "change_before_yes",
         "stage": "tool-batch",
-        "mode": "block"
+        "mode": "warn"
       },
       {
         "check": "yes_on_record",
         "stage": "tool-batch",
-        "mode": "block"
+        "mode": "warn"
       }
     ]
   },
@@ -453,6 +453,26 @@
         "check": "record_yes_no",
         "stage": "prompt",
         "mode": "warn"
+      },
+      {
+        "check": "reading_brief",
+        "stage": "agent-start",
+        "mode": "block"
+      },
+      {
+        "check": "confirm_by_reading",
+        "stage": "shell",
+        "mode": "warn"
+      },
+      {
+        "check": "reader_only_answers",
+        "stage": "shell",
+        "mode": "block"
+      },
+      {
+        "check": "reader_alone",
+        "stage": "delivery",
+        "mode": "block"
       }
     ]
   },
@@ -496,7 +516,7 @@
       {
         "check": "settings_not_loosened",
         "stage": "config-change",
-        "mode": "block"
+        "mode": "warn"
       }
     ]
   },

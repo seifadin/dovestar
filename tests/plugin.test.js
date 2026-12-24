@@ -195,7 +195,7 @@ test('no rule is repeated across the plugin\'s files, and every agent carries th
     for (const r of shared(ta, tb)) found.push(`${a} and ${b}: ${r}`);
   }));
   assert.deepEqual(found, []);
-  for (const [f, text] of files.filter(([f]) => f.startsWith('agents/'))) assert.ok(text.includes(POINTER), f);
+  for (const [f, text] of files.filter(([f]) => f.startsWith('agents/'))) assert.equal(text.includes(POINTER), f !== 'agents/yes-reader.md', f);   // the reader is told nothing of the work or its rules (decision 0047)
 });
 
 test('the copy checks catch planted copies and let pointers through', () => {

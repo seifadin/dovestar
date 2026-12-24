@@ -5,6 +5,7 @@ import re
 import approval
 import guard_state
 import plan_file
+import reading
 from guard_context import words_in
 from hook_support import now, record_error
 from open_points import folder, open_points, path_for
@@ -109,11 +110,17 @@ def record_confirmation(ctx):
     default). A background notification never confirms. Besides this, only the ready gates confirm, by the approval
     he gave ahead (approval.confirm_ahead, decision 0029)."""
     plan = ctx.plan
-    if not plan or plan.get("state") != "planned" or is_notification(ctx):
+    if is_notification(ctx):
+        return None
+    ctx.state["lastWords"], ctx.state["reading"] = {}, {}   # a reader still at work read an older message
+    if not plan or plan.get("state") != "planned":
         return None
     pending = ctx.state.get("pending")
     asked_ready = not pending or pending.get("check") in ctx.defaults.get("readyChecks", [])
     if not (((is_yes(ctx) or is_go_ahead(ctx)) and asked_ready) or is_worded(ctx)):
+        if asked_ready:   # his answer to another guard's question is none to the plan
+            ctx.state["lastWords"] = {**reading.kept(own_words(ctx).strip(), ctx.event.prompt_id),
+                                      "plan": reading.plan_digest(plan)}
         return None
     # An unreadable list is taken as empty: any point open later then counts as new, so nothing starts unasked.
     ahead = approval.confirm(ctx, ctx.event.prompt_id, open_lines(ctx) or ())
@@ -154,8 +161,8 @@ def opened(ctx, pending, earlier=()):
                                 "prompt": ctx.event.prompt_id, "number": answer_number(ctx), "at": now(),
                                 **holds})
     if holds.get("tool"):
-        return ("agreed to this hand-over: calls of the same tool go through until his next message, unless another "
-                "point is opened.")
+        return ("agreed to what the question names: calls of the same tool go through until his next message, unless "
+                "another point is opened.")
     return f"answered yes to the question about {pending.get('check')}: the next matching call goes through once."
 
 
