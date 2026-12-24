@@ -27,7 +27,11 @@ of those variables is set once (redirects are judged with each variable's last v
 call to the next are out of its sight. A plan_file.py or guard_state.py run from any other folder (an old copy, a
 path from before the plugin was reinstalled) is named as such, with the folder expected.
 The hooks' own entry (guard.sh, guard_engine.py) is never run by a command, whatever folder it is in: a stage run by
-hand could record an answer the work owner never gave. A trial with a data folder of its own on the line passes.
+hand could record an answer the work owner never gave. A trial passes when a data
+folder of its own stands directly in front of the very command that runs the stage; one set in another way is stopped
+too, since something may take it away again, and the message names the form that passes. Not seen: a stage started by a
+program this reader does not know to start others (setpriv, su), through words built while the line runs, or fed to a
+shell from its file.
 The plugin's own tool doesn't count on a line that sets or exports a PYTHON… variable. What it can't know: a path
 built from variables the line doesn't name, a loop that reads names from a pipe, and what an interpreter does with
 text.
@@ -39,7 +43,7 @@ import re
 from collections import Counter
 
 from guard_context import PROTECTED
-from shell_commands import SHELLS, SUB, Unreadable, command_word, simple_commands
+from shell_commands import SHELLS, SUB, Unreadable, command_word, locate, simple_commands
 
 GLOB = re.compile(r"[*?\[\]{}]")
 HOOK_ENTRIES = ("guard.sh", "guard_engine.py")   # what the host runs for each stage
@@ -54,19 +58,24 @@ SED_OPTIONS = re.compile(r"^-[nErsuz]+$")
 REDIRECT = re.compile(r"\d?>[>|]?(?!&)[ \t]*([^\s;&|<>()]+)")
 # A stage of the hooks run by hand in a way the words of one command don't show: a module, a link, a pattern of names.
 ENTRY_NAMED = re.compile(r"(?:(?<!\w)|^-[a-zA-Z]*m)guard_engine|(?<![\w-])guard\.sh")
+OTHER_USERS = ("sudo", "su", "doas", "setpriv", "runuser")   # they start their command with other variables
+REWRITES = ("xargs", "parallel")   # they put their input in place of a word of the command
 CAN_RUN = re.compile(rf"^(?:{'|'.join(map(re.escape, sorted(SHELLS)))}"
                      r"|source|\.|python[\d.]*|pypy[\d.]*|uvx?|ln|cp|find)$")
-ENTRY_IN_CODE = re.compile(r"\bimport\s+guard_engine|run_(?:path|module)\([^)\n]*guard_engine"
-                           r"|(?:subprocess|os|sp)\.\w+\([^)\n]*(?:guard_engine|guard\.sh)|exec\(open\([^)\n]*guard_engine")
+# The hooks' entry run by a program's code: inside the program itself, or as a command it starts.
+ENTRY_LOADED = re.compile(r"(?:^|[\n;:])\s{0,99}(?:import\s[^\n;#'\"()]{0,200}\bguard_engine\b|from\s+guard_engine\b)"
+                          r"|(?:import_module|__import__)\(\s{0,9}['\"]guard_engine|run_(?:path|module)\([^)\n]*guard_engine|exec\(open\([^)\n]*guard_engine")
+RUNS_TEXT = re.compile(r"(?<![.\w])(?:exec|eval)\s{0,9}\(|\btimeit\b")   # code that runs a text as code
+ENTRY_STARTED = re.compile(r"(?:subprocess|os|sp)\.\w+\([^)\n]*(?:guard_engine|guard\.sh)")
 OWN_TOOLS = ("plan_file.py", "guard_state.py")
 MOVES = ("cd", "pushd", "popd")
 LONGEST_WORD = 1024   # a longer word is text (code, a message), not a path
 PYTHON_CODE_OPTION = re.compile(r"^-[A-Za-z]*[cm]")   # -c, -m, or a cluster holding one (python -Bc …)
-ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 EXPORTS = re.compile(r"(?:^|[;&|(\s])(?:export|(?:declare|typeset)\s+-[A-Za-z]*x"
                      r"|set\s+(?:-[A-Za-z]*a|-o\s+allexport))\b")
-PYTHON_SET = re.compile(r"(?:^|[;&|(\s])(?:export\s+|declare\s+-x\s+)?PYTHON[A-Z_]*=")
+PYTHON_SET = re.compile(r"(?:^|[;&|(\s])(?:export\s+|declare\s+-x\s+)?PYTHON[A-Z_]*\+?=")
 
 
 def fold(path):
@@ -77,20 +86,43 @@ def strip_quotes(word):
     return word.strip("'\"")
 
 
+LONGEST_PATH = 4096
+_real = {"/": "/"}   # what each folder of a path leads to, kept for the process, which judges one call
+
+
+def real_path(path):
+    """os.path.realpath, which looks up every folder of a path on disk each time; here each is looked up once. A script
+    that changes folder on every line would otherwise take a time that grows with the square of its length."""
+    if os.sep != "/" or not path.startswith("/") or path.startswith("//") or "\0" in path or ".." in path.split("/"):
+        return os.path.realpath(path)
+    path = os.path.normpath(path)
+    if len(path) > LONGEST_PATH:   # no disk knows a longer name: only what it can hold is looked up, and kept
+        cut = path.rfind("/", 1, LONGEST_PATH)
+        return real_path(path[:cut]) + path[cut:] if cut > 0 else path
+    waiting, known = [], path
+    while known not in _real:
+        waiting.append(known)
+        known = os.path.dirname(known)
+    for folder in reversed(waiting):
+        here = os.path.join(_real[os.path.dirname(folder)], os.path.basename(folder))
+        _real[folder] = os.path.realpath(here) if os.path.islink(here) else here
+    return _real[path]
+
+
 class DataGuard:
     def __init__(self, data_dir, defaults, scripts_dir, default_folder, root_dir=None):
         self.defaults, self.judged = defaults, {}
-        self.scripts = os.path.realpath(scripts_dir)
+        self.scripts = real_path(scripts_dir)
         self.plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or root_dir or os.path.dirname(self.scripts)
         self.data = os.path.normpath(data_dir)
-        self.roots = {fold(self.data), fold(os.path.realpath(self.data))}
-        self.roots |= {fold(os.path.realpath(os.path.join(self.data, n))) for n in PROTECTED}   # symlinked records
-        names = {re.escape(self.data), re.escape(os.path.realpath(self.data)), r"\$\{?CLAUDE_PLUGIN_DATA\}?"}
+        self.roots = {fold(self.data), fold(real_path(self.data))}
+        self.roots |= {fold(real_path(os.path.join(self.data, n))) for n in PROTECTED}   # symlinked records
+        names = {re.escape(self.data), re.escape(real_path(self.data)), r"\$\{?CLAUDE_PLUGIN_DATA\}?"}
         if default_folder:   # the folder is the default one: its shorthands name it too
             names |= {r"~/\.dovestar", r"\$\{?HOME\}?/\.dovestar"}
         self.pattern = re.compile("(?:" + "|".join(sorted(names)) + ")", re.IGNORECASE)
         self.kept = {fold(os.path.join(self.data, k)) for k in defaults.get("dataKeptByShell", [])}
-        self.kept |= {fold(os.path.join(os.path.realpath(self.data), k)) for k in defaults.get("dataKeptByShell", [])}
+        self.kept |= {fold(os.path.join(real_path(self.data), k)) for k in defaults.get("dataKeptByShell", [])}
         self.read_only = set(defaults.get("readOnlyCommands", []))
         self.destroying = set(defaults.get("parentDestroyingCommands", []))
         self.fed = set(defaults.get("pipeFedCommands", []))
@@ -112,7 +144,7 @@ class DataGuard:
         """Whether a path (as written, and with its symlinks followed) is a root or inside one."""
         roots = roots or self.roots
         try:
-            seen = {fold(path), fold(os.path.realpath(path))}
+            seen = {fold(path), fold(real_path(path))}
         except (ValueError, OSError):
             return False
         return any(p == r or p.startswith(r + os.sep) for p in seen for r in roots)
@@ -170,7 +202,7 @@ class DataGuard:
         if GLOB.search(absolute) or "$" in absolute or "`" in absolute or SUB in absolute or "~" in absolute:
             return False
         try:
-            real = {fold(absolute), fold(os.path.realpath(absolute))}
+            real = {fold(absolute), fold(real_path(absolute))}
         except (ValueError, OSError):
             return False
         return all(any(p == k or p.startswith(k + os.sep) for k in self.kept) for p in real)
@@ -186,7 +218,7 @@ class DataGuard:
                 return False
             if arg.startswith("-"):
                 continue
-            real = os.path.realpath(self.absolute(arg, here))
+            real = real_path(self.absolute(arg, here))
             return os.path.basename(real) in OWN_TOOLS and os.path.dirname(real).casefold() == self.scripts.casefold()
         return False
 
@@ -197,7 +229,7 @@ class DataGuard:
         arg = next((a for a in args if not a.startswith("-")), None)
         if not arg or any(PYTHON_CODE_OPTION.match(a) for a in args):
             return None
-        real = os.path.realpath(self.absolute(arg, here))
+        real = real_path(self.absolute(arg, here))
         if os.path.basename(real) in OWN_TOOLS and os.path.dirname(real).casefold() != self.scripts.casefold():
             return real
         return None
@@ -224,11 +256,13 @@ class DataGuard:
         return VARIABLE.sub(lambda m: known.get(m.group(1) or m.group(2), m.group(0)), word)
 
     def learn(self, known, assignments, export_args):
-        """Keep the literal values the line sets (`f=…`, `export f=…`); a built value is forgotten."""
+        """Keep the literal values the line sets (`f=…`, `export f=…`, `f+=…`), known variables written out in them; a
+        built value is forgotten, and one that grows longer than a path can be."""
         pairs = list(assignments.items()) + [a.split("=", 1) for a in export_args if ASSIGNMENT.match(a)]
-        for name, raw in pairs:
-            value = strip_quotes(raw)
-            if self.built(value):
+        for written, raw in pairs:
+            name, own = written.rstrip("+"), strip_quotes(raw)
+            value = self.substitute(own if name == written else f"${{{name}}}{own}", known)
+            if self.built(value) or (len(value) > LONGEST_PATH and value != own):
                 known.pop(name, None)
             else:
                 known[name] = value
@@ -283,30 +317,54 @@ class DataGuard:
                 return arg
         return ""
 
-    def runs_a_stage(self, step, known):
+    @staticmethod
+    def handed_folder(words):
+        """The data folder written directly in front of the program a simple command runs, or "". Plain on purpose: one
+        set earlier on the line, or with an option or another user's shell after it, is not counted, since something may
+        take it away again (env -i, unset, a sub-shell). The advice the guard gives names the form that is."""
+        if os.path.basename(words[0]) == "find":   # what -exec runs, by the same rule
+            at = next((i for i, w in enumerate(words) if w in ("-exec", "-execdir")), len(words) - 1)
+            words = words[at + 1:]
+        _program, args, assignments, word = locate(words)
+        front = words[:max(len(words) - len(args) - 1, 0)]
+        if any(os.path.basename(w) in REWRITES for w in front):
+            return ""
+        if words[len(front):] != [word, *args]:   # env -S 'command': its words were put in place
+            return ""
+        last = max((i for i, w in enumerate(front) if w.startswith(DATA_VARIABLE + "=")), default=None)
+        if last is None or assignments.get(DATA_VARIABLE) != front[last].partition("=")[2]:   # or an option's value
+            return ""
+        after = front[last + 1:]
+        taken = any(w.startswith("-") or os.path.basename(w) in OTHER_USERS for w in after)
+        return "" if taken else strip_quotes(front[last].partition("=")[2])
+
+    def on_trial(self, folder, where):
+        """Whether a data folder handed to a stage makes it a trial: one of its own, written out."""
+        return (os.path.isabs(folder) and not self.built(folder) and not GLOB.search(folder)
+                and not self.inside(self.absolute(folder, where)) and not self.holds(self.absolute(folder, where)))
+
+    def runs_a_stage(self, step, folder):
         """Whether a simple command runs the hooks' own entry: a stage run by hand could record an answer the work owner
-        never gave. A trial with a data folder of its own, written out on the line, passes; so does --registry."""
-        words, program, args, _base, where, _inside, _refs = step
+        never gave. A trial passes, with a data folder of its own directly in front of it; so does --registry."""
+        _words, program, args, _base, where, _inside, _refs = step
         if "--registry" in args or os.path.basename(self.started(program, args) or "") not in HOOK_ENTRIES:
             return False
-        own = strip_quotes(command_word(words)[2].get(DATA_VARIABLE, known.get(DATA_VARIABLE, "")))
-        return not (os.path.isabs(own) and not self.built(own) and not GLOB.search(own)
-                    and not self.inside(self.absolute(own, where)) and not self.holds(self.absolute(own, where)))
+        return not self.on_trial(folder, where)
 
-    def hides_a_stage(self, command, steps_words):
+    def hides_a_stage(self, command, steps, folders):
         """Whether a line runs the prompt stage in a roundabout way: among the commands that can run or link a file (a
         shell, Python, uv, find -exec, ln, cp), one names the hooks' entry (as a module, a pattern of names, a file it
-        links) and one names the stage. A data folder of its own on the line makes it a trial."""
-        if DATA_VARIABLE + "=" in command or "--registry" in command:
+        links) and one names the stage. A data folder of its own for each that names the stage makes it a trial."""
+        if "--registry" in command:
             return False
-        can_run = [words for words in steps_words if CAN_RUN.match(command_word(words)[0] or "")
-                   and (command_word(words)[0] != "find" or {"-exec", "-execdir"} & set(words))]
+        can_run = [(s[0], s[4], folder) for s, folder in zip(steps, folders) if CAN_RUN.match(s[3] or "")
+                   and (s[3] != "find" or {"-exec", "-execdir"} & set(s[0]))]
         def names_entry(word):   # by its name, or by a pattern of names that takes it in
             last = strip_quotes(word).split("/")[-1]
             return bool(ENTRY_NAMED.search(word)) or (last[:1] == "g" and bool(GLOB.search(last))
                                                       and any(fnmatch.fnmatch(e, last) for e in HOOK_ENTRIES))
-        return any(names_entry(w) for words in can_run for w in words if len(w) < LONGEST_WORD) \
-            and any("prompt" in words for words in can_run)
+        return any(names_entry(w) for words, _where, _folder in can_run for w in words if len(w) < LONGEST_WORD) \
+            and any("prompt" in words and not self.on_trial(folder, where) for words, where, folder in can_run)
 
     def set_twice(self, word):
         return word.partition("=")[0] in self.repeated
@@ -331,30 +389,32 @@ class DataGuard:
         except Unreadable as reason:
             commands, unreadable = reason.commands, reason
         here = os.path.normpath(cwd or os.getcwd())
-        places, in_data, steps, known = [here], self.inside(here), [], {}
+        places, in_data, steps, folders, known = [here], self.inside(here), [], [], {}
         for raw in commands:   # first pass: where each command runs, and which of its words name the folder
             words = [self.substitute(w, known) for w in raw]
             program, args, assignments = command_word(words)
             base = os.path.basename(program or "")
             self.learn(known, assignments if not program else {}, args if base == "export" else [])
+            folders.append(self.handed_folder(words) if words else "")
             ruins = self.destroys(base, args)
             steps.append((words, program, args, base, here, in_data, [w for w in words if self.refers(w, here, ruins)]))
             if base in MOVES:
                 target = next((a for a in args if not a.startswith("-")), None)
-                where = os.path.realpath(self.absolute(target, here)) if target and base != "popd" else None
+                where = real_path(self.absolute(target, here)) if target and base != "popd" else None
                 if where and not (GLOB.search(where) or "$" in where or SUB in where or "`" in where):
                     here = where
                     in_data = self.inside(here)
                     places.append(here)
         named = any(s[6] or s[5] for s in steps)
         python_set = bool(PYTHON_SET.search(command))
-        counts = Counter(w.partition("=")[0] for s in steps for w in s[0] if ASSIGNMENT.match(w))
+        counts = Counter(w.partition("=")[0].rstrip("+") for s in steps for w in s[0] if ASSIGNMENT.match(w))
         self.repeated = {n for n, c in counts.items() if c > 1}
         self.plain_assignment = not EXPORTS.search(command)
-        ran = next((s for s in steps if self.runs_a_stage(s, known)), None)
-        if ran or FED_ENTRY.search(command) or self.hides_a_stage(command, [s[0] for s in steps]):
-            self.fix = ("the host runs the hooks; to try one by hand, give it a data folder of its own on the same "
-                        f"line ({DATA_VARIABLE}=/tmp/...)")
+        ran = next((s for s, folder in zip(steps, folders) if self.runs_a_stage(s, folder)), None)
+        if ran or FED_ENTRY.search(command) or self.hides_a_stage(command, steps, folders):
+            self.fix = ("the host runs the hooks; to try one by hand, give it a data folder of its own in front of the "
+                        f"very command that runs it (env {DATA_VARIABLE}=/tmp/... bash .../guard.sh <stage>), inside a "
+                        "program too")
             shown = " ".join(ran[0]) if ran else command
             return f"`{shown[:80]}` runs a hook stage by hand, which could record an answer nobody gave"
         for i, step in enumerate(steps):

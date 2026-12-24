@@ -139,6 +139,39 @@ def housekeeping_problems(plan):
     return problems_found
 
 
+ASSUMPTION_SHAPE = "{assumed, where, checked: how it was checked there | risk: what stays open}"
+
+
+def assumption_problems(plan):
+    """What is missing from a plan's assumptions, as plain sentences (none when they are complete). The plan carries
+    "assumptions": a list of what it relies on outside its own code, [] when there is nothing. Each says what is
+    assumed, where it must hold, and either how it was checked there or the risk that stays open."""
+    if not isinstance(plan, dict):
+        return []
+    given = plan.get("assumptions")
+    if not isinstance(given, list):
+        return [("assumptions must be a list of what the plan relies on outside its own code ([] when there is "
+                 f"nothing), each {ASSUMPTION_SHAPE}")]
+    found = []
+    for i, item in enumerate(given):
+        label = f"assumptions[{i}]"
+        if not isinstance(item, dict):
+            found.append(f"{label} is not an object of {ASSUMPTION_SHAPE}")
+            continue
+        found += [f"{label}.{key} must be a non-empty text" for key in ("assumed", "where", "checked", "risk")
+                  if (key in item or key in ("assumed", "where"))
+                  and not (isinstance(item.get(key), str) and item[key].strip())]
+        if ("checked" in item) == ("risk" in item) or set(item) - {"assumed", "where", "checked", "risk"}:
+            found.append(f"{label} must be {ASSUMPTION_SHAPE}, with exactly one of checked and risk")
+    return found
+
+
+def open_risks(plan):
+    """The assumptions a plan leaves unchecked."""
+    given = plan.get("assumptions") if isinstance(plan, dict) else None
+    return [a for a in given if isinstance(a, dict) and "risk" in a] if isinstance(given, list) else []
+
+
 def ahead_problems(plan):
     """What is wrong with a plan's `then` list (the work it approves ahead, decision 0029), as plain sentences (none
     when it is fine or absent): each entry a name, the largest size, a whole number for each count of the worst case,
@@ -261,7 +294,8 @@ def problems(plan):
         found.append("mainModel must be the main session's model ID, as text")
     if "profile" in plan and not isinstance(plan["profile"], dict):
         found.append("profile must be an object")
-    return found + named_problems(plan) + estimate_problems(plan) + housekeeping_problems(plan) + ahead_problems(plan)
+    return (found + named_problems(plan) + estimate_problems(plan) + housekeeping_problems(plan)
+            + assumption_problems(plan) + ahead_problems(plan))
 
 
 def named_problems(plan):

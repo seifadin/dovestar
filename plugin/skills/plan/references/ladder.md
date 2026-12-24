@@ -124,7 +124,7 @@ Mechanical safeguards replace recall wherever a check can do the job (card 0017)
 
 - **Plan file and state:** one plan file and one state file per chat hold the plan, the profile's machine-read sections and the counts the guards read. Skills use them only through `plan_file.py` and `guard_state.py`.
 - **Modes:** boundaries are set up front and enforced, and the human is asked rarely, as Anthropic advises against approval fatigue (decisions 0024 and 0025). Three tiers:
-  - **deny:** the call is stopped with no question, and Claude fixes it itself: the checks that can't be overridden, and those in `denyFromStart` in `defaults.json` (writing a secret, starting before the plan's yes, loosening a guard, an incomplete brief, a plan without its housekeeping review, a check repeated on an unchanged working tree);
+  - **deny:** the call is stopped with no question, and Claude fixes it itself: the checks that can't be overridden, and those in `denyFromStart` in `defaults.json` (writing a secret, starting before the plan's yes, loosening a guard, an incomplete brief, a plan without its housekeeping review or its assumptions, a check repeated on an unchanged working tree);
   - **block:** the human is asked y/N: the hand-over gate, `done_gate`, and the budget past the top of the plan's range, `agent_budget` and `check_run_budget`, once per plan (`blockFromStart`);
   - **warn:** every other guard; Claude gets its message and acts on it.
 
@@ -146,11 +146,12 @@ Special cases are decided by written rules, each with its source, and the decisi
 | Work past the top of the plan's range | the human (it spends his usage) | asked once per plan, for all three counts (`agent_budget`, `check_run_budget`) |
 | A run past the plan's own estimate, inside the range | rule (reference class, decision 0026) | a note |
 | Handing work over while a point is open | the human | asked (`done_gate`) |
-| A secret, a start before the yes, a loosened guard, an incomplete brief, a plan without its housekeeping review | rule (cards 0005, 0014, 0002, 0016, 0020) | denied, with no question: Claude fixes it |
+| A secret, a start before the yes, a loosened guard, an incomplete brief, a plan without its housekeeping review or its assumptions | rule (cards 0005, 0014, 0002, 0016, 0020, 0022) | denied, with no question: Claude fixes it |
 | A commit, a push or a release | the human (can't be undone) | never done by an agent (`release_guard`) |
 | A warning a check prints that the profile doesn't accept | the human (an allow-list entry) | reported; accepting it is an entry in the profile's Accepted warnings |
 | A minor finding no check of the Done list needs | rule (card 0014) | set on the open-points list for later work |
 | A housekeeping finding the change doesn't need | rule (card 0020) | to the backlog: the project's own, where its rules name one, else the open-points list, set aside for later work |
+| An assumption that can't be checked where it must hold | the human | shown in the plan as a risk, which his yes accepts (card 0022) |
 | A gap between the project's own pattern and the standard | the human (a rule change) | raised as a decision in the plan (card 0020) |
 | A new or changed card, rule or guard mode | the human (a rule change) | proposed; written only after his yes |
 | Handing off to a fresh session | rule (card 0019), with the figures | a note; the human decides whether the next work needs this conversation |

@@ -394,6 +394,7 @@
   "guards_not_loosened",
   "brief_6w1h",
   "housekeeping_in_plan",
+  "assumptions_in_plan",
   "repeat_run_reused"
  ],
  "learnedLimits": {

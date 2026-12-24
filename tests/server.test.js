@@ -130,10 +130,12 @@ test('check_plan says what a plan lacks, whether its size fits, and never confir
   assert.match(good.text, /The plan is complete, and size M fits its scores\.\nIts estimate: within/);
   assert.match(call('check_plan', { plan: plan({ size: 'S' }) }).text, /says size S, but its scores fit M/);
   assert.match(call('check_plan', { plan: plan({ housekeeping: undefined }) }).text, /housekeeping must be a list/);
+  assert.match(call('check_plan', { plan: plan({ assumptions: undefined }) }).text, /assumptions must be a list/);
+  assert.match(call('check_plan', { plan: plan({ assumptions: Array(13).fill({ assumed: 'a', where: 'b', checked: 'c' }) }) }).text, /too large to check here/);
   assert.match(call('check_plan', { plan: {} }).text, /needs these fixed/);
   assert.doesNotMatch(good.text, /\bconfirmed\b/);
   for (const odd of [null, 5, [1]]) assert.equal(call('check_plan', { plan: odd }).failed, true);
-  for (const odd of [{ parts: 5 }, { parts: [5, { files: 5 }] }, { parts: [{ files: [5, null] }] }, { housekeeping: [5] }, { estimate: 5, scores: 5, team: 5, reuse: [5], then: [5] }]) assert.equal(call('check_plan', { plan: { ...plan(), ...odd } }).failed, false, JSON.stringify(odd));
+  for (const odd of [{ parts: 5 }, { parts: [5, { files: 5 }] }, { parts: [{ files: [5, null] }] }, { housekeeping: [5] }, { assumptions: [5, null] }, { estimate: 5, scores: 5, team: 5, reuse: [5], then: [5] }]) assert.equal(call('check_plan', { plan: { ...plan(), ...odd } }).failed, false, JSON.stringify(odd));
   const files = (n, f = 'src/f') => plan({ parts: [{ ...plan().parts[0], files: Array.from({ length: n }, (_, i) => `${f}${i}`) }] });
   assert.match(call('check_plan', { plan: files(121) }).text, /too large to check here/);
   assert.match(call('check_plan', { plan: files(1, 'x'.repeat(201)) }).text, /longer than 200/);

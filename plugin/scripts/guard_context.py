@@ -25,13 +25,13 @@ import plan_file
 import profile_snapshot
 from hook_support import GIT, data_folder, glob_match, read_json, single_repository
 from hosts.port import OTHER, SHELL, WRITE
-from shell_commands import Unreadable, changed_directory, command_word, simple_commands
+from shell_commands import Unreadable, changed_directory, command_word, plain_words, simple_commands
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # A line judged for a repeated check is a plain `&&` chain: no `;`, pipe, group, substitution, new line or background
 # job (a redirection such as `> out.log 2>&1` is fine: it changes no exit status).
 REPEAT_UNJUDGED = re.compile(r"[;|()`\n]|\$\(|(?<![&>])&(?![&>])")
-ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 
 
 def content_digests(path, budget):
@@ -578,7 +578,7 @@ def words_compared(text, aliases):
     """The words of a command as compared: wrappers (env, npx, …) and assignments dropped, the {files} and {file}
     placeholders dropped, and a leading alias (defaults' commandAliases) replaced by its target."""
     try:
-        words = shlex.split(text)
+        words = plain_words(text)
     except ValueError:
         words = text.split()
     program, args, _ = command_word(words)

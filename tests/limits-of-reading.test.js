@@ -130,7 +130,22 @@ test('a stage run by hand in a roundabout way is stopped, and a trial with its o
   seed(w, 'plans', 's1.json', plan({ state: 'building', confirmedBy: {} }));
   const guard = join(SCRIPTS, 'guard.sh');
   for (const c of ['uv run --no-project python guard_engine.py prompt', 'python3 -mguard_engine prompt', `bash ${SCRIPTS}/gu?rd.sh prompt`, `ln -s ${guard} /tmp/dv-x; bash /tmp/dv-x prompt`, `find ${SCRIPTS} -name guard.sh -exec bash {} prompt \\;`, `python3 -c "import guard_engine; guard_engine.main()"`, `python3 -c "import runpy; runpy.run_path('${SCRIPTS}/guard_engine.py')"`]) assert.match(shell(w, c).err, /guard_data_protected_shell/, c);
-  for (const c of [`CLAUDE_PLUGIN_DATA=/tmp/dv-own bash ${guard} prompt < f`, `grep -n prompt ${guard}`, 'git diff guard.sh; echo prompt', 'python3 guard_engine.py --registry', `rg -n prompt ${SCRIPTS}/guard_engine.py`, `sed -n 1,50p ${SCRIPTS}/guard_engine.py | grep prompt`, `ruff check ${SCRIPTS}/guard_engine.py && grep -rn prompt x`, "find docs -name 'guide*.md' -exec grep -l prompt {} +", 'python3 -m pytest tests/test_guard_engine.py -k prompt']) assert.doesNotMatch(shell(w, c).err, /guard_data_protected_shell/, c);
+  const own = 'CLAUDE_PLUGIN_DATA=/tmp/dv-own', trial = `${own} bash ${guard} prompt`, bare = `bash ${guard} prompt`;
+  // The rule is plain: the folder stands directly in front of the command that runs the stage. Set anywhere else, or
+  // with an option or another user after it, something may take it away again.
+  for (const c of [`${own}; ${bare}`, `${own} bash -c '${bare}'`, `${own} bash -c 'unset CLAUDE_PLUGIN_DATA; ${bare}'`, `${own} env -i ${bare}`, `${own} timeout 9 env -i ${bare}`, `${own} env -S '-i ${bare}'`, `${own} sudo ${bare}`,
+    `bash -c '${bare}'; export ${own}`, `(export ${own}; true); ${bare}`, `python3 -c "import guard_engine; guard_engine.main() # CLAUDE_PLUGIN_DATA"`, `${own} python3 -c "import os, guard_engine; os.environ.pop('CLAUDE_PLUGIN_DATA'); guard_engine.main()"`,
+    `exec -a ${own} ${bare}`, `echo x | xargs -I ${own} ${bare}`, `env -S '${bare} x' ${own} bash`, `timeout -s ${own} ${bare}`,
+    ...[`echo ${own}; `, `${own} true; `, `${own} env -i `].map((x) => `${x}python3 -c "import guard_engine; guard_engine.main()"`), `python3 -c "import guard_engine; guard_engine.main()" # ${own}`, 'python3 -c "import importlib; importlib.import_module(\'guard_engine\').main()"', 'python3 -c "import os, guard_engine"',
+    `python3 -c "exec('import guard_engine; guard_engine.main()')"`, `python3 -c "eval(compile('import guard_engine','x','exec'))"`, `python3 -c "import timeit; timeit.timeit('guard_engine.main()', 'import guard_engine', number=1)"`,
+    `A+=x ${bare}`, `CLAUDE_PLUGIN_DATA=/root/.dove CLAUDE_PLUGIN_DATA+=star ${bare}`, `strace -P ${own} ${bare}`, `echo A=1 | xargs -I ${own} env ${own} ${bare}`,
+    `${own} python3 -c pass; poetry run python3 -c "import guard_engine"`,
+    ...['', 'unset CLAUDE_PLUGIN_DATA; ', `export -n ${own}; `, 'env -u CLAUDE_PLUGIN_DATA ', 'env -i ', 'env - ', 'env -vi ', 'env --ignore-env ', 'sudo ', 'exec -c '].map((x) => `export ${own}; ${x}${bare}`)]) assert.match(shell(w, c).err, /by hand|guard_data_protected_shell/, c);
+  // What stands beside a trial takes nothing from it.
+  for (const c of [trial, `unset CLAUDE_PLUGIN_DATA; ${trial}`, `${trial}; unset CLAUDE_PLUGIN_DATA`, `grep -rn CLAUDE_PLUGIN_DATA src; ${trial}`, `env -i ls; ${trial}`, `env LC_ALL=C sort -i f; ${trial}`, `env ${trial}`, `(unset CLAUDE_PLUGIN_DATA); ${trial}`,
+    `env -u CLAUDE_PLUGIN_DATA ${trial}`, `env -i ${trial}`, `sudo ${trial}`, `${own} timeout 9 ${bare}`, `${own} DOVESTAR_NOW=1 ${bare}`, `bash -c '${trial}'`, `python3 -c 'import sys  # as guard_engine does'`, `${own} poetry run python3 -c "import guard_engine"`, `python3 -c "exec('print(1)')"`, `python3 -c 'print("import x guard_engine")'`, `echo x | ${own} python3 -c "import guard_engine"`, `${own} python3 -c "import guard_engine; guard_engine.main()"`]) assert.doesNotMatch(shell(w, c).err, /guard_data_protected_shell/, c);
+  writeFileSync(join(w.project, 'trial.py'), `import subprocess\nsubprocess.run(['env', 'CLAUDE_PLUGIN_DATA=/tmp/dv-own', 'bash', '${guard}', 'prompt'])\n`);
+  for (const c of ['python3 trial.py', `env CLAUDE_PLUGIN_DATA=/tmp/dv-own bash ${guard} prompt`, `CLAUDE_PLUGIN_DATA=/tmp/dv-own bash ${guard} prompt < f`, `grep -n prompt ${guard}`, 'git diff guard.sh; echo prompt', 'python3 guard_engine.py --registry', `rg -n prompt ${SCRIPTS}/guard_engine.py`, `sed -n 1,50p ${SCRIPTS}/guard_engine.py | grep prompt`, `ruff check ${SCRIPTS}/guard_engine.py && grep -rn prompt x`, "find docs -name 'guide*.md' -exec grep -l prompt {} +", 'python3 -m pytest tests/test_guard_engine.py -k prompt']) assert.doesNotMatch(shell(w, c).err, /guard_data_protected_shell/, c);
 });
 
 test('an agent may not commit or publish from a program, and nobody runs a stage or writes the records from one', () => {
@@ -153,7 +168,7 @@ test('git itself refuses a push in the session, whatever starts it, and still fe
   const w = world();
   const file = join(w.data, 'env.sh');
   writeFileSync(file, 'export OTHER=1');
-  const start = (env = {}) => run(w, 'session-start', { source: 'startup' }, { env: { CLAUDE_ENV_FILE: file, ...env } });
+  const start = (env = {}) => run(w, 'session-start', { source: 'startup' }, { env: { CLAUDE_ENV_FILE: file, GIT_CONFIG_COUNT: '', GIT_CONFIG_PARAMETERS: '', ...env } });
   assert.match(start().out, /pushes are off/);
   const once = readFileSync(file, 'utf8');
   assert.ok(once.startsWith('export OTHER=1\n#'));
@@ -175,15 +190,58 @@ test('git itself refuses a push in the session, whatever starts it, and still fe
   const push = spawnSync('bash', ['-c', `. "${file}"; python3 -c "import subprocess,sys; sys.exit(subprocess.run(['git','push','o','HEAD:x']).returncode)"`], { cwd: repo, encoding: 'utf8' });
   assert.notEqual(push.status, 0);
   assert.match(push.stderr, /the-user-pushes/);
-  // On from what the session has; left alone at the user's own switch; quiet where the host gives no file.
+  // Where the session has settings; left alone at the user's own switch; quiet where the host gives no file.
   const second = join(w.data, 'env2.sh');
   start({ CLAUDE_ENV_FILE: second, GIT_CONFIG_COUNT: '2' });
-  assert.match(readFileSync(second, 'utf8'), /COUNT=8\nexport GIT_CONFIG_KEY_2=/);
+  assert.doesNotMatch(readFileSync(second, 'utf8'), /GIT_CONFIG_COUNT|GIT_CONFIG_KEY/, 'no number is counted on where the session has settings');
   const third = join(w.data, 'env3.sh');
   start({ CLAUDE_ENV_FILE: third, DOVESTAR_ALLOW_PUSH: '1' });
   assert.ok(!existsSync(third));
   assert.doesNotMatch(start({ CLAUDE_ENV_FILE: '' }).all, /pushes/);
   assert.match(start({ CLAUDE_ENV_FILE: join(w.data, 'no', 'such') }).all, /could not be turned off/);
+});
+
+test('git still works, with pushes off, where the commands have fewer settings than the hook sees', () => {
+  // Seen in a cloud session: five settings for the hooks, three for the shell commands; git refuses a missing number.
+  const w = world();
+  const repo = temp();
+  git(repo, ['init', '-q']);
+  git(repo, ['remote', 'add', 'o', 'https://h/x.git']);
+  const settings = (n) => Object.fromEntries([['GIT_CONFIG_COUNT', String(n)], ...Array.from({ length: n }, (_, i) => [[`GIT_CONFIG_KEY_${i}`, `t.k${i}`], [`GIT_CONFIG_VALUE_${i}`, `v${i}`]]).flat()]);
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_CONFIG_')));
+  const file = join(w.data, 'env.sh');
+  const start = (env) => run(w, 'session-start', { source: 'startup' }, { env: { CLAUDE_ENV_FILE: file, GIT_CONFIG_PARAMETERS: '', ...env } });
+  const shellWith = (n, command) => spawnSync('bash', ['-c', `. "${file}"; ${command}`], { cwd: repo, encoding: 'utf8', env: { ...clean, ...settings(n) } });
+  // What 0.9.1 left in the file of a running session is taken out, and other hooks' lines stay.
+  const old = `# Dovestar: git pushes are off in this session's commands (DOVESTAR_ALLOW_PUSH=1 leaves them on)\nexport GIT_CONFIG_COUNT=11\n${['https://', 'http://', 'ssh://', 'git://', 'git+ssh://', 'git@'].map((v, i) => `export GIT_CONFIG_KEY_${i + 5}=url.the-user-pushes://.pushInsteadOf\nexport GIT_CONFIG_VALUE_${i + 5}=${v}\n`).join('')}`;
+  const others = 'export GIT_CONFIG_NOSYSTEM=1\nexport B=2\n';
+  const before = () => writeFileSync(file, `export A=1\n${old}${others}`);
+  before();
+  assert.equal(shellWith(3, 'git status').status, 128, 'the fault itself');
+  const works = (n, command = 'git config t.k2 || true', extra = '') => {
+    const r = shellWith(n, `git remote get-url --push o && git remote get-url o && git -c user.name=me config user.name && echo "$A$B$GIT_CONFIG_NOSYSTEM" && { ${command}; }`);
+    assert.equal(r.status, 0, `${n}: ${r.stderr}`);
+    assert.equal(r.stdout, `the-user-pushes://h/x.git\nhttps://h/x.git\nme\n121\n${extra}`, String(n));
+  };
+  assert.match(start(settings(5)).out, /pushes are off/);
+  for (const n of [0, 3, 5, 7]) works(n, undefined, n > 2 ? 'v2\n' : '');
+  const once = readFileSync(file, 'utf8');
+  assert.doesNotMatch(start(settings(5)).out, /pushes are off/);
+  assert.equal(readFileSync(file, 'utf8'), once, 'written once');
+  // The user's own switch: the old lines go all the same, and pushes are on, as it says.
+  before();
+  start({ ...settings(5), DOVESTAR_ALLOW_PUSH: '1' });
+  assert.equal(readFileSync(file, 'utf8'), `export A=1\n${others}`);
+  assert.equal(shellWith(3, 'git remote get-url --push o').stdout, 'https://h/x.git\n');
+  // Settings in git's own variable stay, whether the hook sees them or only the shell has them.
+  before();
+  assert.match(start({ ...settings(1), GIT_CONFIG_PARAMETERS: "'a.b=c'" }).out, /pushes are off/);
+  const own = spawnSync('bash', ['-c', `. "${file}"; git config a.b; git config d.e; git remote get-url --push o`], { cwd: repo, encoding: 'utf8', env: { ...clean, ...settings(3), GIT_CONFIG_PARAMETERS: "'a.b=c' 'd.e'='f'" } });
+  assert.equal(own.stdout, 'c\nf\nthe-user-pushes://h/x.git\n', own.stderr);
+  // The hook sees none and the shell has some: git works and pushes are off; those numbers are lost, as the check says.
+  before();
+  start();
+  works(3, 'true');
 });
 
 // ----- after a batch

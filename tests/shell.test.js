@@ -262,9 +262,9 @@ test('a large script is read once, however many checks of the shell stage ask fo
     'import shell_commands as s',
     'asked = {"scan": collections.Counter(), "split": collections.Counter()}',
     'def counted(name, real):',
-    '    def count(text):',
+    '    def count(text, *more):',
     '        asked[name][text] += len(text) > 5000',
-    '        return real(text)',
+    '        return real(text, *more)',
     '    return count',
     's.scan = functools.lru_cache(**s.scan.cache_parameters())(counted("scan", s.scan.__wrapped__))',
     's.words_of = counted("split", s.words_of)',
@@ -281,6 +281,78 @@ test('a large script is read once, however many checks of the shell stage ask fo
   });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), '0 1 1', 'the exit status, and how often the script was scanned and split');
+});
+
+test('words are split as Python\'s own shlex splits them', () => {
+  // shlex is the oracle: every short text of the characters that matter, and seeded longer ones.
+  const code = `
+import itertools, random, shlex
+import shell_commands as s
+def oracle(text):
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=s.PUNCTUATION)
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \\t\\r", True, ""
+    return list(lexer)
+def tried(split, text):
+    try:
+        return split(text)
+    except ValueError:
+        return "ValueError"
+texts = ["".join(c) for n in range(6) for c in itertools.product("a '\\"\\\\;\\n", repeat=n)]
+rng = random.Random(40)
+letters = "ab \\t\\r\\n'\\"\\\\;|&()<>#$=\\u00e9\\ue000\\0"
+texts += ["".join(rng.choice(letters) for _ in range(rng.randint(6, 30))) for _ in range(20000)]
+wrong = [t for t in texts if tried(oracle, t) != tried(s.words_of, t) or tried(shlex.split, t) != tried(s.plain_words, t)]
+print(len(texts), wrong[:3])
+`;
+  const r = spawnSync('python3', ['-B', '-c', code], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^3\d{4} \[\]\n$/);
+});
+
+test('a folder is followed as os.path.realpath follows it: links, loops, missing folders, .. and .', () => {
+  const dir = tempDir('dovestar-shell-real-');
+  const code = `
+import os, random, sys
+os.chdir(sys.argv[1])
+import data_guard as d
+os.makedirs("a/b/c"); os.makedirs("x")
+for name, to in (("a/l", "../x"), ("x/back", "../a"), ("loop", "loop"), ("a/b/abs", os.path.join(sys.argv[1], "x")), ("gone", "nowhere/at/all"), ("x/up", "..")):
+    os.symlink(to, name)
+rng = random.Random(41)
+parts = ["a", "b", "c", "l", "x", "back", "loop", "abs", "gone", "up", "none", ".", "..", ""]
+paths = [sys.argv[1] + "/" + "/".join(rng.choice(parts) for _ in range(rng.randint(1, 9))) for _ in range(5000)] + ["/", "//", "//a", "a/l", ".", ""]
+wrong = [p for p in paths if d.real_path(p) != os.path.realpath(p)]
+# A script that changes folder on every line: each folder is looked up once, not again for every line below it.
+looked = []
+real = os.lstat
+os.lstat = lambda p, **k: looked.append(p) or real(p, **k)
+os.path.islink = lambda p: looked.append(p) or False
+at = sys.argv[1]
+for i in range(300):
+    at += f"/d{i}"
+    d.real_path(at), d.real_path(at + "/./r.sh")
+print(len(paths), wrong[:3], len(looked) < 700)
+`;
+  const r = spawnSync('python3', ['-B', '-c', code, dir], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '5006 [] True\n');
+});
+
+test('data packed into one variable passes at any size a script is read at; one that keeps growing is stopped', () => {
+  const dir = tempDir('dovestar-shell-packed-');
+  const slow = { cwd: dir, timeout: 65_000, env: { DOVESTAR_GUARD_SECONDS: '60' } };
+  const data = 'QUJD'.repeat(225_000);
+  for (const [name, text] of [['word', `P=${data}\necho $P | base64 -d > /dev/null\n`], ['quoted', `P='${data}'\necho "$P" | base64 -d > /dev/null\n`], ['printed', `echo "${data}" | base64 -d > /dev/null\n`]]) {
+    writeFileSync(join(dir, `${name}.sh`), text);
+    assert.equal(guard(`bash ${name}.sh`, slow).status, 0, name);
+    writeFileSync(join(dir, `${name}.sh`), `${text}${PUSH}\n`);
+    assert.equal(guard(`bash ${name}.sh`, slow).status, 2, `${name}, and a push after it`);
+  }
+  const copies = `P=${data.slice(0, 400_000)}\n${Array.from({ length: 30_000 }, (_, i) => `V${i}=$P`).join('\n')}\n`;
+  writeFileSync(join(dir, 'copies.sh'), copies);
+  assert.match(guard('bash copies.sh', slow).stderr, /grows past what can be read/, 'copied over and over: stopped before it fills the memory');
+  const doubling = `A=xxxxxxxxxx; ${'A=$A$A; '.repeat(40)}echo $A`;
+  assert.match(guard(doubling, slow).stderr, /grows past what can be read/);
 });
 
 test('a line is read once per process; each caller gets its own copy, and an unreadable line stays unreadable', () => {

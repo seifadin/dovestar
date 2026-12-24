@@ -30,6 +30,7 @@ from hosts.port import POWERSHELL, SHELL
 from releases import GIT_PUSHES, release_reason
 from shell_commands import (
     COMMAND_LIMIT,
+    FILE_LIMIT,
     KEYWORDS,
     SHELLS,
     SUB,
@@ -68,6 +69,9 @@ VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 IN_QUOTES = re.compile(r'"\$\{?(\w+)\}?"')   # "$NAME": one word, whatever it holds
 RUNS_AS_TEXT = ("command", "here")
 LINE, SCRIPT = "line", "script"   # where a command stands
+GROWN_LIMIT = 64 * FILE_LIMIT   # characters that large variables are written out to on one line, all together
+JOINED_LIMIT = 2000   # characters of a value put together with +=: a command or a setting, not a text
+GROWS = "a variable on the line grows past what can be read, so the command was blocked to be safe."
 TEXTS_LIMIT = 20 * COMMAND_LIMIT   # characters read once more to tell where commands stand
 # What a program nobody can read may be doing, by the words beside it: what the main session may not do either, and what
 # agents may not.
@@ -135,8 +139,8 @@ def environment_settings(env, aliases):
     for name, key in env.items():
         if name.startswith("GIT_CONFIG_KEY_"):
             config_setting(f"{key}={env.get('GIT_CONFIG_VALUE_' + name[len('GIT_CONFIG_KEY_'):], '')}", aliases)
-    for setting in re.findall(r"'([^']*)'", env.get("GIT_CONFIG_PARAMETERS", "")):
-        config_setting(setting, aliases)
+    for key, equals, value in re.findall(r"'([^']*)'(?:(=)'([^']*)')?", env.get("GIT_CONFIG_PARAMETERS", "")):
+        config_setting(key + equals + value, aliases)   # 'key=value', or 'key'='value'
 
 
 def commit_skips_hooks(rest):
@@ -325,8 +329,8 @@ def filled(words, variables, quoted=()):
             found += variables[name].split()
         else:
             found.append(VARIABLE.sub(lambda m: variables.get(m.group(1) or m.group(2), m.group(0)), word))
-        if len(found[-1] if found else "") > COMMAND_LIMIT:
-            block("a variable on the line grows past what can be read, so the command was blocked to be safe.")
+        if len(found[-1] if found else "") > FILE_LIMIT:   # longer than any text read: put together, not written
+            block(GROWS)
     return found
 
 
@@ -376,7 +380,14 @@ def with_choices(words, state):
 def keep_settings(program, args, assignments, state):
     """The variables a command sets, for the ones after it."""
     exported, variables, plain = (state.setdefault(k, {}) for k in ("exported", "variables", "plain"))
+
+    def joined(name, value):
+        """The value of name+=value: joined to what the name holds, while that is known and short; otherwise built."""
+        whole = plain.get(name, exported.get(name, "$")) + value[len(f"${{{name}}}"):]
+        return value if len(whole) > JOINED_LIMIT or BUILT.search(whole) else whole
+
     if not program:   # assignments alone set shell variables
+        assignments = {n: joined(n, v) if v.startswith(f"${{{n}}}") else v for n, v in assignments.items()}
         variables.update(assignments)
         for name, value in assignments.items():
             plain.pop(name, None)
@@ -385,6 +396,9 @@ def keep_settings(program, args, assignments, state):
     elif program in ("export", "declare", "typeset"):
         for word in args:
             name, equals, value = word.partition("=")
+            if name.endswith("+"):
+                name = name[:-1]
+                value = joined(name, f"${{{name}}}{value}")
             if not word.startswith("-"):
                 exported[name] = value if equals else variables.get(name, exported.get(name, ""))
                 plain.pop(name, None) if equals else None
@@ -423,6 +437,10 @@ def check(words, agent, state, direct=None):
             check(one, agent, rest, direct)
         return
     given, words = words, filled(words, state.get("plain", {}), state.get("quoted", ()))
+    grown = sum(len(w) for w in words if len(w) > COMMAND_LIMIT and w not in given)
+    state["grown"] = state.get("grown", 0) + grown   # copies of a large variable, kept until the line is judged
+    if state["grown"] > GROWN_LIMIT:
+        block(GROWS)
     program, args, assignments = command_word(words)
     unread(words, args, direct, agent)
     from_pipe = program == "git" and "xargs" in words[:len(words) - len(args)]
@@ -433,12 +451,11 @@ def check(words, agent, state, direct=None):
             block("the command hands on commands too deeply to read, so it was blocked to be safe.")
         check(one, agent, {**state, "forwards": {}, "depth": state.get("depth", 0) + 1}, direct)
     program = program.lower()
-    env = {**state.get("exported", {}), **assignments}
     keep_settings(program, args, assignments, state)
     if program == "git":
-        check_git(args, env, agent, direct)
+        check_git(args, {**state["exported"], **assignments}, agent, direct)
     elif program.startswith("git-"):   # git's commands by their own names (git-push), where they are on the path
-        check_git([program[len("git-"):], *args], env, agent)
+        check_git([program[len("git-"):], *args], {**state["exported"], **assignments}, agent)
     elif other_push(program, args) and not allow_push():
         block(f"{program}'s push is blocked: the user pushes. Deliver the work as the project profile says.")
     elif takes_hook_away(program, args):

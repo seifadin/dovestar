@@ -69,7 +69,7 @@ WRAPPERS = {
     "npx": ({"-p", "--package"}, 0),
     "cross-env": (set(), 0),
     "dotenv": ({"-e", "-c", "-v", "-p"}, 0),
-    "strace": ({"-e", "-o", "-p", "-s", "-u"}, 0),
+    "strace": ({"-e", "-o", "-p", "-s", "-u", "-P", "-S", "-O", "-X", "-a", "-b", "-I", "-E", "-U"}, 0),
     "unbuffer": (set(), 0),
     "busybox": (set(), 0),
     "chroot": ({"--userspec", "--groups"}, 1),
@@ -88,7 +88,7 @@ BUDGET_FACTOR, BUDGET_MIN = 10, 3 * FILE_LIMIT
 HEAD_CHARS = 400   # how much of a simple command is read to find its program
 MARKER_CHARS = 300   # how far a here-document marker is read (its delimiter is short)
 INLINE_DEPTH = 20   # eval/source nesting read in place; deeper ones are queued
-ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=", re.ASCII)
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=", re.ASCII)   # A=x, and A+=x, which adds to what A holds
 PROGRAM_ENDING = re.compile(r"\.(?:exe|cmd|bat|com)$", re.IGNORECASE)   # git.exe is git
 HEREDOC_AT = re.compile(r"<<(-?)[ \t]*\\?(['\"]?)([A-Za-z_][\w.-]*)\2")
 SEPARATOR_CHARS = ";&|()\n"   # where a new simple command may start (a case pattern ends with ")")
@@ -431,12 +431,55 @@ def piped_into_shell(rest_of_line):
     return any(runs_a_shell(part) for part in re.split(r"\|&?", rest_of_line)[1:])
 
 
-def words_of(text):
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION)
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    return list(lexer)
+WORD_PART = re.compile(rf"""(?P<space>[ \t\r]+)|(?P<mark>[{PUNCTUATION}]+)|(?P<plain>[^ \t\r{PUNCTUATION}'"\\]+)"""
+                       r"""|'(?P<single>[^']*)'|"(?P<double>[^"\\]*(?:\\.[^"\\]*)*)"|\\(?P<escaped>.)""", re.DOTALL)
+PLAIN_PART = re.compile(r"""(?P<space>[ \t\r\n]+)|(?P<plain>[^ \t\r\n'"\\]+)"""
+                        r"""|'(?P<single>[^']*)'|"(?P<double>[^"\\]*(?:\\.[^"\\]*)*)"|\\(?P<escaped>.)""", re.DOTALL)
+ESCAPED_IN_QUOTES = re.compile(r'\\(["\\])')
+
+
+def words_of(text, parts=WORD_PART):
+    """The words and the marks (runs of PUNCTUATION) of a text, quotes and backslashes taken off; ValueError for a quote
+    that never closes. It splits as Python's own shlex does (posix, whitespace_split), which the tests compare it with;
+    shlex adds a long word up letter by letter, so 900 KB in quotes took it most of a minute (decision 0040)."""
+    found, word, at = [], None, 0
+    for part in parts.finditer(text):
+        if part.start() != at:
+            break
+        at, kind = part.end(), part.lastgroup
+        if kind not in ("space", "mark"):
+            given = part[kind]
+            word = [] if word is None else word
+            word.append(ESCAPED_IN_QUOTES.sub(r"\1", given) if kind == "double" else given)
+            continue
+        if word is not None:
+            found.append("".join(word))
+            word = None
+        if kind == "mark":
+            found.append(part[kind])
+    if at < len(text):
+        raise ValueError(text[at:at + 1])   # a quote that never closes, or a backslash at the end
+    return found if word is None else [*found, "".join(word)]
+
+
+ENV_TEXT = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*'|\\[^c])|(?:^|(?<=\s)|(?<=\\_))\#.*|\\c.*""", re.DOTALL)
+
+
+def words_written(text, wrapper):
+    """The words of a command line given to a wrapper as one word. env runs no shell: it splits at blanks alone (\\_ is
+    one too), ends at a comment or \\c, and reads options of its own in that text, so it stays in front."""
+    env = program_name(wrapper) == "env"
+    if env:
+        text = ENV_TEXT.sub(lambda m: m[1] or "", text).replace("\\_", " ").translate({11: " ", 12: " "})
+    try:
+        return [wrapper, *plain_words(text)] if env else words_of(text)
+    except ValueError:
+        return [wrapper, *text.split()] if env else text.split()
+
+
+def plain_words(text):
+    """The words of a text as shlex.split gives them, in a time that grows with it (words_of)."""
+    return words_of(text, PLAIN_PART)
 
 
 def split(text):
@@ -518,62 +561,89 @@ def locate(words):
         word = words[i]
         if ASSIGNMENT.match(word):
             name, _, value = word.partition("=")
-            assignments[name] = value
+            added = name.endswith("+")   # A+=x is read as A=${A}x
+            assignments[name.rstrip("+")] = f"${{{name[:-1]}}}{value}" if added else value
             i += 1
         elif word == "coproc":   # coproc NAME { …; } or coproc command
             i += 2 if i + 2 < len(words) and words[i + 2] == "{" else 1
         elif word == SUB or word in KEYWORDS:
             i += 2 if word == "function" else 1
         elif program_name(word) in WRAPPERS:
-            i, command_at = past_wrapper(words, i, assignments)
-            if command_at is not None:   # env -S 'command', npx -c 'command': its words put in place
-                words, i = split_string(words, command_at), 0
+            wrapper = word
+            i, text = past_wrapper(words, i, assignments)
+            if text is not None:   # env -S 'command', npx -c 'command': its words put in place
+                words, i = [*words_written(text, wrapper), *words[i:]], 0
         else:
             return program_name(word), words[i + 1:], assignments, word
     return "", [], assignments, ""
 
 
 def takes_value(option, with_value):
-    """Whether an option (or a cluster of short options, as in sudo -iu) takes the next word."""
+    """Whether an option (or a cluster of short options, as in sudo -iu) takes the next word. In a cluster, what follows
+    the first letter that takes a value is that value: sudo -uroot takes none."""
     if option in with_value:
         return True
     letters = {o[1] for o in with_value if len(o) == len("-x")}
-    return len(option) > len("-x") and not option.startswith("--") and option[-1] in letters
+    first = next((at for at, letter in enumerate(option) if at and letter in letters), 0)
+    return len(option) > len("-x") and not option.startswith("--") and first == len(option) - 1
 
 
 def past_wrapper(words, i, assignments):
-    """(index of the first word after a wrapper and its options, or the index of an option value
-    that is itself a command line); the wrapper's own assignments (env A=1) are recorded."""
+    """(index of the first word after a wrapper and its options, None); or, for an option whose value is itself a
+    command line, (index of the first word after it, that text). The wrapper's own assignments (env A=1) are
+    recorded."""
     name = program_name(words[i])
     with_value, plain = WRAPPERS[name]
     i += 1
-    while i < len(words) and ((words[i].startswith("-") and words[i] != "-") or ASSIGNMENT.match(words[i])):
+    while i < len(words) and ((words[i].startswith("-") and (words[i] != "-" or name == "env"))   # env - is env -i
+                              or sets_variable(words[i], name)):
         option = words[i]
         i += 1
-        if ASSIGNMENT.match(option):
+        if sets_variable(option, name):
             key, _, value = option.partition("=")
             assignments[key] = value
             continue
         if option == "--":
+            i += name == "env" and words[i:i + 1] == ["-"]
+            while i < len(words) and name == "env" and "=" in words[i]:   # after -- env still takes settings
+                key, _, value = words[i].partition("=")
+                assignments[key], i = value, i + 1
             break
-        if option.split("=", 1)[0] in COMMAND_OPTIONS.get(name, ()):
-            if "=" in option:   # the value is attached (--split-string=…): split_string takes it off
-                return i, i - 1
-            if i < len(words):
-                return i, i
-        if takes_value(option, with_value):
-            i += 1
+        runs, taken, value = env_option(option) if name == "env" else wrapper_option(option, name, with_value)
+        if runs and (value is not None or i < len(words)):
+            return (i, value) if value is not None else (i + 1, words[i])
+        i += taken
     return i + plain, None
 
 
-def split_string(words, at):
-    value = words[at]
-    if value.startswith("-") and "=" in value:   # --split-string=…, --call=…
-        value = value.split("=", 1)[1]
-    try:
-        return words_of(value) + words[at + 1:]
-    except ValueError:
-        return value.split() + words[at + 1:]
+def sets_variable(word, name):
+    """Whether a word in front of a command sets a variable; env takes any word with an = for one."""
+    return bool(ASSIGNMENT.match(word)) or (name == "env" and "=" in word and not word.startswith("-"))
+
+
+def wrapper_option(option, name, with_value):
+    """(whether its value is a command line, how many following words it takes, the value written with it, or None)."""
+    stem, equals, value = option.partition("=")
+    if stem in COMMAND_OPTIONS.get(name, ()):
+        return True, 0, value if equals else None
+    return False, int(takes_value(option, with_value)), None
+
+
+ENV_LONG = ("--split-string", "--unset", "--chdir", "--argv0", "--ignore-environment", "--null", "--debug")
+
+
+def env_option(option):
+    """wrapper_option for env, which reads its options as GNU programs do: short ones together (-iS 'command'), long
+    ones cut short (--unse NAME)."""
+    if option.startswith("--"):
+        stem, equals, value = option.partition("=")
+        full = next((long for long in ENV_LONG if long.startswith(stem)), "")
+        return full == "--split-string", int(full in ENV_LONG[1:4] and not equals), value if equals else None
+    for at, letter in enumerate(option[1:], 2):
+        if letter in "SuCaP":   # the rest of the word is its value, or the next word
+            rest = option[at:]
+            return letter == "S", int(letter != "S" and not rest), rest or None
+    return False, 0, None
 
 
 def positional(args, value_options):

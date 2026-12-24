@@ -25,6 +25,8 @@ Either way, the map covers everything `${CLAUDE_PLUGIN_ROOT}/agents/explorer.md`
 
 Do the Researcher duty, or start one `researcher` agent per outside fact, for anything that may have changed since training (versions, release ages, advisories, platform behaviour).
 
+Find the assumptions the change makes, and check each in its place now, before the plan (card 0022).
+
 ## 3. Size the team
 
 Score the work by the ladder (files, lines, independent groups, surfaces, risk, whether users see it, unknowns) and choose the smallest fitting size (ladder, Fit). Apply the four rules; by rule 4, prefer building in this session when it already holds the context. Respect the profile's caps. Compare the team with what `guard_state.py team best` prints (ladder, Model levels): when it says the need goes past the budget, show the user both teams.
@@ -46,15 +48,16 @@ Open with the chat's mode (ladder, Modes of a chat). Then present the plan, answ
 7. **Checks:** each part's risk level, with what the Tester, Visual checker, Reviewer and Auditor will check at that level (ladder, Checks by risk), including the profile's extra audit checks.
 8. **Practices:** the cards that apply, and any the project doesn't follow yet (adopting one is the user's call).
 9. **Estimate:** rough time and usage: agent runs, check runs, rounds and minutes, each a whole number or three points, best, likely and worst (ladder, Allowance), with one find, fix and re-check round for any high-risk part; at which levels (and their models from the profile), and why each is worth its cost (rule 4); and the range `plan_file.py score` prints, from the project's past sprints of the same size (ladder, Budget rule).
-10. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).
-11. **Approved ahead:** only when the user asked for work to follow this plan: the plan's `then` entry, in full, so his answer covers what he sees.
+10. **Assumptions** (card 0022): each with its place and its check; one left unchecked, as a risk his yes accepts; "None" when the list is empty.
+11. **Every open question,** each answerable on its own, also written to the open-points list (ladder, Ready and Done).
+12. **Approved ahead:** only when the user asked for work to follow this plan: the plan's `then` entry, in full, so his answer covers what he sees.
 
 ## 5. Record the plan
 
 Record it, then present it:
 
 1. The plan file's path is on the Dovestar reminder (`Dovestar plan file: <path>`).
-2. Write the plan as JSON (the files and owners, each part this session builds with the owner `main`, the name the gates know it by, risk levels, reuse map, `housekeeping` (the review's findings, `[]` when it found none: card 0020), team (each row a role, its level, and an `effort` only where it isn't the role's own), estimate with `turns` as the ladder's Fit defines them, and the ladder's `scores`: files, lines, surfaces, visible, unknowns) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), with `mainModel`, the model ID this session runs on, for the user to see (`model_fits_work` reads the real one from the host and compares it with the level the plan calls for, ladder, Model levels), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
+2. Write the plan as JSON (the files and owners, each part this session builds with the owner `main`, the name the gates know it by, risk levels, reuse map, `housekeeping` (the review's findings, `[]` when it found none: card 0020), `assumptions` (each with `assumed`, `where`, and `checked` or `risk`; `[]` when there is none: card 0022), team (each row a role, its level, and an `effort` only where it isn't the role's own), estimate with `turns` as the ladder's Fit defines them, and the ladder's `scores`: files, lines, surfaces, visible, unknowns) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), with `mainModel`, the model ID this session runs on, for the user to see (`model_fits_work` reads the real one from the host and compares it with the level the plan calls for, ladder, Model levels), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
 3. Then take the snapshot of the settings and the plan's range: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --project <the project's folder>`.
 4. Run `plan_file.py score --file <plan file>` and show its result in the Estimate (ladder, Allowance).
 

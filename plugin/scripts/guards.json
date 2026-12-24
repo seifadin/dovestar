@@ -303,6 +303,16 @@
       "matcher": "Bash|Monitor|PowerShell"
     },
     {
+      "check": "assumptions_in_plan",
+      "card": "0022",
+      "file": "0022-assumptions-checked-where-they-hold.md",
+      "priority": "Core",
+      "stage": "shell",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "Bash|Monitor|PowerShell"
+    },
+    {
       "check": "accepted_warnings_listed",
       "card": "0012",
       "file": "0012-read-the-whole-output.md",

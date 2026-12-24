@@ -550,5 +550,24 @@
     "appliesWhere": "the guards, checks and audit rules, and their tests",
     "status": "Accepted",
     "enforcedBy": []
+  },
+  {
+    "number": "0022",
+    "title": "Assumptions are checked where they will hold",
+    "file": "0022-assumptions-checked-where-they-hold.md",
+    "priority": "Core",
+    "category": "process",
+    "source": "Assumption-Based Planning (James A. Dewar and others, RAND, 1993; Dewar, Assumption-Based Planning, Cambridge University Press, 2002): find the assumptions a plan rests on most, and those most likely to fail; The Twelve-Factor App, \"Dev/prod parity\": keep development and production as similar as possible; learned in project work",
+    "appliesTo": "whoever plans, builds or reviews a change, and the work owner who accepts a risk",
+    "appliesWhen": "a change relies on something outside its own code: how a host, a tool, a system or a service behaves",
+    "appliesWhere": "the plan, before it is confirmed; the place each assumption must hold in",
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "assumptions_in_plan",
+        "stage": "shell",
+        "mode": "block"
+      }
+    ]
   }
 ]

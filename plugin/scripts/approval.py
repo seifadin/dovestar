@@ -138,6 +138,9 @@ def _asking_problems(plan, entry, open_lines):
     decisions = [h for h in plan.get("housekeeping") or [] if isinstance(h, dict) and h.get("route") == "decision"]
     if decisions:
         found.append(f"its housekeeping review routes {len(decisions)} finding(s) to the work owner's decision")
+    risks = plan_file.open_risks(plan)
+    if risks:
+        found.append(f"it leaves {len(risks)} assumption(s) unchecked, a risk only the work owner accepts")
     before = set(entry.get("openAtGrant") or [])
     new = [line for line in open_lines if _line_key(line) not in before]
     if new:

@@ -45,3 +45,6 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0037 | [Nx and Turborepo select their own tasks](0037-nx-and-turborepo-select-their-own-tasks.md) | plugin | 2026-12-23 | Accepted |
 | 0038 | [Related tests run first, and a result is reused by what it read](0038-related-tests-and-reused-results.md) | plugin | 2026-12-23 | Accepted |
 | 0039 | [What a command does, not only what it says](0039-what-a-command-does-not-only-what-it-says.md) | plugin | 2026-12-23 | Accepted |
+| 0040 | [Words are split by a reader of our own, compared with Python's](0040-words-split-by-a-reader-of-our-own.md) | plugin | 2026-12-23 | Accepted |
+| 0041 | [Pushes are turned off without counting the session's own settings](0041-pushes-are-turned-off-without-counting.md) | plugin | 2026-12-23 | Accepted |
+| 0042 | [A plan lists its assumptions, and how each was checked](0042-a-plan-lists-its-assumptions.md) | practices | 2026-12-23 | Accepted |

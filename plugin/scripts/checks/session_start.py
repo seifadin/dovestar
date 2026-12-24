@@ -250,16 +250,28 @@ CHOSEN = ("sandbox.enabled", "env sets DOVESTAR_ALLOW_PUSH")
 NO_PUSH = "the-user-pushes://"
 PUSH_ADDRESSES = ("https://", "http://", "ssh://", "git://", "git+ssh://", "git@")
 PUSH_MARK = "# Dovestar: git pushes are off in this session's commands (DOVESTAR_ALLOW_PUSH=1 leaves them on)"
+# Those lines and no other hook's: the count, each numbered setting with its address, or the one line of parameters.
+PUSH_BLOCK = re.compile(rf"^{re.escape(PUSH_MARK)}\n(?:export GIT_CONFIG_COUNT=\d*(?:\n|\Z)"
+                        rf"(?:export GIT_CONFIG_KEY_\d+=url\.{re.escape(NO_PUSH)}.*\n"
+                        r"export GIT_CONFIG_VALUE_\d+=.*\n?)*"
+                        rf"|export GIT_CONFIG_PARAMETERS=.*{re.escape(NO_PUSH)}.*\n?)?", re.MULTILINE)
+GIT_COUNT, GIT_PARAMETERS = "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"
 
 
 def push_lines(environ):
-    """The variables that turn pushes off by git's own setting (url.<base>.pushInsteadOf), after any the session has."""
-    given = environ.get("GIT_CONFIG_COUNT", "")
-    start = int(given) if given.isascii() and given.isdigit() else 0
-    lines = [PUSH_MARK, f"export GIT_CONFIG_COUNT={start + len(PUSH_ADDRESSES)}"]
-    for i, address in enumerate(PUSH_ADDRESSES, start):
-        lines += [f"export GIT_CONFIG_KEY_{i}=url.{NO_PUSH}.pushInsteadOf", f"export GIT_CONFIG_VALUE_{i}={address}"]
-    return "\n".join(lines) + "\n"
+    """The variables that turn pushes off by git's own setting (url.<base>.pushInsteadOf). Numbered ones where this hook
+    sees none. Where it sees some, the shell commands may have fewer of them, and git refuses every command when a
+    number is missing: then the variable git keeps its own -c settings in, which has no numbers, after what the shell
+    itself has in it."""
+    setting = f"url.{NO_PUSH}.pushInsteadOf"
+    if environ.get(GIT_COUNT):
+        ours = " ".join(f"'{setting}={a}'" for a in PUSH_ADDRESSES)
+        lines = [f'export {GIT_PARAMETERS}="${{{GIT_PARAMETERS}:+${GIT_PARAMETERS} }}{ours}"']
+    else:
+        lines = [f"export {GIT_COUNT}={len(PUSH_ADDRESSES)}"]
+        for i, address in enumerate(PUSH_ADDRESSES):
+            lines += [f"export GIT_CONFIG_KEY_{i}={setting}", f"export GIT_CONFIG_VALUE_{i}={address}"]
+    return "\n".join([PUSH_MARK, *lines]) + "\n"
 
 
 @check()
@@ -267,18 +279,30 @@ def pushes_turned_off(ctx):
     """Turns pushes off in the session's shell commands by git's own setting, so a push from inside a program, a make
     target or a package's script stops too; the user's own terminal is untouched. It writes the variables to the file
     the host runs before each command. Not covered: a remote with a push address of its own (remote.<name>.pushurl), an
-    address written another way (host:path), a remote on this disk, a program that clears its variables or pushes
-    without git, and a host that gives no such file."""
+    address written another way (host:path), a remote on this disk, the user's own pushInsteadOf for a longer address
+    (git takes the longest), a command or program that clears these variables or pushes without git, and a host that
+    gives no such file, or a git before 2.31 where the numbered form is used (it reads none). Shell commands with
+    numbered git settings the hook does not see lose those numbers. Not tried:
+    PowerShell where the session has git settings of its own."""
     path = hosts.current().variables_file()
-    if not path or os.environ.get("DOVESTAR_ALLOW_PUSH") == "1":
+    if not path:
         return None
+    lines = "" if os.environ.get("DOVESTAR_ALLOW_PUSH") == "1" else push_lines(os.environ)
     try:
+        if not lines and not os.path.exists(path):
+            return None
         with open(path, "a+", encoding="utf-8") as f:
             f.seek(0)
             text = f.read()
-            if PUSH_MARK in text:
+            if lines and text.count(PUSH_MARK) == 1 and lines in text:
                 return None
-            f.write(("" if not text or text.endswith("\n") else "\n") + push_lines(os.environ))
+            kept = PUSH_BLOCK.sub("", text)   # an earlier version's lines, which can stop git, never stay
+            if kept != text:
+                f.truncate(0)
+                f.write(kept)
+            if not lines:
+                return None
+            f.write(("" if not kept or kept.endswith("\n") else "\n") + lines)
     except (OSError, ValueError) as error:
         return {"finding": f"git pushes could not be turned off for this session's commands "
                            f"({error.__class__.__name__}); the release guard still reads each command.", "fix": None}

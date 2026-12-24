@@ -167,6 +167,19 @@ test('write: the housekeeping review is required, each finding complete, tidying
   assert.match(write({ estimate: { turns: 5, agentRuns: [4, 2, 6] } }).err, /estimate\.agentRuns must be a whole number or \[best, likely, worst\]/);
 });
 
+test('write: the assumptions are required, each with its place, and either how it was checked or the risk', () => {
+  const file = fresh('p6s.json');
+  const write = (assumptions) => cli('plan_file.py', 'write', '--file', file, '--from', input('in6s.json', plan({ assumptions })));
+  assert.match(write(undefined).err, /assumptions must be a list of what the plan relies on outside its own code/);
+  assert.equal(write([]).status, 0, 'an empty list: it relies on nothing outside');
+  const good = { assumed: 'the host runs hooks in order', where: 'the host', checked: 'tried in it' };
+  assert.equal(write([good, { assumed: 'x', where: 'y', risk: 'z' }]).status, 0);
+  assert.deepEqual(read(file).assumptions[0], good, 'kept in the plan');
+  const bad = write([{ ...good, risk: 'both' }, { assumed: ' ', checked: 'z' }, { ...good, checked: 5 }, 'x', { assumed: 'a', where: 'b' }, { ...good, risks: 'z' }, { ...good, risk: ' ' }]);
+  assert.equal(bad.status, 2);
+  for (const reason of [/assumptions\[0\] must be \{assumed, where, checked: .* \| risk: .*\}, with exactly one of/, /assumptions\[1\]\.assumed must be/, /assumptions\[1\]\.where must be/, /assumptions\[2\]\.checked must be a non-empty text/, /assumptions\[3\] is not an object of \{assumed/, /assumptions\[4\] must be/, /assumptions\[5\] must be/, /assumptions\[6\]\.risk must be/]) assert.match(bad.err, reason);
+});
+
 test('snapshot: the plan\'s range is read from the project\'s own sprint trailers', () => {
   const repo = fresh('repo-range');
   spawnSync('git', ['init', '-q', repo]);

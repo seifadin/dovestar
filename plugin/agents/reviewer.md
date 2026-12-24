@@ -32,9 +32,10 @@ You receive the diff (or where to find it), the plan and its reuse list, and at 
 2. Correctness: logic, edge cases, and the locales and text directions the project uses (its translation files, or the owner).
 3. Design and interfaces: each part has one job; boundaries are where the plan put them; names say what things are; nothing exposes more than its users need; no fact is kept in two places.
 4. The project's rules and the Core practices, and the docs: do they still match the code; do comments still tell the truth?
-5. Guard holes: anything a check should catch but can't.
-6. At S and M: each audit finding, real or not, and whether it blocks delivery.
-7. Each part's risk level, and for a high-risk part its checks, as card 0015 says.
+5. Assumptions (card 0022): any the change makes and the plan leaves out, and whether each check was made in the place it names. A test that gives both sides the same surroundings proves nothing about them.
+6. Guard holes: anything a check should catch but can't.
+7. At S and M: each audit finding, real or not, and whether it blocks delivery.
+8. Each part's risk level, and for a high-risk part its checks, as card 0015 says.
 
 **Report** only real problems, most serious first: file, snippet, why it's wrong, a concrete fix. If it's all fine, say so.
 

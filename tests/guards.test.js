@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { SCRIPTS, TABLE, chatFile, cleanup, diskProfile, guardsJson, makeWorld, plan, run, seed } from './guard-helpers.js';
 
 const made = [];
@@ -1508,7 +1508,7 @@ test('guard_data_protected_shell: a command naming the data folder is denied unl
     `export PYTHONPATH=/tmp/evil; python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`, `PYTHONSTARTUP=/tmp/e.py; python3 ${SCRIPTS}/plan_file.py show --file ${d}/plans/s1.json`,
     `grep -l . ${d}/state/s1.json | xargs rm`, `find ${dirname(d)} -name state -delete`, `rsync -a --delete /tmp/empty/ ${dirname(d)}/`,
     `f=${d}/state/s1.json; echo x > "$f"`, `export f=${d}/plans/s1.json; echo '{}' > $f`, `echo x > "$g"; ls ${d}`, `p=${d}; echo '- [ ] x' >> $p/state/s1.json`,
-    `F=${d}/plans/s1.json; rm "$F"`, `F=${d}/state/s1.json; cp x "$F"`, `F=$(rm -rf ${d}/state)`, `F=${d}/plans/s1.json; python3 ${evil}/plan_file.py write --file "$F" --from x`,
+    `F=${d}/plans/s1.json; rm "$F"`, `D=${dirname(d)}; D+=/${basename(d)}; rm -rf $D`, `D=${d}; D+=/state; rm -rf $D`, `D=${d.slice(0, -2)}; D+=${d.slice(-2)}; cp x.json $D/plans/s1.json`, `D=${dirname(d)}; E=$D/${basename(d)}; rm -rf $E`, `export PYTHONPATH+=/tmp/e; python3 ${evil}/plan_file.py write --file ${d}/plans/s1.json --from x`, `F=${d}/state/s1.json; cp x "$F"`, `F=$(rm -rf ${d}/state)`, `F=${d}/plans/s1.json; python3 ${evil}/plan_file.py write --file "$F" --from x`,
     `F=${d}/state/s1.json; echo x > "$F"; F=/tmp/y`, `F=${d}/state/s1.json; exec 3>$F; F=/tmp/y; echo x >&3`, `F=${d}/state/s1.json; while read l; do :; done > $F; F=/tmp/q`,
     `export F=${d}/plans/s1.json; python3 -c "import os;os.remove(os.environ['F'])"`, `F=${d}/plans/s1.json; export F; ./script.sh`, `set -a; F=${d}/plans/s1.json; python3 x.py`,
     `F=${d}/plans/s1.json; declare -x F; make clean`, `export F=${d}/plans/s1.json; make clean`, `F=${d}/plans/x > ${d}/plans/s1.json`,
@@ -2946,6 +2946,26 @@ test('housekeeping_in_plan: a plan written without its housekeeping review is de
   assert.equal(bash(w, `python3 /x/scripts/plan_file.py write --from ${file('np3.json', without)}`, { agent_id: 'a1' }).status, 0, 'an agent writes no plan');
 });
 
+test('assumptions_in_plan: a plan written without its assumptions is denied with no question', () => {
+  const w = world();
+  putPlan(w, confirmed({ state: 'delivered' }), profile({ guardModes: {} }));
+  const file = (name, value) => { const f = join(w.project, name); writeFileSync(f, JSON.stringify(value)); return f; };
+  const writing = (name, value, extra) => bash(w, `python3 /x/scripts/plan_file.py write --file /tmp/p.json --from ${file(name, value)}`, extra);
+  const denied = writing('a1.json', plan({ assumptions: undefined }));
+  assert.equal(denied.status, 2);
+  assert.match(denied.err, /^Dovestar assumptions_in_plan \(card 0022\): the plan has no complete list of its assumptions: assumptions must be a list/);
+  assert.doesNotMatch(denied.err, /y\/N/, 'no question: Claude adds the list');
+  assert.match(writing('a2.json', plan({ assumptions: [{ assumed: 'x', where: 'y' }] })).err, /assumptions\[0\] must be .*exactly one of checked and risk/);
+  for (const [i, given] of [[], [{ assumed: 'x', where: 'y', checked: 'z' }], [{ assumed: 'x', where: 'y', risk: 'z' }]].entries()) assert.equal(writing(`a3${i}.json`, plan({ assumptions: given })).status, 0);
+  assert.equal(writing('a4.json', plan({ assumptions: undefined }), { agent_id: 'a1' }).status, 0, 'an agent writes no plan');
+  // A line that puts the file right first is not judged by the file as it was; plan_file.py refuses what is still incomplete.
+  const stale = file('stale.json', plan({ assumptions: undefined, housekeeping: undefined }));
+  for (const first of [`cat > ${stale} <<'E'\n${JSON.stringify(plan())}\nE\n`, `cp ${file('good.json', plan())} ${stale} && `, `python3 - <<'E'\nimport json\nd = json.load(open("${stale}"))\nd["assumptions"] = []\nE\n`]) assert.doesNotMatch(bash(w, `${first}python3 /x/scripts/plan_file.py write --file /tmp/p.json --from ${stale}`).all, /_in_plan/, first);
+  assert.equal(bash(w, `python3 /x/scripts/plan_file.py write --file /tmp/p.json --from ${stale}`).status, 2);
+  const many = writing('a5.json', plan({ assumptions: Array(3000).fill(5) })).err;
+  assert.ok(many.length < 2000 && /and 2992 more/.test(many), many.slice(0, 300));
+});
+
 test('full_set_once: a full set run in another folder is still flagged before delivery; delivering, it is the rehearsal\'s', () => {
   const w = world();
   const prof = checked({ fullCommands: ['npm test', 'npm run lint'], commandsByPath: [{ paths: ['src/**'], commands: ['node --test tests/a.test.js'] }] });
@@ -3251,6 +3271,7 @@ test('approval ahead: a criterion that fails keeps the gate shut and names it', 
     [nextPlan(), ahead({ from: { x: 1 } }), /malformed, so it approves nothing/],
     [nextPlan(), ahead({ openAtGrant: [{}] }), /malformed, so it approves nothing/],
     [nextPlan({ housekeeping: [{ where: 'src/a/x.js', finding: 'f', source: 's', reason: 'r', kind: 'standard', route: 'decision' }] }), ahead(), /routes 1 finding\(s\) to the work owner's decision/],
+    [nextPlan({ assumptions: [{ assumed: 'a', where: 'b', risk: 'c' }, { assumed: 'a', where: 'b', checked: 'c' }] }), ahead(), /leaves 1 assumption\(s\) unchecked/],
   ];
   for (const [given, entry, why] of cases) {
     const w = world();

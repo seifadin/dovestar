@@ -41,7 +41,7 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 
 ## A piece of work, start to finish
 
-1. **Plan** (`plan`): read the settings and the project's rules, the ladder and the practices; explore (what's touched, approaches, reuse, the cards that apply) and review what the change touches for housekeeping (card 0020); size the team by the ladder, with its range from the project's past sprints; present the plan with every question; stop.
+1. **Plan** (`plan`): read the settings and the project's rules, the ladder and the practices; explore (what's touched, approaches, reuse, the cards that apply) and review what the change touches for housekeeping (card 0020); check the assumptions it makes where they must hold (card 0022); size the team by the ladder, with its range from the project's past sprints; present the plan with every question; stop.
 2. **Run** (`run`), after the human confirms: agreed tidying first, in its own commit; build (the main session, or developer agents where rule 4 allows); test and review in parallel; fix confirmed findings; run the audit script and resolve every finding. Special cases are decided by written rules and recorded; the human is asked only what is his ([0027](adr/0027-deviations-decided-by-rule.md)).
 3. **Deliver** as the settings say (by default a rehearsed patch); the human commits and pushes.
 4. **Log** (`log`): the sprint's counts as a `Dovestar-Sprint` trailer in the release commit; tuning and new cards proposed, never applied unconfirmed.

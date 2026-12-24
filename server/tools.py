@@ -92,8 +92,10 @@ def countable(plan):
     parts = [p for p in plan.get("parts") or [] if isinstance(p, dict)] if isinstance(plan.get("parts"), list) else []
     files = [f for p in parts if isinstance(p.get("files"), list) for f in p["files"]]
     findings = plan.get("housekeeping") if isinstance(plan.get("housekeeping"), list) else []
-    if len(files) > MOST_FILES or len(findings) > MOST_FINDINGS:
-        bad(f"the plan is too large to check here: at most {MOST_FILES} files and {MOST_FINDINGS} findings")
+    assumed = plan.get("assumptions") if isinstance(plan.get("assumptions"), list) else []
+    if len(files) > MOST_FILES or max(len(findings), len(assumed)) > MOST_FINDINGS:
+        bad(f"the plan is too large to check here: at most {MOST_FILES} files and {MOST_FINDINGS} findings "
+            "or assumptions")
     if any(isinstance(f, str) and len(f) > LONGEST_PATH for f in files):
         bad(f"a file or glob in the plan is longer than {LONGEST_PATH} characters")
     places = [i["where"] for i in findings if isinstance(i, dict) and isinstance(i.get("where"), str)]
@@ -195,5 +197,6 @@ WARM = {"size": "XS",
         "parts": [{"name": "a", "owner": "a", "role": "developer", "risk": "low", "files": ["a/**", "b.md"]}],
         "scores": {"files": 1, "lines": 1, "surfaces": 1, "unknowns": 0, "visible": False}, "estimate": {"turns": 1},
         "housekeeping": [{"where": "a/b:1", "finding": "x", "source": "x", "reason": "x", "kind": "unused",
-                          "route": "in-plan"}]}
+                          "route": "in-plan"}],
+        "assumptions": [{"assumed": "x", "where": "x", "checked": "x"}]}
 call("check_plan", {"plan": WARM})

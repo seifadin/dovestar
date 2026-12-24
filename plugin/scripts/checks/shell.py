@@ -15,11 +15,11 @@ import powershell
 import program_code
 import release_guard as judge_module
 import team_sizing
-from data_guard import DATA_VARIABLE, ENTRY_IN_CODE, HOOK_ENTRIES, DataGuard
+from data_guard import DATA_VARIABLE, ENTRY_LOADED, ENTRY_STARTED, HOOK_ENTRIES, RUNS_TEXT, DataGuard
 from guard_context import MAIN, PROTECTED
 from hook_support import base_role, data_folder
 from hosts.port import POWERSHELL
-from shell_commands import SUB, Unreadable, command_word, simple_commands
+from shell_commands import SUB, Unreadable, command_word, plain_words, simple_commands
 from shell_pipelines import PIPED, pipelines, run_text
 from shell_writes import DOUBT, RAW, shell_targets, writes
 
@@ -62,7 +62,12 @@ def program_touches(ctx, guard):
             if why:
                 return f"{where} starts a command that may not run: {why}"
         for code in program_code.codes(ctx.command, here):
-            if ENTRY_IN_CODE.search(code.text) and DATA_VARIABLE not in code.text + ctx.command:
+            loads = ENTRY_LOADED.search(code.text) or ("guard_engine" in code.text and RUNS_TEXT.search(code.text))
+            loaded = loads and (DATA_VARIABLE in code.text or not python_on_trial(ctx, guard))
+            if loaded or (ENTRY_STARTED.search(code.text) and DATA_VARIABLE not in code.text + ctx.command):
+                guard.fix = (f"the host runs the hooks; to try one from a program, write {DATA_VARIABLE}=/tmp/... "
+                             "out directly in front of every python command on the line, and leave that variable out "
+                             "of the code")
                 return f"{code.where} runs the hooks' own entry, which could record an answer nobody gave"
             named = next((p for p in protected_paths(ctx) if p in code.text), None)
             if named and CODE_WRITES.search(code.text):
@@ -70,6 +75,16 @@ def program_touches(ctx, guard):
     except Unreadable:
         return None   # the release guard stops a line that can't be read
     return None
+
+
+def python_on_trial(ctx, guard):
+    """Whether each Python the line runs (a script by its own path too) has a data folder directly in front of it."""
+    here = ctx.cwd or ctx.project_dir
+    runs = [words for words in simple_commands(ctx.command, here)
+            if re.match(r"(?:python|pypy|uvx?$)", command_word(words)[0])
+            or program_code.interpreter(program_code.program_of(words)[0]) == program_code.PYTHON
+            or any(c.family == program_code.PYTHON for c in program_code.of_command(words, [], None, here))]
+    return bool(runs) and all(guard.on_trial(guard.handed_folder(words), here) for words in runs)
 
 
 def protected_paths(ctx):
@@ -300,7 +315,7 @@ def ready_gate_shell(ctx):
         word = target
         if how == RAW:   # a redirect's target as written: its quotes come off here
             try:
-                words = shlex.split(target)
+                words = plain_words(target)
             except ValueError:   # a quoted name cut at a space: what it names can't be told
                 words = []
             word = words[0] if len(words) == 1 else None
@@ -473,16 +488,43 @@ def housekeeping_in_plan(ctx):
     """A plan is written only with its housekeeping review (the explorer's map, step 8): the findings, or an empty
     list when the review found none, each with its source, reason and route. Denied with no question: Claude adds
     the review."""
+    found = plan_lacks(ctx, plan_file.housekeeping_problems)
+    return {"finding": "the plan has no complete housekeeping review: " + "; ".join(found) + ".",
+            "fix": "do the review (the explorer's map, step 8) and add its findings as housekeeping in the plan; [] "
+                   "when it found none"} if found else None
+
+
+@check()
+def assumptions_in_plan(ctx):
+    """A plan is written only with its assumptions: what it relies on outside its own code, each with where it must
+    hold and how it was checked there, or the risk that stays open; an empty list when there is nothing. Denied with no
+    question: Claude adds the list. It can't tell whether the list is complete, or whether a check was really made."""
+    found = plan_lacks(ctx, plan_file.assumption_problems)
+    return {"finding": "the plan has no complete list of its assumptions: " + "; ".join(found) + ".",
+            "fix": "list what the plan relies on outside its own code (a host, a tool, a service), check each in the "
+                   "place it must hold, and add them as assumptions in the plan; [] when there is nothing"} \
+        if found else None
+
+
+LACKS_SHOWN = 8
+
+
+def plan_lacks(ctx, problems):
+    """What a plan the main session is about to write lacks; [] when no plan is written, or when the line runs anything
+    else too: it may be putting the file right first, and plan_file.py refuses an incomplete plan itself."""
     if not ctx.is_bash or ctx.agent_id:
-        return None
-    for source in plan_sources(ctx):
-        plan = new_plan(source, ctx)
-        found = plan_file.housekeeping_problems(plan) if plan is not None else []
-        if found:
-            return {"finding": "the plan has no complete housekeeping review: " + "; ".join(found) + ".",
-                    "fix": "do the review (the explorer's map, step 8) and add its findings as housekeeping in the "
-                           "plan; [] when it found none"}
-    return None
+        return []
+    sources = plan_sources(ctx)
+    try:
+        alone = all(PLAN_TOOL.search(" ".join(words)) or command_word(words)[0] in ("", "cd")
+                    for words in simple_commands(ctx.command, ctx.cwd))
+    except Unreadable:
+        alone = False
+    if not sources or not alone:
+        return []
+    plans = (new_plan(source, ctx) for source in sources)
+    found = next((found for plan in plans if plan is not None and (found := problems(plan))), [])
+    return found[:LACKS_SHOWN] + ([f"and {len(found) - LACKS_SHOWN} more"] if len(found) > LACKS_SHOWN else [])
 
 
 def level_needed(plan):
