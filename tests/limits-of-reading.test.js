@@ -2,7 +2,7 @@
 // batch of calls changed, a yes compared with the chat's record, a settings file loosened, and the sandbox.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -172,7 +172,12 @@ test('git itself refuses a push in the session, whatever starts it, and still fe
   assert.match(start().out, /pushes are off/);
   const once = readFileSync(file, 'utf8');
   assert.ok(once.startsWith('export OTHER=1\n#'));
-  for (const line of once.trim().split('\n')) assert.match(line, /^(#|export \w+=\S+$)/, 'PowerShell reads plain assignments only');
+  // Claude Code's hooks reference: PowerShell is given nothing unless every line is a comment or a plain assignment
+  // (double-quoted text with no bare $, backtick or quote), and on Windows no variable whose value holds a slash.
+  const plain = /^(?:#.*|export (\w+)=(?:"[^"$`\\]*"|[\w@%+=:,./-]*))$/;
+  for (const line of once.trim().split('\n')) assert.match(line, plain, 'PowerShell reads plain assignments only');
+  const onWindows = Object.fromEntries(once.trim().split('\n').filter((l) => !l.startsWith('#')).map((l) => l.match(/^export (\w+)=(.*)$/).slice(1)).filter(([, v]) => !/[/\\]/.test(v)));
+  assert.deepEqual(onWindows, { OTHER: '1' }, 'all of ours or none: a count without its settings stops every git command');
   start();
   assert.equal(readFileSync(file, 'utf8'), once, 'written once');
   const repo = temp();
@@ -238,10 +243,11 @@ test('git still works, with pushes off, where the commands have fewer settings t
   assert.match(start({ ...settings(1), GIT_CONFIG_PARAMETERS: "'a.b=c'" }).out, /pushes are off/);
   const own = spawnSync('bash', ['-c', `. "${file}"; git config a.b; git config d.e; git remote get-url --push o`], { cwd: repo, encoding: 'utf8', env: { ...clean, ...settings(3), GIT_CONFIG_PARAMETERS: "'a.b=c' 'd.e'='f'" } });
   assert.equal(own.stdout, 'c\nf\nthe-user-pushes://h/x.git\n', own.stderr);
-  // The hook sees none and the shell has some: git works and pushes are off; those numbers are lost, as the check says.
+  // The hook sees none and the shell has some: they stay, since nothing is counted (decision 0043).
   before();
-  start();
-  works(3, 'true');
+  start({ GIT_CONFIG_COUNT: '' });
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /GIT_CONFIG_COUNT|GIT_CONFIG_KEY/);
+  works(3, undefined, 'v2\n');
 });
 
 // ----- after a batch
@@ -550,4 +556,46 @@ test('a plan with a guards mode set to block denies at these stages with no ques
   change(w);
   batch(w);
   assert.equal(state(w).pending, null);
+});
+
+test('release_guard: a start without the start hook is said once, at the first command (decision 0043)', { skip: process.platform === 'win32' }, () => {
+  const w = world();
+  const file = join(w.data, 'env.sh');
+  const others = [0, 1].map(() => spawn('sleep', ['60'], { stdio: 'ignore' }));
+  try {
+    const [first, second] = others.map((c) => String(c.pid));
+    const start = (pid, env = {}) => run(w, 'session-start', { source: 'resume' }, { env: { CLAUDE_ENV_FILE: file, CLAUDE_PID: pid, GIT_CONFIG_PARAMETERS: '', ...env } });
+    const shell = (pid, command = 'ls', env = {}) => run(w, 'shell', { tool_name: 'Bash', tool_input: { command } }, { env: { CLAUDE_PID: pid, ...env } });
+    const said = /no finished run of the start hook is recorded/;
+    assert.doesNotMatch(shell(first).all, said, 'no start was ever recorded');
+    start(first);
+    assert.doesNotMatch(shell(first).all, said, 'the hook ran for this process');
+    for (const pid of ['', 'x', '999999999']) assert.doesNotMatch(shell(pid).all, said, `a process that can't be told: ${pid}`);
+    assert.doesNotMatch(shell(second, 'ls', { DOVESTAR_ALLOW_PUSH: '1' }).all, said, "the user's own switch");
+    const refused = shell(second, 'git push');
+    assert.equal(refused.status, 2);
+    const told = shell(second);
+    assert.equal(told.status, 0);
+    assert.match(told.all, said, 'a refused command does not use the note up');
+    assert.doesNotMatch(shell(second).all, said, 'said once');
+    start(first);
+    assert.doesNotMatch(shell(first).all, said);
+    const other = (pid) => spawnSync('python3', ['-c', `import builtins, sys
+sys.path.insert(0, ${JSON.stringify(SCRIPTS)})
+from hosts import claude_code
+real = builtins.open
+def closed(path, *a, **k):
+    if str(path).startswith('/proc/'):
+        raise PermissionError(path)
+    return real(path, *a, **k)
+builtins.open = closed
+print(claude_code.process())`], { encoding: 'utf8', env: { ...process.env, CLAUDE_PID: pid } }).stdout.trim();
+    assert.match(other(first), new RegExp(`^${first} \\w+ .*\\d{4}$`), 'where /proc is closed, ps says when it started');
+    assert.equal(other(first), other(first));
+    assert.equal(other('999999999'), 'None');
+    start(first, { DOVESTAR_ALLOW_PUSH: '1' });
+    assert.doesNotMatch(shell(second).all, said, 'the last recorded start left pushes on, so nothing is known to be missing');
+  } finally {
+    for (const c of others) c.kill();
+  }
 });

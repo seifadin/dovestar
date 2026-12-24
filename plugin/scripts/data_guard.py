@@ -12,7 +12,8 @@ each of its simple commands is one of
 A reference is the folder's path, `$CLAUDE_PLUGIN_DATA` or `${CLAUDE_PLUGIN_DATA}`, `~/.dovestar` when that is
 the folder, a word that resolves into it (symlinks, `..`, a glob that can select it, the part after an `=`), a
 path to a folder that holds it given to a command that can delete or move it (defaults' parentDestroyingCommands;
-`find` only with -delete or -exec), or a relative word after a `cd` into it. Paths are compared without regard to
+`find` only with -delete or an -exec that runs more than a read-only command), or a relative word after a `cd` into it.
+A `case` pattern such as `/*` is read as a path too, a false alarm. Paths are compared without regard to
 case (a case-insensitive disk). A line that names the folder also makes suspect the commands whose words are
 built (`$`, a substitution; a glob is judged by what it can select), and makes `xargs` and `parallel` suspect
 (what they run comes from a pipe).
@@ -167,9 +168,14 @@ class DataGuard:
 
     def destroys(self, base, args):
         """Whether a command can delete or move a folder that holds the data folder."""
-        if base == "find":
-            return any(a in ("-delete", "-exec", "-execdir", "-ok", "-okdir") for a in args)
-        return base in self.destroying
+        if base != "find":
+            return base in self.destroying
+        for i, arg in enumerate(args):
+            if arg in ("-exec", "-execdir", "-ok", "-okdir"):
+                runs = list(itertools.takewhile(lambda a: a not in (";", "+"), args[i + 1:]))
+                if not runs or not self.reads_only(os.path.basename(runs[0]), runs[1:]):
+                    return True
+        return "-delete" in args
 
     def refers(self, word, here, destroys=False):
         """Whether one word names the folder, in any of the ways listed above. A long script repeats the same

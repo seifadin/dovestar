@@ -60,34 +60,53 @@ def handover_agreed(ctx, still_open):
                for p in ctx.state["passes"])
 
 
+HANDOFF = "the handoff document"
+
+
+def handoff(ctx):
+    """The handoff's name when this call writes it. It hands no work over (decision 0025), so only the open points are
+    asked about (decision 0044): no other check of the stage applies, and the plan does not end."""
+    return HANDOFF if hosts.current().writes_handoff(ctx.event.tool, ctx.event.raw_input) else None
+
+
 def file_tool(ctx):
-    """The tool a yes covers for the rest of the hand-over: one that only sends files to the work owner. None for any
-    other, such as a command, a merge or a deletion: the next call may do something else, and may not be undone."""
-    return ctx.event.tool if ctx.event.tool in hosts.current().FILE_TOOLS else None
+    """What a yes covers for the rest of the hand-over: a tool that only sends files to the work owner, or the handoff
+    document. None for any other call, such as a command, a merge or a deletion: the next one may do something else,
+    and may not be undone."""
+    if ctx.event.tool in hosts.current().FILE_TOOLS:
+        return ctx.event.tool
+    return None if ctx.handover() else handoff(ctx)   # a project may list the Projects tool as one that hands over
+
+
+def doing(what):
+    return f"{what} hands work over" if what else f"this call writes {HANDOFF}"
 
 
 @check(fail_closed=True)
 def done_gate(ctx):
     what = ctx.handover()
-    if not what:
+    if what:
+        ctx.after_allow.append(lambda: end_plan(ctx))   # runs only if nothing denies the hand-over
+    elif not handoff(ctx):
         return None
-    ctx.after_allow.append(lambda: end_plan(ctx))   # runs only if nothing denies the hand-over
     try:
         still_open = open_points(ctx.session)
     except OSError as error:
         handover_agreed(ctx, None)   # a yes to a list that could be read is no yes to one that can't
-        return {"finding": f"{what} hands work over, but the open-points list {path_for(ctx.session)} can't be read "
+        return {"finding": f"{doing(what)}, but the open-points list {path_for(ctx.session)} can't be read "
                            f"({error.__class__.__name__}).", "fix": "fix or remove the list first",
                 "holds": {"points": None, "plan": plan_file.identity(ctx.plan)},
-                "covers": f"the next {what} call, whichever files it sends" if file_tool(ctx) else None}
+                "covers": f"the next {what} call, whichever files it sends" if what and file_tool(ctx) else None}
     if not still_open or handover_agreed(ctx, still_open):
         return None
     shown = "; ".join(still_open[:SHOWN_POINTS]) + ("; ..." if len(still_open) > SHOWN_POINTS else "")
-    return {"finding": f"{what} hands work over, but {len(still_open)} point(s) are still open in "
+    calls = f"{what} call" if what else f"write of {HANDOFF}"
+    return {"finding": f"{doing(what)}, but {len(still_open)} point(s) are still open in "
                        f"{path_for(ctx.session)}: {shown}.",
-            "fix": "settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first",
+            "fix": "settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first"
+                   if what else "write it once, when the work moves to another chat or stops, not after each step",
             "holds": {"tool": file_tool(ctx), "points": still_open, "plan": plan_file.identity(ctx.plan)},
-            "covers": f"every {what} call for this plan until your next message, unless another point is opened"
+            "covers": f"every {calls} for this plan until your next message, unless another point is opened"
                       if file_tool(ctx) else None}
 
 

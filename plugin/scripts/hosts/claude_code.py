@@ -40,6 +40,8 @@ EFFORT_VARIABLE = "CLAUDE_CODE_EFFORT_LEVEL"   # comes before the effort any cal
 MOST_TOKENS = 10**12   # no response comes near it; a larger number is damage, and counts as none
 EFFORT_UNSET = ("", "auto", "unset")
 PROJECT_WRITES = {"project_write", "project_delete"}
+HANDOFF = "dovestar-handoff.md"   # the Project document the handoff skill writes
+PS_TIMEOUT = 2   # seconds `ps` may take
 
 
 def text_or_none(value):
@@ -185,6 +187,38 @@ def keeps_record(tool, given):
     if isinstance(method, str):
         return method.strip().lower() not in PROJECT_WRITES
     return not any(w in str(given).lower() for w in PROJECT_WRITES)
+
+
+def writes_handoff(tool, given):
+    """Whether a call writes the Project's handoff document, whichever folder of the Project it is in."""
+    if tool != "Projects" or not isinstance(given, dict):
+        return False
+    method, path = given.get("method"), given.get("path")
+    return (isinstance(method, str) and method.strip().lower() == "project_write" and isinstance(path, str)
+            and path.strip().rsplit("/", 1)[-1].lower() == HANDOFF)
+
+
+def process():
+    """What tells this run of Claude Code from any other: its process number (CLAUDE_PID, seen in a cloud chat's hooks)
+    with when it started, since a restarted cloud machine gives the same number again. On Linux the start is counted
+    from the machine's own (boot_id), which a changed clock leaves alone; elsewhere `ps` says it. None where neither can
+    be read, as on Windows or without that variable."""
+    pid = os.environ.get("CLAUDE_PID", "")
+    if not re.fullmatch(r"[0-9]{1,10}", pid):
+        return None
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+            started = f.read().rpartition(")")[2].split()[19]   # field 22; the name before it can hold anything
+        with open("/proc/sys/kernel/random/boot_id", encoding="utf-8") as f:
+            return f"{f.read().strip()} {pid} {started}"
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", pid], capture_output=True, text=True, timeout=PS_TIMEOUT,
+                             check=True, env={**os.environ, "LC_ALL": "C"})
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return f"{pid} {out.stdout.strip()}" if out.stdout.strip() else None
 
 
 TOKENS = {"input": "input_tokens", "cacheRead": "cache_read_input_tokens",

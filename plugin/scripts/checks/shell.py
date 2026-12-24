@@ -8,6 +8,7 @@ import shlex
 import approval
 import context_cost
 import estimates
+import hosts
 import levels
 import limits
 import plan_file
@@ -30,7 +31,24 @@ from checks.write import ahead_note, not_ready, start_building
 @check(fail_closed=True, override=False)
 def release_guard(ctx):
     reason = judge_module.judge(ctx.event)
-    return {"finding": reason, "fix": None} if reason else None
+    return {"finding": reason, "fix": None} if reason else start_missed(ctx)
+
+
+def start_missed(ctx):
+    """A note when no finished run of the start hook is recorded for the host's process: git's own setting that turns
+    pushes off may then be missing from its commands (decision 0043). Said to whoever runs the first command, once, but
+    again at each change between two processes open on one chat. Said here and not at the message, whose hook can end
+    before the start hook has written its lines. Nothing is said where the last recorded start wrote none (none was
+    ever recorded, pushes are on, or the host gave no file), or where the host's process can't be told."""
+    known = ctx.state["hostProcess"]
+    running = hosts.current().process() if known and os.environ.get("DOVESTAR_ALLOW_PUSH") != "1" else None
+    if running in (None, known):
+        return None
+    ctx.after_allow.append(lambda: ctx.state.__setitem__("hostProcess", running))
+    return {"note": "Dovestar: no finished run of the start hook is recorded since Claude Code last started, so git's "
+                    "own 'pushes are off' setting may be missing from this session's commands. The release guard still "
+                    "reads each command, but a push hidden in a program can get past it: run no program that might "
+                    "push."}
 
 
 CODE_WRITES = re.compile(r"\bopen\s*\([^)]*['\"][rb+]*[wax]|write_(?:text|bytes)|json\.dump\(|unlink|rmtree|shutil"

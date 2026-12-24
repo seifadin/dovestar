@@ -26,6 +26,8 @@ An adapter is a module with these names:
   HANDOVER_TOOLS             patterns for the names of its tools that hand work over
   FILE_TOOLS                 the names of those that only send files to the work owner
   keeps_record(tool, given)  whether a call only keeps a record beside the work, so it hands nothing over
+  writes_handoff(tool, given)  whether a call writes the handoff another chat continues from
+  process()                  what tells the host process that runs this hook from any other, or None
 
 An Event is read lazily: a field is looked up when a check asks for it, so a malformed one fails that check
 alone. A field the host doesn't give is None (or its empty form), and the check that needs it says so.

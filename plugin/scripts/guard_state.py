@@ -44,6 +44,7 @@ DEFAULT = {
     "timings": {},
     "trees": {},          # per caller, the project's tree at its first command since the work owner's last message
     "answers": {},        # how many yeses were taken under each message's id (checks/prompt.py, answer_number)
+    "hostProcess": None,  # the run of the host whose commands have git's pushes-off setting, or that was told of it
     "notices": [],        # what a stage without a reader found: said at the next message or batch
     "settings": {},       # what each settings file already loosened when the session started (config_change)
     "misses": [],

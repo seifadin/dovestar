@@ -48,3 +48,5 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0040 | [Words are split by a reader of our own, compared with Python's](0040-words-split-by-a-reader-of-our-own.md) | plugin | 2026-12-23 | Accepted |
 | 0041 | [Pushes are turned off without counting the session's own settings](0041-pushes-are-turned-off-without-counting.md) | plugin | 2026-12-23 | Accepted |
 | 0042 | [A plan lists its assumptions, and how each was checked](0042-a-plan-lists-its-assumptions.md) | practices | 2026-12-23 | Accepted |
+| 0043 | [Pushes are turned off by one variable everywhere](0043-pushes-are-turned-off-by-one-variable.md) | plugin | 2026-12-24 | Accepted |
+| 0044 | [A handoff document waits for open points](0044-a-handoff-waits-for-open-points.md) | plugin | 2026-12-24 | Accepted |

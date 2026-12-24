@@ -27,6 +27,7 @@ function gate(e, input, { shim = false, env: vars = {} } = {}) {
   return { status: r.status, stderr: r.all, stdout: r.out };
 }
 const remind = (e, input, raw) => run(e, 'prompt', input, { raw });
+const answer = (e, prompt) => remind(e, { session_id: 's1', prompt });
 const call = (tool, extra = {}) => ({ session_id: 's1', tool_name: tool, tool_input: {}, cwd: '/nowhere', ...extra });
 
 test('gate: an open point blocks handing work over, and names the point', () => {
@@ -70,6 +71,53 @@ test('gate: a project document is a record, not a hand-over: no delivery guard s
   }
   assert.equal(handsOver({ method: 'project_write', path: 'x.md' }, ['Projects']), 'Projects', 'a project may list it');
   assert.equal(handsOver({ method: 'project_read', path: 'x.md' }, ['Projects']), 'None', 'and then only its writes count');
+});
+
+test('gate: the handoff document waits for open points, and is still no hand-over (decision 0044)', () => {
+  const e = openEnv();
+  const writes = (path, method = 'project_write', world = openEnv()) => gate(world, call('Projects', { tool_input: { method, path, content: 'x' } }));
+  for (const path of ['claude/dovestar-handoff.md', 'dovestar-handoff.md', 'a/b/Dovestar-Handoff.md ']) {
+    const r = writes(path);
+    assert.equal(r.status, 2, path);
+    assert.match(r.stderr, /done_gate: this call writes the handoff document, but 1 point/);
+    assert.match(r.stderr, /once, when the work moves to another chat or stops/);
+    assert.match(r.stderr, /A yes covers every write of the handoff document for this plan until your next message/);
+  }
+  assert.equal(writes('claude/dovestar-handoff.md', ' Project_Write').status, 2, 'however the method is written');
+  for (const [path, method] of [['claude/dovestar-handoff.md', 'project_read'], ['claude/dovestar-handoff.md', 'project_delete'], ['claude/notes.md'], ['claude/dovestar-handoff.md.bak'], ['dovestar-handoff.md/x'], [7], [undefined]]) {
+    assert.equal(writes(path, method).status, 0, `${path} ${method}`);
+  }
+  assert.equal(handsOver({ method: 'project_write', path: 'claude/dovestar-handoff.md' }), 'None', 'no other delivery guard reads it');
+  points(e, 's1', '- [x] done\n');
+  assert.equal(writes('claude/dovestar-handoff.md', undefined, e).status, 0, 'nothing open: no question');
+});
+
+test('gate: what a yes to the handoff question covers (decision 0044)', () => {
+  const writes = (e, content, path = 'claude/dovestar-handoff.md') => gate(e, call('Projects', { tool_input: { method: 'project_write', path, content } })).status;
+  const sends = (e) => gate(e, call('SendUserFile', { tool_input: { files: ['/a'] } })).status;
+  const e = openEnv();
+  assert.equal(writes(e, 'x'), 2);
+  answer(e, 'y');
+  assert.equal(writes(e, 'x'), 0);
+  assert.equal(writes(e, 'other text'), 0, 'every write of it');
+  assert.equal(sends(e), 2, 'and nothing else');
+  points(e, 's1', '- [ ] one open point\n- [ ] another\n');
+  assert.equal(writes(e, 'x'), 2, 'until another point is opened');
+  const f = openEnv();
+  assert.equal(writes(f, 'x'), 2);
+  answer(f, 'y');
+  answer(f, 'go on');
+  assert.equal(writes(f, 'x'), 2, 'or until the next message');
+  const listed = openEnv();
+  diskProfile(listed.project, '## Delivery tools\n\n- Projects\n');
+  const asked = gate(listed, call('Projects', { cwd: listed.project, tool_input: { method: 'project_write', path: 'claude/dovestar-handoff.md', content: 'x' } }));
+  assert.match(asked.stderr, /Projects hands work over/, 'a project that lists the tool gets the hand-over question');
+  assert.doesNotMatch(asked.stderr, /A yes covers every/, 'which promises this one call only');
+  const g = openEnv();
+  assert.equal(sends(g), 2);
+  answer(g, 'y');
+  assert.equal(writes(g, 'x'), 2, 'a yes to sending a file covers no handoff');
+  assert.match(readFileSync(join(import.meta.dirname, '..', 'plugin', 'skills', 'handoff', 'SKILL.md'), 'utf8'), /dovestar-handoff\.md/, 'the name the gate looks for');
 });
 
 test('gate: nothing open, or no list yet, lets delivery through', () => {

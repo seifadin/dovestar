@@ -255,23 +255,18 @@ PUSH_BLOCK = re.compile(rf"^{re.escape(PUSH_MARK)}\n(?:export GIT_CONFIG_COUNT=\
                         rf"(?:export GIT_CONFIG_KEY_\d+=url\.{re.escape(NO_PUSH)}.*\n"
                         r"export GIT_CONFIG_VALUE_\d+=.*\n?)*"
                         rf"|export GIT_CONFIG_PARAMETERS=.*{re.escape(NO_PUSH)}.*\n?)?", re.MULTILINE)
-GIT_COUNT, GIT_PARAMETERS = "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"
+GIT_PARAMETERS = "GIT_CONFIG_PARAMETERS"
 
 
 def push_lines(environ):
-    """The variables that turn pushes off by git's own setting (url.<base>.pushInsteadOf). Numbered ones where this hook
-    sees none. Where it sees some, the shell commands may have fewer of them, and git refuses every command when a
-    number is missing: then the variable git keeps its own -c settings in, which has no numbers, after what the shell
-    itself has in it."""
-    setting = f"url.{NO_PUSH}.pushInsteadOf"
-    if environ.get(GIT_COUNT):
-        ours = " ".join(f"'{setting}={a}'" for a in PUSH_ADDRESSES)
-        lines = [f'export {GIT_PARAMETERS}="${{{GIT_PARAMETERS}:+${GIT_PARAMETERS} }}{ours}"']
-    else:
-        lines = [f"export {GIT_COUNT}={len(PUSH_ADDRESSES)}"]
-        for i, address in enumerate(PUSH_ADDRESSES):
-            lines += [f"export GIT_CONFIG_KEY_{i}={setting}", f"export GIT_CONFIG_VALUE_{i}={address}"]
-    return "\n".join([PUSH_MARK, *lines]) + "\n"
+    """The line that turns pushes off by git's own setting (url.<base>.pushInsteadOf), in the variable git keeps its own
+    -c settings in (decision 0043). It is one variable with no numbers: the session's numbered settings stay as they
+    are, and a shell gets all of ours or none, never a number whose setting is missing, at which git refuses every
+    command. A plain assignment, since the host gives PowerShell no variable at all when a line of the file is anything
+    else; only where this hook sees settings in that variable does the line add ours after what the shell has in it."""
+    ours = " ".join(f"'url.{NO_PUSH}.pushInsteadOf={a}'" for a in PUSH_ADDRESSES)
+    before = f"${{{GIT_PARAMETERS}:+${GIT_PARAMETERS} }}" if environ.get(GIT_PARAMETERS) else ""
+    return f'{PUSH_MARK}\nexport {GIT_PARAMETERS}="{before}{ours}"\n'
 
 
 @check()
@@ -280,14 +275,18 @@ def pushes_turned_off(ctx):
     target or a package's script stops too; the user's own terminal is untouched. It writes the variables to the file
     the host runs before each command. Not covered: a remote with a push address of its own (remote.<name>.pushurl), an
     address written another way (host:path), a remote on this disk, the user's own pushInsteadOf for a longer address
-    (git takes the longest), a command or program that clears these variables or pushes without git, and a host that
-    gives no such file, or a git before 2.31 where the numbered form is used (it reads none). Shell commands with
-    numbered git settings the hook does not see lose those numbers. Not tried:
-    PowerShell where the session has git settings of its own."""
-    path = hosts.current().variables_file()
+    (git takes the longest), a command or program that clears this variable or pushes without git, a host that gives no
+    such file, or a start with no finished run of this hook (the release guard says so where it can tell). A shell
+    that has settings in git's own variable which this hook does not see loses them. PowerShell on Windows is given no
+    variable whose value holds a slash (Claude Code's hooks reference), so only the release guard stops a push there."""
+    host = hosts.current()
+    path = host.variables_file()
+    ctx.state["hostProcess"] = None
     if not path:
         return None
     lines = "" if os.environ.get("DOVESTAR_ALLOW_PUSH") == "1" else push_lines(os.environ)
+    if lines:
+        ctx.state["hostProcess"] = host.process()   # its commands have the setting (checks/shell.py)
     try:
         if not lines and not os.path.exists(path):
             return None
