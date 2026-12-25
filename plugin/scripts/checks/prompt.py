@@ -163,6 +163,8 @@ def opened(ctx, pending, earlier=()):
     if holds.get("tool"):
         return ("agreed to what the question names: calls of the same tool go through until his next message, unless "
                 "another point is opened.")
+    if holds.get("asked"):
+        return f"agreed to what the question of {pending.get('check')} names, for the rest of this plan."
     return f"answered yes to the question about {pending.get('check')}: the next matching call goes through once."
 
 

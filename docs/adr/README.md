@@ -53,3 +53,6 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0045 | [The gates run the cards' conditions](0045-the-gates-run-the-cards-conditions.md) | plugin | 2026-12-24 | Accepted |
 | 0046 | [A script's doubt is asked about](0046-a-script-s-doubt-is-asked-about.md) | plugin | 2026-12-24 | Accepted |
 | 0047 | [A yes in his own words](0047-a-yes-in-his-own-words.md) | plugin | 2026-12-24 | Accepted |
+| 0048 | [The library is read from main](0048-the-library-is-read-from-main.md) | practices | 2026-12-25 | Accepted |
+| 0049 | [A catalogue of sources](0049-a-catalogue-of-sources.md) | plugin | 2026-12-25 | Accepted |
+| 0050 | [Known vulnerabilities are looked up before hand-over](0050-known-vulnerabilities-before-hand-over.md) | plugin | 2026-12-25 | Accepted |

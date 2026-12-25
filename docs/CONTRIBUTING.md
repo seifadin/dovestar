@@ -49,7 +49,7 @@ Guards follow cards [0002](../practices/0002-guards-never-loosened.md) (never lo
 - **Decisions are recorded** ([card 0008](../practices/0008-decision-records.md)) in `docs/adr/`. A changed decision gets a new record that supersedes the old one; a decision that changes part of an earlier one says so in the first line of its Context ("Refines NNNN"), and the earlier record stays as it is.
 - **Plain words.** Short sentences, no jargon where a plain word works.
 - **Versions.** The plugin's version lives only in `plugin/.claude-plugin/plugin.json`, with a line in the plugin readme's version list.
-- **Delivery.** Changes arrive as a patch, applied to a fresh clone and checked there, with the commit command rehearsed against the commit hook. The maintainer commits, pushes, and moves `stable`.
+- **Delivery.** Changes arrive as a patch, applied to a fresh clone and checked there, with the commit command rehearsed against the commit hook. The maintainer commits, pushes, and tags each release (`vX.Y.Z`).
 - **Co-author.** A commit made with Claude ends with a `Co-authored-by:` trailer naming the Claude model that worked on it and `noreply@anthropic.com` (for example `Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>`), so the repository lists Claude among its contributors.
 
 ## Decision records
@@ -87,14 +87,4 @@ A guard is a line on a card and a function:
 
 A guard acts as its card says from the start ([0045](adr/0045-the-gates-run-the-cards-conditions.md)): one marked `block` is in `denyFromStart`, or in `blockFromStart` where the answer is the user's, in `plugin/scripts/defaults.json`. One still being tried says `warn` on its card. The principle is [card 0017](../practices/0017-mechanical-safeguards-over-remembered-rules.md).
 
-Only `Accepted` Core cards are bundled into the plugin: `npm run indexes` (and the commit hook) writes them into `plugin/skills/plan/references/practices/`, which is never edited by hand. A card reaches users when the maintainer moves `stable`.
-
-## Publishing the library
-
-After the first push, the maintainer creates `stable` once:
-
-```sh
-git push origin main:stable
-```
-
-Later, to publish what is on `main`: the same command.
+Only `Accepted` Core cards are bundled into the plugin: `npm run indexes` (and the commit hook) writes them into `plugin/skills/plan/references/practices/`, which is never edited by hand. A card reaches users once it is `Accepted` and pushed to `main` ([0048](adr/0048-the-library-is-read-from-main.md)).

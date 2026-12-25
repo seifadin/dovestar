@@ -46,7 +46,7 @@ export const TABLE = [
   ['delivery', 'projects_self_contained', '0007', 'block', 'Core'], ['delivery', 'records_linked', '0008', 'block', 'Recommended'],
   ['delivery', 'reuse_map_followed', '0009', 'block', 'Core'], ['delivery', 'generated_current', '0010', 'warn', 'Recommended'],
   ['delivery', 'ui_comparison', '0011', 'block', 'Situational'], ['delivery', 'done_gate', '0014', 'block', 'Core'],
-  ['delivery', 'misses_logged', '0014', 'block', 'Core'],
+  ['delivery', 'misses_logged', '0014', 'block', 'Core'], ['delivery', 'vulnerabilities_checked', '0023', 'block', 'Core'],
   ['compaction', 'keep_instructions', '0014', 'warn', 'Core'], ['compaction', 'save_snapshot', '0014', 'warn', 'Core'],
 ];
 

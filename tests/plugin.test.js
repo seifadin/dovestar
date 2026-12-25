@@ -81,9 +81,9 @@ test('the ladder\'s defaults come from the data file: every setting row is there
   assert.deepEqual(data.allowance.map((r) => r.size), ['XS', 'S', 'M', 'L']);
 });
 
-test('the practices reference points to this repository\'s stable index', () => {
+test('the practices reference points to this repository\'s index on main', () => {
   const text = read('skills', 'plan', 'references', 'practices.md');
-  assert.match(text, /https:\/\/raw\.githubusercontent\.com\/seifadin\/dovestar\/stable\/practices\/index\.json/);
+  assert.match(text, /https:\/\/raw\.githubusercontent\.com\/seifadin\/dovestar\/main\/practices\/index\.json/);
 });
 
 test('the card format in the plugin matches the fields the library checks', () => {
@@ -92,11 +92,13 @@ test('the card format in the plugin matches the fields the library checks', () =
   for (const s of KINDS.practices.sections) assert.match(text, new RegExp(`^## ${s}$`, 'm'));
 });
 
-test('the manifest declares the hosts the plugin reaches, and nothing else: the library, the vendors\' pages and its server', () => {
+test('the manifest declares the hosts the plugin reaches, and nothing else: the library, the vendors\' pages, its server, the sources it may read and the vulnerability lists', () => {
   const text = read('skills', 'plan', 'references', 'practices.md');
   const vendors = Object.values(JSON.parse(read('scripts', 'vendors.json'))).flatMap((v) => [...v.docs, v.deprecations, v.pricing]).join(' ');
   const servers = Object.values(JSON.parse(read('.mcp.json')).mcpServers).map((s) => s.url).join(' ');
-  const hosts = [...new Set([...`${text} ${vendors} ${servers}`.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map((m) => m[1]))];
+  const sources = JSON.parse(read('scripts', 'sources', 'catalogue.json')).sources.filter((s) => s.readable).map((s) => s.link).join(' ');
+  const lists = ['osv.py', 'npm.py'].map((f) => read('scripts', 'vulnerabilities', f).match(/^[A-Z]+ = "https:.+$/gm).join(' ')).join(' ') + ' https://api.github.com/';   // through the user's own gh (github.py)
+  const hosts = [...new Set([...`${text} ${vendors} ${servers} ${sources} ${lists}`.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map((m) => m[1]))];
   assert.deepEqual(manifest.network?.hosts, hosts);
 });
 

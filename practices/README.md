@@ -27,6 +27,7 @@ Proven ways of working, one per card. Core cards come with the plugin; the plugi
 | 0020 | [Housekeeping review before a plan](0020-housekeeping-review-before-a-plan.md) | process | whoever plans a change, and the work owner who agrees what changes | a change is about to be planned | Accepted |
 | 0021 | [A guard ships without a known gap or false alarm](0021-guards-ship-without-known-gaps.md) | testing | whoever builds or changes a project's guards, checks and audit rules | a guard, check or audit rule is written, changed, or found to miss a case or flag a harmless one | Accepted |
 | 0022 | [Assumptions are checked where they will hold](0022-assumptions-checked-where-they-hold.md) | process | whoever plans, builds or reviews a change, and the work owner who accepts a risk | a change relies on something outside its own code: how a host, a tool, a system or a service behaves | Accepted |
+| 0023 | [Known vulnerabilities are checked before hand-over](0023-known-vulnerabilities-checked-before-hand-over.md) | security | whoever adds or updates a package, and the work owner who accepts a risk | a change adds a package or moves one to another version | Accepted |
 
 ## Recommended
 

@@ -45,6 +45,8 @@ Once the developers report, start together, each fresh and within the cap, at th
 
 At XS and S, run the Tester duty yourself (ladder, The nine roles); the Reviewer is never the author (rule 1).
 
+When a lock file changed, look its packages up (card 0023): `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/guard_state.py" vulnerabilities --file <state file> --project <the project's folder>` (with `--base <commit>` when the plan has a `base`), a command of its own, again after each later change of a lock file. Tell the user all it prints, the packages it could not look up included; the hand-over reads its result.
+
 Every check is judged as card 0012 says.
 
 Check each finding before acting on it. Send a confirmed finding to the developer that owns the file; a fix that changes the plan goes to the user first.

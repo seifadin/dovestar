@@ -35,6 +35,8 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 | Team sizing | `plugin/scripts/team_sizing.py` | The team a piece of work needs, and the best one within a budget, in levels only ([0033](adr/0033-a-budget-learned-from-use.md)) |
 | Learned limits | `plugin/scripts/limits.py` | What a run takes and what the plan allows, learned from use and silent until enough was seen ([0033](adr/0033-a-budget-learned-from-use.md)) |
 | Model levels | `plugin/scripts/model_levels.py`, `plugin/scripts/vendors.json` | Which of a vendor's models is its top, middle, entry and lite model, merged from two readings of the vendor's pages; the vendors' pages are data ([0016](adr/0016-agents-run-on-levels.md)) |
+| Sources | `plugin/scripts/sources/` | Which standards and guides fit a piece of work: a catalogue as data, its labels (`port.py`), and the few entries that match ([0049](adr/0049-a-catalogue-of-sources.md)) |
+| Vulnerabilities | `plugin/scripts/vulnerabilities/` | Whether the project's packages have known vulnerabilities: the lock files' readers, one place that asks, and an adapter for each service (OSV.dev, npm, Dependabot). `guard_state.py vulnerabilities` runs it and keeps the result, which the delivery stage reads ([0050](adr/0050-known-vulnerabilities-before-hand-over.md)) |
 | Settings bundle | `plugin/scripts/settings_bundle.py` | The profile, this chat's open points and the handoff as one file to export, and an import that shows each change before writing it |
 | Audit script | `plugin/scripts/audit.sh` | The mechanical half of the final audit, run on every change ([0006](adr/0006-forced-final-audit.md)) |
 | Practices | `practices/`, generated `index.json` | The library the plugin searches; the Accepted Core cards are generated into `plugin/skills/plan/references/practices/`, so every install carries them ([0007](adr/0007-a-library-of-practices.md)) |
@@ -50,7 +52,7 @@ At size L the `orchestrator` agent plans the waves and merges reports; the main 
 
 ## The library online
 
-The plugin reads `https://raw.githubusercontent.com/seifadin/dovestar/stable/practices/index.json` and the cards it lists ([0008](adr/0008-library-on-github.md)). Work lands on `main`; the maintainer moves `stable` to publish it. A project may point its profile at another library with the same format.
+The plugin reads `https://raw.githubusercontent.com/seifadin/dovestar/main/practices/index.json` and the cards it lists ([0008](adr/0008-library-on-github.md), [0048](adr/0048-the-library-is-read-from-main.md)). A card is used once it is `Accepted` and on `main`; each release has a tag. A project may point its profile at another library with the same format.
 
 ## This repository
 

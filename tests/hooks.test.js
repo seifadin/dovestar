@@ -80,7 +80,7 @@ test('gate: the handoff document waits for open points, and is still no hand-ove
     const r = writes(path);
     assert.equal(r.status, 2, path);
     assert.match(r.stderr, /done_gate: this call writes the handoff document, but 1 point/);
-    assert.match(r.stderr, /once, when the work moves to another chat or stops/);
+    assert.match(r.stderr, /once, when the work moves to another chat or stops, or after a final release, not after each step/);
     assert.match(r.stderr, /A yes covers every write of the handoff document for this plan until your next message/);
   }
   assert.equal(writes('claude/dovestar-handoff.md', ' Project_Write').status, 2, 'however the method is written');

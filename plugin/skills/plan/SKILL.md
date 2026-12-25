@@ -25,6 +25,10 @@ Either way, the map covers everything `${CLAUDE_PLUGIN_ROOT}/agents/explorer.md`
 
 Do the Researcher duty, or start one `researcher` agent per outside fact, for anything that may have changed since training (versions, release ages, advisories, platform behaviour).
 
+Where the plan needs a standard, a guide or an accepted practice behind it, ask the catalogue for the few that fit: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sources" --area <areas> --category <categories> --scale <one|small-team|organisation>` (`--help` lists the labels). Read only what it prints, as far as each entry's licence line allows, and name what you relied on in the plan.
+
+Where the change adds or updates a package, run the vulnerability check (`run` skill, section 3) before the plan too, so what is already there is known.
+
 Find the assumptions the change makes, and check each in its place now, before the plan (card 0022).
 
 ## 3. Size the team

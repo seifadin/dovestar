@@ -12,7 +12,7 @@ The plugin carries no list of the library's cards. It knows the library exists, 
 
 ## The library
 
-- **Index:** `https://raw.githubusercontent.com/seifadin/dovestar/stable/practices/index.json`, a list of cards, each with its `number`, `title` and `file`, and the card format's fields (below) in camelCase; `enforcedBy` lists a card's guards as `check`, `stage` and `mode`, and is empty for a card that says `none (judgment)`.
+- **Index:** `https://raw.githubusercontent.com/seifadin/dovestar/main/practices/index.json`, a list of cards, each with its `number`, `title` and `file`, and the card format's fields (below) in camelCase; `enforcedBy` lists a card's guards as `check`, `stage` and `mode`, and is empty for a card that says `none (judgment)`.
 - **A card:** the same address with `index.json` replaced by the card's `file`.
 - A project may name another library in its profile (a fork, a company's own); use that address instead.
 
@@ -23,6 +23,10 @@ The plugin carries no list of the library's cards. It knows the library exists, 
 3. **Report.** For each card that applies: its number and title, whether the project already follows it (and the evidence), and, if not, what adopting it would take. Never adopt a practice on your own: the human decides, and the decision is recorded in the profile.
 
 If the library can't be reached, say so in one line and work from the bundled Core cards alone.
+
+## Sources beyond the cards
+
+The catalogue of standards, guides and bodies of knowledge comes with the plugin (`scripts/sources/catalogue.json`), shelved by the cards' labels, SWEBOK's knowledge areas and the scale of the work; the `plan` skill says how to ask it.
 
 ## Proposing a new card
 

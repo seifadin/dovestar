@@ -2,8 +2,10 @@
 call, so each check first asks ctx.handover() (cheap, and decided once); only a hand-over goes further.
 The mechanical audit (audit.sh) runs at most once per call, before the lock (prefetch), within the time the
 stage has left; a failure is kept, not repeated, and its findings are read by label."""
+import importlib
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 from collections import Counter
@@ -20,6 +22,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUDIT = os.path.join(HERE, "audit.sh")
 SHOWN_POINTS = 8   # open points named in the finding
 SHOWN_FINDINGS = 5
+SHOWN = 3   # changed lock files named in the finding
 GENERATED_NOTE_LINES = 5
 USAGE_ERROR = 2   # audit.sh's exit status for a bad call or no repository
 NO_TIME = "the stage has no time left for it"
@@ -124,7 +127,8 @@ def points_open(ctx, what):
                        f"{path_for(ctx.session)}: {shown}.",
             "fix": "settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first"
                    if not handoff(ctx) or what else
-                   "write it once, when the work moves to another chat or stops, not after each step",
+                   "write it once, when the work moves to another chat or stops, or after a final release, not after "
+                   "each step",
             "holds": {"tool": file_tool(ctx), "points": still_open, "plan": plan_file.identity(ctx.plan)},
             "covers": f"every {calls} for this plan until your next message, unless another point is opened"
                       if file_tool(ctx) else None}
@@ -304,6 +308,74 @@ def reuse_map_followed(ctx):
                        "list what it reuses in the plan's reuse map, or reuse what is already there")
 
 
+NOT_LOOKED_UP = "not looked up"   # what a yes to a hand-over without the check is kept as
+
+
+def lookup():
+    return importlib.import_module("vulnerabilities")   # late: this stage runs on every call, and few hand over
+
+
+def lock_files(ctx):
+    """(the project, its lock files that the work changed, what a result about them is tied to), looked up once, before
+    the lock (prefetch); no file where the plan was confirmed with the check off, or where
+    nothing is handed over."""
+    if "lockFiles" not in ctx.cache:
+        found = None, [], None
+        if delivering(ctx) and not lookup().is_off(ctx.profile):
+            project = lookup().repository(ctx.project_dir)
+            base = lookup().base_of(project, (ctx.plan or {}).get("base"), ctx.state["startedAt"])
+            files = lookup().changed(project, base)
+            found = project, sorted(files), lookup().key(files)
+        ctx.cache["lockFiles"] = found   # only once it is known: a failure is no empty answer
+    return ctx.cache["lockFiles"]
+
+
+def take_yes(ctx, plan, seen):
+    """What the work owner accepted for this plan, a yes given since his last message included: exactly what its
+    question named, whatever was found after it."""
+    accepted = seen.get("accepted") if (seen.get("accepted") or {}).get("plan") == plan else None
+    names = list((accepted or {}).get("serious", []))
+    for given in [p for p in ctx.state["passes"] if p.get("check") == "vulnerabilities_checked"]:
+        ctx.state["passes"].remove(given)
+        if given.get("plan") == plan:
+            names += given.get("asked") or []
+    seen["accepted"] = {"plan": plan, "serious": sorted(set(names))}
+    return names
+
+
+@check()
+def vulnerabilities_checked(ctx):
+    """A hand-over whose lock files changed: the check ran on them as they are, and the work owner decides about a
+    serious vulnerability that the change adds, and about a hand-over without the check where he turned it off after his
+    yes to the plan. No service is asked here."""
+    project, files, key = lock_files(ctx)
+    if not files:
+        return None
+    seen, plan = ctx.state["vulnerabilities"], plan_file.identity(ctx.plan)
+    names = ", ".join(lookup().shown(f) for f in files[:SHOWN])
+    off = seen.get("key") != key and lookup().turned_off(project)
+    if seen.get("key") != key and not off:
+        base = ctx.plan.get("base")   # one that is unknown here was left aside, and the command would refuse it
+        return {"finding": f"the project's packages changed ({names}), and they were not looked up as they are now for "
+                           "known vulnerabilities.", "deny": True,
+                "fix": f"run guard_state.py vulnerabilities --file <state file> --project {shlex.quote(project)}"
+                       + (f" --base {shlex.quote(base)}" if lookup().commit(project, base) else "")
+                       + ", and tell the work owner what it finds"}
+    serious = [NOT_LOOKED_UP] if off else seen.get("serious") or []
+    accepted = take_yes(ctx, plan, seen) if serious else []
+    left = [s for s in serious if s not in accepted]
+    if not left:
+        return None
+    holds = {"plan": plan, "asked": left}
+    if off:
+        return {"finding": f"the project's packages changed ({names}), and the vulnerability check was turned off "
+                           "after this plan was confirmed with it on.", "holds": holds,
+                "fix": "turn it on again and run it", "covers": "handing over without it, for the rest of this plan"}
+    return {"finding": f"this change adds {len(left)} serious known vulnerabilities: {'; '.join(left)}.",
+            "fix": "use a version without them, or leave the package out", "holds": holds,
+            "covers": "these vulnerabilities for the rest of this plan"}
+
+
 # A generated file's note: a line near its top that begins with "Generated by" (or "@generated"), alone or after one
 # comment mark (`<!--`, `#`, `//`, `/*`, `*`, `;`, `%`, `--`, `..`) or the JSON key `"_":` (`{"_": "Generated by …`).
 # A sentence that only mentions the words, or a list item (`- **Generated by** …`), is not one.
@@ -387,3 +459,4 @@ def prefetch(ctx):
     if ctx.handover():
         audit_findings(ctx)
         changed_files(ctx)
+        lock_files(ctx)

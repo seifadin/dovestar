@@ -159,8 +159,8 @@ def stage_rules():
 
 
 def guard_mode_problems(ctx):
-    """What the profile's Guard modes get wrong: a name that is no check, a block where the stage can't deny a call,
-    and the blocking guards that have no line (those run as warn until a line says block)."""
+    """What the profile's Guard modes get wrong: a name that is no check, or a block where the stage can't deny a call.
+    A guard with no line needs none: it does what its card says (decision 0045)."""
     modes = ctx.profile.get("guardModes") or {}
     known_checks = everything()
     found = [f"the guard mode names {c}, which is no check" for c in modes if c not in known_checks]
@@ -174,25 +174,16 @@ def guard_mode_problems(ctx):
         if mode == "block" and not can_block.get(guard["stage"], True):
             found.append(f"the guard mode sets {guard['check']} to block, but its stage ({guard['stage']}) cannot "
                          "deny anything")
-    followed = ctx.profile.get("practices") or {}
-    from_start = ctx.defaults.get("blockFromStart", [])   # these block with no line: nothing to set
-    unset = [g["check"] for g in guards
-             if g["mode"] == "block" and g["check"] in known_checks and known_checks[g["check"]].override
-             and g["check"] not in modes and g["check"] not in from_start
-             and (g.get("priority") == "Core" or followed.get(g["card"]))]
-    if unset and unset_list_is_new(ctx, unset):
-        found.append("no Guard modes line for " + ", ".join(unset) + " (each warns until a line sets it to block)")
     return found
 
 
-def unset_list_is_new(ctx, unset, kind="unsetModes", kept="integrity.json"):
-    """Whether this list (the guards without a Guard modes line, or another kind) differs from the one last reported for
-    the project (its hash is kept in that file of the data folder): the same list is not reported at every session
-    start."""
+def list_is_new(ctx, given, kind, kept):
+    """Whether this list differs from the one of its kind last reported for the project (its hash is kept in that file
+    of the data folder): the same list is not reported at every session start."""
     path = os.path.join(data_folder(), kept)
     stored = read_json(path, {}) or {}
     seen = stored.get(kind) if isinstance(stored.get(kind), dict) else {}
-    digest = hashlib.sha256("\n".join(sorted(unset)).encode()).hexdigest()
+    digest = hashlib.sha256("\n".join(sorted(given)).encode()).hexdigest()
     if seen.get(ctx.project_dir) == digest:
         return False
     with contextlib.suppress(OSError):   # then it is reported again next time
@@ -323,7 +314,7 @@ def session_settings(ctx):
     if loose or lacks:
         return {"finding": "the host's settings get in the guards' way: " + "; ".join(loose + lacks) + ".",
                 "fix": "correct the setting" if loose else "run the setup skill, which shows the lines to add"}
-    if not state["on"] and unset_list_is_new(ctx, ["off"], "sandbox", "notes.json"):
+    if not state["on"] and list_is_new(ctx, ["off"], "sandbox", "notes.json"):
         return {"note": "Dovestar: Claude Code's sandbox is off, so what a program writes or reaches is not limited; "
                         "the setup skill shows how to turn it on, and does so only at the user's yes."}
     return None

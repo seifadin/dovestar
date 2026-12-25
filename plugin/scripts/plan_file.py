@@ -66,6 +66,24 @@ def rows(value):
     return value if isinstance(value, list) else []
 
 
+ROOT_NAME = 2   # "/name" splits into this many steps
+
+
+def unmatched_paths(label, files):
+    """The files a plan lists in a form that names no file of the project (they are compared as paths from its root),
+    or that can't be told from one, as an absolute path can't from a pinned one. A leading "/" before a plain name
+    stays: it pins a file at the root."""
+    found = []
+    for f in files:
+        given = f.strip()
+        steps = given.split("/")
+        absolute = (given.startswith("/") and len(steps) > ROOT_NAME) or re.match(r"~(?:/|$)|[A-Za-z]:[\\/]", given)
+        if absolute or "\\" in given or {".", "..", ""} & set(steps[given.startswith("/"):]):
+            found.append(f"{label} lists {f!r}: write it from the project's root, with no / or ./ before it, as "
+                         "src/a.py (a folder as src/**)")
+    return found
+
+
 def part_problems(i, part):
     label = f"parts[{i}]"
     if not isinstance(part, dict):
@@ -77,7 +95,8 @@ def part_problems(i, part):
     files = part.get("files")
     if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
         found.append(f"{label}.files must be a list of globs")
-    return found
+        return found
+    return found + unmatched_paths(f"{label}.files", files)
 
 
 def score_problems(plan):
@@ -202,6 +221,8 @@ def ahead_problems(plan):
         paths = item.get("paths")
         if not isinstance(paths, list) or not paths or any(not isinstance(p, str) or not p.strip() for p in paths):
             found.append(f"{label}.paths must list the files it may touch (globs, as a part lists them)")
+            continue
+        found += unmatched_paths(f"{label}.paths", paths)
     return found
 
 

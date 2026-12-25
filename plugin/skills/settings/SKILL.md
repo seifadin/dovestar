@@ -44,6 +44,7 @@ Nothing here needs setting: Dovestar reads what it needs from the host and from 
 | `Highest effort` | an effort | No agent of the plan's team is started above it |
 | `Agent runs`, `Budget in tokens`, `Budget in USD` | a number (`2M` and `$5` are read too) | What one plan's agents may use; USD at list price |
 | `Learned limits` | on or off | Off: nothing is recorded or read of past use |
+| `Vulnerability check` | on or off | Off: no package name leaves the computer, and nothing is looked up (card 0023). Turned off after a plan was confirmed with it on, a hand-over of changed packages asks the user once |
 | `Agents running at once`, `Stall time` | as the ladder's Defaults | Read by the skills |
 
 A line written another way is named when a session starts. Moving a role to top, or an independent review below middle, is the user's to decide: say what it costs or weakens before writing it.

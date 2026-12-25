@@ -464,14 +464,10 @@ test('profile_health: a profile with no checks, a bad pattern or an unknown guar
   assert.doesNotMatch(run(bare, 'session-start', { source: 'startup' }).all, /profile_health/, 'no overrides file: nothing to correct');
 });
 
-test('profile_health: blocking guards with no Guard modes line are listed; block at a stage that cannot deny is refused', () => {
+test('profile_health: a guard with no Guard modes line is no problem; block at a stage that cannot deny is', () => {
   const w = world();
   putPlan(w, {}, profile({ fullCommands: ['npm test'], guardModes: { ready_gate: { mode: 'block' } } }));
-  const missing = run(w, 'session-start', { source: 'startup' }).all;
-  assert.match(missing, /profile_health.*no Guard modes line for .*one_owner_per_file.*each warns until a line sets it to block/s);
-  assert.doesNotMatch(missing, /no Guard modes line for [^;]*\b(agent_budget|check_run_budget)\b/, 'the budgets ask from the start, past the top of the range');
-  assert.doesNotMatch(missing, /no Guard modes line for [^;]*\bready_gate\b/, 'a guard with its line is not listed');
-  assert.doesNotMatch(missing, /no Guard modes line for [^;]*\b(release_guard|guard_data_protected)\b/, 'a check that cannot be overridden needs no line');
+  assert.doesNotMatch(run(w, 'session-start', { source: 'startup' }).all, /profile_health/, 'a guard with no line does what its card says: nothing to report (decision 0045)');
   putPlan(w, {}, profile({ fullCommands: ['npm test'], guardModes: { ...BLOCKS, record_confirmation: { mode: 'block' }, hook_time_share: { mode: 'warn' } } }));
   const refused = run(w, 'session-start', { source: 'startup' }).all;
   assert.match(refused, /record_confirmation to block, but its stage \(prompt\) cannot deny anything/);
@@ -2350,22 +2346,6 @@ test('the stage time, the file limit and the audit time come from defaults.json,
   for (const [file_, pattern] of [['guard_context.py', /\b20000\b/], ['guard_engine.py', /stageSeconds"?, 9|\b9\.0\b/], ['checks/delivery.py', /auditTimeoutSeconds"?, 6|auditMinSeconds"?, 0\.5/]]) {
     assert.doesNotMatch(readFileSync(join(SCRIPTS, file_), 'utf8'), pattern, `${file_} keeps a second copy`);
   }
-});
-
-test('profile_health: the guards with no Guard modes line are reported when the list changes, not at every start; done_gate is never listed', () => {
-  const w = world();
-  putPlan(w, {}, profile({ fullCommands: ['npm test'], guardModes: { ready_gate: { mode: 'block' } } }));
-  const first = run(w, 'session-start', { source: 'startup' }).all;
-  assert.match(first, /no Guard modes line for .*one_owner_per_file/);
-  assert.doesNotMatch(first, /no Guard modes line for [^;]*\bdone_gate\b/, 'it blocks from the start: nothing to set');
-  assert.doesNotMatch(run(w, 'session-start', { source: 'resume' }).all, /no Guard modes line/, 'the same list is not said again');
-  assert.doesNotMatch(run(w, 'session-start', { source: 'clear' }).all, /no Guard modes line/);
-  assert.ok(JSON.parse(readFileSync(join(w.data, 'integrity.json'), 'utf8')).unsetModes, 'its hash is kept in integrity.json');
-  putPlan(w, {}, profile({ fullCommands: ['npm test'], guardModes: { ready_gate: { mode: 'block' }, one_owner_per_file: { mode: 'warn' } } }));
-  const changed = run(w, 'session-start', { source: 'resume' }).all;
-  assert.match(changed, /no Guard modes line for/, 'a changed list is reported');
-  assert.doesNotMatch(changed, /no Guard modes line for [^;]*\bone_owner_per_file\b/);
-  assert.match(run(world(), 'session-start', { source: 'startup' }).all, /./);
 });
 
 test('generated_current: files named after "from" in the note are the generated file\'s inputs', () => {

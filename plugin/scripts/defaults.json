@@ -70,6 +70,13 @@
    "profileSection": "Models"
   },
   {
+   "key": "vulnerabilityCheck",
+   "label": "Vulnerability check",
+   "default": "on: when a change touches a lock file, all its public packages are looked up at OSV.dev and npm (card 0023)",
+   "value": "on",
+   "profileSection": "Caps"
+  },
+  {
    "key": "checks",
    "label": "Checks, and the checks for each path",
    "default": "detected from the project's own files (setup skill, layer 2)",
@@ -386,7 +393,8 @@
   "done_gate",
   "agent_budget",
   "check_run_budget",
-  "handoff_before_new_work"
+  "handoff_before_new_work",
+  "vulnerabilities_checked"
  ],
  "denyFromStart": [
   "secrets_in_write",

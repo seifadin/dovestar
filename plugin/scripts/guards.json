@@ -533,6 +533,16 @@
       "matcher": "*"
     },
     {
+      "check": "vulnerabilities_checked",
+      "card": "0023",
+      "file": "0023-known-vulnerabilities-checked-before-hand-over.md",
+      "priority": "Core",
+      "stage": "delivery",
+      "mode": "block",
+      "event": "PreToolUse",
+      "matcher": "*"
+    },
+    {
       "check": "keep_instructions",
       "card": "0014",
       "file": "0014-ready-and-done.md",
@@ -1202,6 +1212,31 @@
         "assumptions_in_plan"
       ],
       "judgment": "whether the check was really made there"
+    },
+    {
+      "card": "0023",
+      "name": "looked-up",
+      "text": "The packages of a changed lock file are looked up in a public list of known vulnerabilities, in the versions that are handed over. Exceptions: the work owner turned the check off; a package that isn't shown to come from a public registry, whose name stays private; a kind of lock file the check doesn't read; no service that could be reached, which is said.",
+      "checks": [
+        "vulnerabilities_checked"
+      ],
+      "judgment": "a package named in no lock file"
+    },
+    {
+      "card": "0023",
+      "name": "serious-is-decided",
+      "text": "A vulnerability of level High or Critical, or malware, that the change itself adds is removed, or the work owner accepts it, having seen it named.",
+      "checks": [
+        "vulnerabilities_checked"
+      ],
+      "judgment": null
+    },
+    {
+      "card": "0023",
+      "name": "rest-is-reported",
+      "text": "What was there before the change, what has a lower or no level, and what could not be looked up is told to the work owner and doesn't stop the work.",
+      "checks": [],
+      "judgment": "whether it was told"
     }
   ]
 }

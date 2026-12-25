@@ -44,6 +44,20 @@ test('write: an invalid plan is refused with every reason, and nothing is writte
   assert.equal(cli('plan_file.py', 'write', '--file', file, '--from', fresh('missing.json')).status, 2);
 });
 
+test('write: a file in a form no gate matches is refused with how to write it; a pinned root file and globs pass', () => {
+  const file = fresh('paths.json');
+  const write = (path, extra = {}) => cli('plan_file.py', 'write', '--file', file, '--from', input('paths-in.json', plan({ parts: plan().parts.map((p, i) => (i ? p : { ...p, files: [path] })), ...extra })));
+  for (const path of ['/home/me/app/src/a.py', '/src/a.py', './src/a.py', './a.py', '../a.py', 'src/../a.py', 'src/./a.py', 'C:/app/a.py', 'C:\\app\\a.py', 'src\\a.py', '~/app/a.py', ' /home/me/a.py', '', 'src/', 'src//a.py', '//a.py']) {
+    const r = write(path);
+    assert.equal(r.status, 2, path);
+    assert.match(r.err, /parts\[0\]\.files lists .*: write it from the project's root, with no \/ or \.\/ before it, as src\/a\.py/, path);
+  }
+  for (const path of ['src/a.py', '/package.json', 'package.json', 'src/**', '**/*.py', '.github/a.yml', '.env', 'a..b/c', 'src/...', '~tmp/x', 'app/[id].js']) assert.equal(write(path).status, 0, path);
+  const ahead = (path) => write('src/a.py', { then: [{ name: 'next', maxSize: 'S', worst: { agentRuns: 1, checkRuns: 1, rounds: 1, minutes: 1 }, paths: [path] }] });
+  assert.match(ahead('/home/me/app/b.py').err, /then\[0\]\.paths lists/);
+  assert.equal(ahead('src/b.py').status, 0);
+});
+
 test('the command line can never set confirmed: not by state, not by writing over a plan', () => {
   const file = fresh('p3.json');
   cli('plan_file.py', 'write', '--file', file, '--from', input('in5.json', plan()));

@@ -4,9 +4,20 @@ What Dovestar does with your data. It covers the plugin and the Dovestar server 
 
 ## The plugin
 
-It runs on your computer, or in the cloud session Claude Code runs in. It keeps its own records there, in the plugin's data folder: the plan, counts, open points, the numbers it learns from use, and an error log. Nothing in them is sent to Dovestar's maintainer, and there is no usage tracking.
+It runs on your computer, or in the cloud session Claude Code runs in. It keeps its own records there, in the plugin's data folder: the plan, counts, open points, the last vulnerability check's result, the numbers it learns from use, and an error log. Nothing in them is sent to Dovestar's maintainer, and there is no usage tracking.
 
-It reads public pages when asked to plan or to set up: the practices library on GitHub and AI vendors' documentation. Those sites see an ordinary request.
+It reads public pages when asked to plan or to set up: the practices library on GitHub, AI vendors' documentation, and the standards and guides in its catalogue of sources. Those sites see an ordinary request.
+
+### The vulnerability check
+
+When a change touches your project's packages, Dovestar looks them up in a public list of known vulnerabilities. It is on by default.
+
+- **What is sent:** the names and versions of the packages in your lock files, as they are and as they were before the change, to [OSV.dev](https://osv.dev), which Google runs, and to npm's registry. Not your code, not your project's name. As with any request, the service sees your internet address.
+- **What is not sent:** a package that its lock file doesn't show to come from a public registry. That includes every package named only in a `requirements` file.
+- **Packages on npm's own registry with a scope** (`@name/…`) may be private there, and the lock file doesn't say. Their names go to npm only, which holds them already, and never to OSV.dev.
+- **A limit:** Dovestar goes by the lock file, and by the settings npm itself reports on the computer it runs on. A private registry that neither shows, such as one set only on another computer that wrote the lock file, isn't seen. A private name can then be sent. Turn the check off there.
+- **GitHub:** where your project is on GitHub and its `gh` command is signed in, Dovestar reads your Dependabot alerts with it. It never changes a setting there.
+- **Turning it off:** the line `- Vulnerability check: off` under `## Caps` in your project's `.dovestar/profile.md`; or ask Dovestar to turn it off. If a plan confirmed with it on has changed your packages, and they were not looked up since, you are asked once whether to hand it over without the check.
 
 ## The server
 

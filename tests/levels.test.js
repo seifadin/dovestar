@@ -108,9 +108,10 @@ test('an overrides row: its efforts and long prices are read, and what it leaves
 
 test('caps: each line of the settings skill is read; the others are named', () => {
   const caps = (text) => py('print(json.dumps(profile_snapshot.parse(given)["caps"]))', `## Caps\n\n${text}\n`);
-  assert.deepEqual(caps('- Level of the reviewer: top\n- Effort of tester: max\n- Levels allowed: middle, entry\n- Highest effort: high\n- Agent runs: 9\n- Budget in tokens: 2M\n- Budget in USD: $5.50\n- Learned limits: off\n- Agents running at once: 2\n- Stall time: 5 minutes'),
-    { roleLevels: { reviewer: 'top' }, roleEfforts: { tester: 'max' }, levels: ['middle', 'entry'], effort: 'high', agentRuns: 9, tokens: 2_000_000, usd: 5.5, learned: false });
+  assert.deepEqual(caps('- Level of the reviewer: top\n- Effort of tester: max\n- Levels allowed: middle, entry\n- Highest effort: high\n- Agent runs: 9\n- Budget in tokens: 2M\n- Budget in USD: $5.50\n- Learned limits: off\n- Vulnerability check: off\n- Agents running at once: 2\n- Stall time: 5 minutes'),
+    { roleLevels: { reviewer: 'top' }, roleEfforts: { tester: 'max' }, levels: ['middle', 'entry'], effort: 'high', agentRuns: 9, tokens: 2_000_000, usd: 5.5, learned: false, vulnerabilities: false });
   assert.deepEqual(caps('- Levels allowed: best\n- Budget in USD: lots'), { unread: ['Levels allowed: best', 'Budget in USD: lots'] });
+  assert.deepEqual([caps('- Vulnerability check: on'), caps('- Vulnerability check: off (for now)'), caps('- Vulnerability check: sometimes')], [{ vulnerabilities: true }, { vulnerabilities: false }, { unread: ['Vulnerability check: sometimes'] }]);
   assert.deepEqual(caps('- Effort of the reviwer: low\n- `Level of tester`: middle'), { unread: ['Effort of the reviwer: low'], roleLevels: { tester: 'middle' } }, 'a role that is none is named');
   assert.deepEqual(caps('none'), {});
 });

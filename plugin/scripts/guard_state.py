@@ -14,12 +14,16 @@ this script:
   python3 guard_state.py team need|best --file F --plan PLAN.json [--project DIR]
                                               (the team a plan needs, or the best one in the budget: team_sizing.py;
                                                it only reads)
+  python3 guard_state.py vulnerabilities --file F [--project DIR] [--base COMMIT]
+                                              (asks which packages have known vulnerabilities, prints them, and keeps
+                                               the result for the hand-over: vulnerabilities/)
 
 Exit 0, or 2 with the reason on stderr.
 """
 import importlib
 import json
 import os
+import subprocess
 import sys
 
 from hook_support import base_role, chat_file, data_folder, locked, now, read_json, why_unwritten, write_json
@@ -52,6 +56,7 @@ DEFAULT = {
     "notices": [],        # what a stage without a reader found: said at the next message or batch
     "settings": {},       # what each settings file already loosened when the session started (config_change)
     "misses": [],
+    "vulnerabilities": {},   # the last check: {key: its lock files, serious: what the change adds, at, accepted}
     "agents": {},
     "pendingAgents": {},
     "fieldsSeen": {},
@@ -229,9 +234,39 @@ def read_command(command, args):
     return importlib.import_module(READERS[command]).main(args)
 
 
+def vulnerabilities_command(args):
+    """Ask the services with no lock held (it can take a minute), then keep the result."""
+    path = option(args, "--file")
+    if not path:
+        fail("--file F is needed")
+    try:
+        since = load(path)["startedAt"]
+        found = importlib.import_module("vulnerabilities").check(option(args, "--project") or os.getcwd(),
+                                                                 option(args, "--base"), since)
+    except subprocess.SubprocessError as error:
+        fail(f"git could not say what changed, so nothing was looked up ({error.__class__.__name__}: {error})")
+    except (OSError, ValueError) as error:
+        fail(why_unwritten(error))
+    if found is None:
+        print("The vulnerability check is turned off for this project, so nothing was sent. Where a plan confirmed "
+              "with it on changed the packages, the hand-over asks the work owner once.")
+        return
+    print("\n".join(found["lines"]))
+    try:
+        with locked(path):
+            state = load(path)
+            accepted = state["vulnerabilities"].get("accepted")   # what the work owner let through stays let through
+            state["vulnerabilities"] = {"key": found["key"], "serious": found["serious"], "at": now(),
+                                        **({"accepted": accepted} if accepted else {})}
+            save(path, state)
+    except (OSError, ValueError) as error:
+        fail(why_unwritten(error))
+
+
 def main(argv):
     if len(argv) < MIN_ARGS or argv[1] not in ("show", "miss", "round", "summary", "trailer"):
-        fail("usage: guard_state.py show|miss|round|summary|trailer|limits|team --file F [--text T|--none] [--plan P]")
+        fail("usage: guard_state.py show|miss|round|summary|trailer|limits|team|vulnerabilities --file F "
+             "[--text T|--none] [--plan P]")
     command, args = argv[1], argv[2:]
     path = option(args, "--file")
     if not path:
@@ -270,4 +305,6 @@ def main(argv):
 if __name__ == "__main__":
     if sys.argv[1:2] and sys.argv[1] in READERS:
         sys.exit(read_command(sys.argv[1], sys.argv[2:]))
+    if sys.argv[1:2] == ["vulnerabilities"]:
+        sys.exit(vulnerabilities_command(sys.argv[2:]))
     main(sys.argv)

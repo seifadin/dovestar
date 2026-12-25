@@ -126,7 +126,7 @@ Mechanical safeguards replace recall wherever a check can do the job (card 0017)
 - **Plan file and state:** one plan file and one state file per chat hold the plan, the profile's machine-read sections and the counts the guards read. Skills use them only through `plan_file.py` and `guard_state.py`.
 - **Modes:** boundaries are set up front and enforced, and the human is asked rarely, as Anthropic advises against approval fatigue (decisions 0024 and 0025). Three tiers:
   - **deny:** the call is stopped with no question, and Claude fixes it itself: the checks that can't be overridden, and those in `denyFromStart` in `defaults.json` (writing a secret, starting before the plan's yes, loosening a guard, an incomplete brief, a hand-over without its review, and every other check whose card says block and that isn't among the questions below);
-  - **block:** the human is asked y/N, since the answer is his (`blockFromStart`): handing work over, writing the handoff document, or calling a tool that may send something out, while a point is open (`done_gate`); the budget past the top of the plan's range, `agent_budget` and `check_run_budget`, once per plan; new work that would cost less in a fresh session (`handoff_before_new_work`); and a script that only running it could clear, where the guards' own records are concerned (`guard_data_protected_shell`, decision 0046);
+  - **block:** the human is asked y/N, since the answer is his (`blockFromStart`): handing work over, writing the handoff document, or calling a tool that may send something out, while a point is open (`done_gate`); the budget past the top of the plan's range, `agent_budget` and `check_run_budget`, once per plan; new work that would cost less in a fresh session (`handoff_before_new_work`); a serious vulnerability that the change adds, or the check for them turned off since his yes to the plan (`vulnerabilities_checked`); and a script that only running it could clear, where the guards' own records are concerned (`guard_data_protected_shell`, decision 0046);
   - **warn:** the guards whose card says warn; Claude gets its message and acts on it.
 
   At the tool-batch and config-change stages nobody can answer a question, so a guard set to block there stops the turn, or the settings' reload, with its reason. A guard does what its card's "Enforced by" mode says (a test holds the two together); an overrides line, only at the owner's request, sets it to deny, block or warn (warn for some sprints, after which the `log` skill asks the owner, gate by gate, whether to switch it).
@@ -151,6 +151,7 @@ Special cases are decided by written rules, each with its source, and the decisi
 | New work that would cost less in a fresh session (card 0019, with the figures) | the human, who knows whether it needs this conversation | asked (`handoff_before_new_work`) |
 | A secret, a start before the yes, a loosened guard, an incomplete brief, a plan without its housekeeping review or its assumptions | rule (cards 0005, 0014, 0002, 0016, 0020, 0022) | denied, with no question: Claude fixes it |
 | A script the data guard can't clear by reading it (decision 0046) | the human | asked (`guard_data_protected_shell`) |
+| A serious known vulnerability that the change itself adds, or the check turned off since the plan's yes (card 0023) | the human, who accepts the risk | asked (`vulnerabilities_checked`); one that was there before is reported |
 | A commit, a push or a release | the human (can't be undone) | never done by an agent (`release_guard`) |
 | A warning a check prints that the profile doesn't accept | the human (an allow-list entry) | reported; accepting it is an entry in the profile's Accepted warnings |
 | A minor finding no check of the Done list needs | rule (card 0014) | set on the open-points list for later work |
@@ -178,6 +179,7 @@ Each adjustable setting's default, written here once; a project changes it in it
 | Models for each level | built in (models.json, read from the vendor's pages and refreshed with each release) | Models, only where they differ |
 | Practices library | Dovestar's own, as `practices.md` says | Practices |
 | Models read again after | about a month, unless the vendor's notice period is shorter | Models |
+| Vulnerability check | on: when a change touches a lock file, all its public packages are looked up at OSV.dev and npm (card 0023) | Caps |
 | Checks, and the checks for each path | detected from the project's own files (setup skill, layer 2) | Checks, Checks by path |
 | Delivery | a patch the user applies, rehearsed in a fresh clone with the project's own hooks; the user commits and pushes | Delivery |
 | Sprint log | a `Dovestar-Sprint:` trailer in the release commit, counts only (size, agent runs, check runs, rounds, minutes); the misses shown in the chat, never saved; read back with git log | (not changeable: a commit trailer) |

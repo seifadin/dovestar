@@ -589,5 +589,24 @@
         "mode": "block"
       }
     ]
+  },
+  {
+    "number": "0023",
+    "title": "Known vulnerabilities are checked before hand-over",
+    "file": "0023-known-vulnerabilities-checked-before-hand-over.md",
+    "priority": "Core",
+    "category": "security",
+    "source": "NIST SP 800-218, Secure Software Development Framework (SSDF) 1.1, PW.4 (reuse existing, well-secured software) and RV.1 (identify vulnerabilities on an ongoing basis); OWASP Top 10, vulnerable and outdated components; the levels are FIRST's Qualitative Severity Rating Scale for CVSS",
+    "appliesTo": "whoever adds or updates a package, and the work owner who accepts a risk",
+    "appliesWhen": "a change adds a package or moves one to another version",
+    "appliesWhere": "the project's lock files, before the work is handed over",
+    "status": "Accepted",
+    "enforcedBy": [
+      {
+        "check": "vulnerabilities_checked",
+        "stage": "delivery",
+        "mode": "block"
+      }
+    ]
   }
 ]

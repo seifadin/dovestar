@@ -13,7 +13,8 @@ read); load_disk(cwd) gives the settings in layers (layered: built-in, detected,
   ## Extra audit checks   extraAudit: the lines of its fenced block ("label | regex | glob")
   ## Practices         practices: bullets "- NNNN: followed" or "- NNNN: not followed"
   ## Guard modes       guardModes: bullets "- check: block" or "- check: warn, N sprints left"
-  ## Caps              caps: levels, efforts, budgets and learned limits, one "- setting: value" line each
+  ## Caps              caps: levels, efforts, budgets, learned limits and the vulnerability check, one
+                       "- setting: value" line each
   ## Models            models: the table's Level, Model and Start value columns, its prices (in / out, cache
                        read / write) and context window
 
@@ -172,8 +173,9 @@ CAPS_NUMBERS = {"agent runs": "agentRuns", "budget in tokens": "tokens", "budget
 
 
 def caps(body):
-    """The Caps section: {roleLevels, roleEfforts, levels, effort, agentRuns, tokens, usd, learned, unread}. Each key
-    only when a line gives it; unread: the lines no script and no skill knows, for the session's health check."""
+    """The Caps section: {roleLevels, roleEfforts, levels, effort, agentRuns, tokens, usd, learned,
+    vulnerabilities, unread}. Each key only when a line gives it; unread: the lines no script and no skill knows, for
+    the session's health check."""
     found = {}
     for line in items(body):
         name, _, value = (part.strip().lower().rstrip(".") for part in line.replace("`", "").partition(":"))
@@ -186,6 +188,8 @@ def caps(body):
             found["effort"] = value
         elif name == "learned limits" and value in ("on", "off"):
             found["learned"] = value == "on"
+        elif name == "vulnerability check" and re.match(r"(?:on|off)\b", value):   # off, whatever is said after it
+            found["vulnerabilities"] = not value.startswith("off")
         elif name in CAPS_NUMBERS and tokens(value.lstrip("$")) is not None:
             found[CAPS_NUMBERS[name]] = tokens(value.lstrip("$"))
         elif name not in CAPS_READ_BY_SKILLS:
