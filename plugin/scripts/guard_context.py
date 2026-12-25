@@ -68,7 +68,7 @@ GIT_MOST, GIT_LEAST = 5, 1   # seconds one git call may take, and the least left
 NO_GIT = "no repository"
 TREE_NAMED = 200   # changed files a tree's record names one by one
 # Inside the data folder: written only by the hooks and the CLIs.
-PROTECTED = ("plans", "state", "integrity.json", "limits.json")
+PROTECTED = ("plans", "state", "integrity.json", "limits.json", "choices.json", "asked-for")
 
 
 def guards_path():

@@ -3,7 +3,7 @@
   "owner": {
     "name": "Seif"
   },
-  "description": "Dovestar: a Claude plugin that right-sizes a team of AI agents to the work.",
+  "description": "Claude plugin: scalable AI agent team orchestration, guards, standards-based practices, vulnerability checks",
   "plugins": [
     {
       "name": "dovestar",

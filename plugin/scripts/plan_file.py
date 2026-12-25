@@ -519,7 +519,8 @@ def hooks_silent(path):
     timings = found.get("timings") if isinstance(found, dict) else None
     prompt = timings.get("prompt") if isinstance(timings, dict) else None
     runs = prompt.get("runs") if isinstance(prompt, dict) else None
-    if not (isinstance(runs, int) and runs > 0):
+    woken = isinstance(found, dict) and found.get("guards")   # by a hook, in the middle of a chat (awake.py)
+    if not woken and not (isinstance(runs, int) and runs > 0):
         sys.stderr.write("plan_file.py: warning: no Dovestar hook has run in this chat, so the guards aren't "
                          "checking this work here (a host that doesn't run plugin hooks, or hooks turned off). The "
                          "plan is written; follow the rules by hand, or run the work where the hooks run.\n")

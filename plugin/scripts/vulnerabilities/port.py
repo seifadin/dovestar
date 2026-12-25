@@ -40,6 +40,7 @@ class Package:
     ecosystem: str   # as OSV.dev names it: npm, PyPI, crates.io
     name: str
     version: str
+    unshown: str = ""   # tells apart two packages held back for a name that is not shown
 
 
 @dataclass(frozen=True)

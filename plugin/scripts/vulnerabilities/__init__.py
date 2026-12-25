@@ -208,9 +208,12 @@ def look(project, given=None, since=None):
     kept = now.held | now.unplaced
     if kept:
         names = sorted({p.name for p in kept if p.name})
+        shown = [*names[:HELD_SHOWN], *(["..."] if names[HELD_SHOWN:] else [])]
+        unshown = sum(not p.name for p in kept)
+        shown += [f"{unshown} with a name that is not shown, for its signs"] if unshown else []
         lines.append(f"Not sent, so not checked: {len(kept)} packages that their lock file, or npm's settings, "
                      "don't show to come from a public registry: "
-                     f"{', '.join(names[:HELD_SHOWN])}{', ...' if names[HELD_SHOWN:] else ''}.")
+                     f"{', '.join(shown)}.")
     lines += [f"Not read, so not checked: {why}." for why in now.unread]
     for title, group in (("Added by this change", added), ("There before this change", [*older, *others])):
         first = sorted(group, key=lambda f: (f.level not in SERIOUS, f.package, sorted(f.ids)))[:SHOWN]

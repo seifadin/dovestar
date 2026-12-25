@@ -3,7 +3,8 @@
 An adapter is a module with these names:
   read(data)                 an Event from one hook call's JSON object
   judges_call(entry)         whether a stage (its entry in stages.json) judges a tool call
-  reply(entry, denial, text) a Reply: how this host is told to stop the call, or what to add to the conversation
+  reply(entry, denial, text, shown)  a Reply: how this host is told to stop the call, or what to add to the
+                             conversation; shown: a line for the user himself, where the host shows one
   turns(path)                [(context tokens, model ID)] of the main session's responses in a transcript, or None
   usage(path, since, agent)  [{model, at, input, output, cacheRead, cacheWrite}] of the model responses in a transcript
                              from a time on (seconds since the epoch; 0: all of them), or None; agent: the
@@ -105,6 +106,11 @@ class Event(abc.ABC):
     @abc.abstractmethod
     def started_effort(self):
         """The effort the call starts an agent at."""
+
+    @property
+    @abc.abstractmethod
+    def started_skill(self):
+        """The skill the call starts, with its plugin prefix, or None."""
 
     # ----- what the call gave back
     @property

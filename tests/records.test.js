@@ -66,7 +66,7 @@ test('the plugin can read index.json as it expects', () => {
   assert.equal(fieldKey('Applies where'), 'appliesWhere');
 });
 
-test('the plugin carries every Accepted Core card, and nothing else, in its practices folder', () => {
+test('the plugin carries every Accepted card, and nothing else, in its practices folder', () => {
   const want = bundled(records('practices')).map((r) => r.file).sort();
   assert.ok(want.length >= 10);
   assert.deepEqual(readdirSync(BUNDLE).sort(), want);
@@ -254,11 +254,11 @@ test('records.js itself refuses an index file that links outside, and leaves the
   }
 });
 
-test('only Accepted Core cards are bundled: a Proposed or Retired Core card is not', () => {
+test('only Accepted cards are bundled, whatever their priority: a Proposed or Retired one is not', () => {
   const list = records('practices');
   const core = list.find((r) => r.priority === 'Core' && r.status === 'Accepted');
   for (const status of ['Proposed', 'Retired']) assert.deepEqual(bundled([{ ...core, status }]), []);
-  assert.deepEqual(bundled([{ ...core, priority: 'Recommended' }]), []);
+  for (const priority of ['Recommended', 'Situational']) assert.equal(bundled([{ ...core, priority }]).length, 1);
   assert.equal(bundled([core]).length, 1);
 });
 

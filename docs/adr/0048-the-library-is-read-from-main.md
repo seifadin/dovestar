@@ -1,7 +1,7 @@
 # 0048. The library is read from main
 
 - **Date:** 2026-12-25
-- **Status:** Accepted
+- **Status:** Superseded by [0052](0052-every-card-comes-with-the-plugin.md)
 - **Topic:** practices
 
 ## Context

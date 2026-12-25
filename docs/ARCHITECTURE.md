@@ -11,6 +11,7 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 | Skills | `plugin/skills/` | `setup` shows what the layers give and writes the overrides file only when the owner asks for a change (its `references/model-levels.md` reads each level's model from the vendor's pages), and checks the project against the practices; `settings` shows, changes, exports and imports the settings and records; `plan` explores, sizes and asks; `run` runs the confirmed team; `handoff` passes work to a fresh session; `log` records the sprint and proposes tuning and new cards |
 | Agents | `plugin/agents/` | One file per role that can be given to an agent. The main session is always the Sentinel ([0003](adr/0003-the-main-session-is-the-sentinel.md)) |
 | Guards | `plugin/hooks/hooks.json` → `plugin/scripts/guard.sh <stage>` → `guard_engine.py` → `checks/` | One hook per stage of the work (`plugin/scripts/stages.json`), each running only that stage's guards, in the order `plugin/scripts/guards.json` gives, through one shared engine. A check is a function of the same name in `checks/`. The gates run the conditions the cards hold (`conditions.py`, [0045](adr/0045-the-gates-run-the-cards-conditions.md)), and each guard does what its card says: deny, ask where the answer is the human's (a default of no), or warn; a yes in the human's own words is judged by a separate reader (`reading.py`, [0047](adr/0047-a-yes-in-his-own-words.md)). The release guard, which stops pushing and publishing for agents, has no override ([0005](adr/0005-agents-never-release.md), [0019](adr/0019-cards-carry-their-enforcement.md), [0020](adr/0020-guards-check-themselves-and-warn-first.md)) |
+| On or quiet | `plugin/scripts/awake.py` | Whether the guards run in a chat: quiet until Dovestar is asked for, with one question at the first edit or push; the user's choice for a project is kept in the data folder's `choices.json` ([0051](adr/0051-the-guards-start-when-asked.md)) |
 | Host | `plugin/scripts/hosts/` | The one place that knows the host: `port.py` says what the guards read (a hook call as an event, the session's transcript, the host's version) and how they answer; `claude_code.py` is Claude Code's adapter, with its field and tool names. `hooks.json` and `stages.json` wire its events to the stages ([0030](adr/0030-a-host-port.md)) |
 | PowerShell | `plugin/scripts/powershell.py` | What a PowerShell command may not do, judged on what its text holds ([0030](adr/0030-a-host-port.md)) |
 | Browser server | `server/` | The Dovestar server for chats that run no hooks: three read-only tools over the plugin's own scripts and texts, on a Cloudflare Worker; `server/README.md` says how it is deployed; `plugin/.mcp.json` names it, so the plugin offers it ([0031](adr/0031-browser-chats-through-a-remote-server.md), [0035](adr/0035-the-server-comes-with-the-plugin.md)) |
@@ -39,7 +40,7 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 | Vulnerabilities | `plugin/scripts/vulnerabilities/` | Whether the project's packages have known vulnerabilities: the lock files' readers, one place that asks, and an adapter for each service (OSV.dev, npm, Dependabot). `guard_state.py vulnerabilities` runs it and keeps the result, which the delivery stage reads ([0050](adr/0050-known-vulnerabilities-before-hand-over.md)) |
 | Settings bundle | `plugin/scripts/settings_bundle.py` | The profile, this chat's open points and the handoff as one file to export, and an import that shows each change before writing it |
 | Audit script | `plugin/scripts/audit.sh` | The mechanical half of the final audit, run on every change ([0006](adr/0006-forced-final-audit.md)) |
-| Practices | `practices/`, generated `index.json` | The library the plugin searches; the Accepted Core cards are generated into `plugin/skills/plan/references/practices/`, so every install carries them ([0007](adr/0007-a-library-of-practices.md)) |
+| Practices | `practices/`, generated `index.json` | The cards; every Accepted one is generated into `plugin/skills/plan/references/practices/`, so every install carries them ([0007](adr/0007-a-library-of-practices.md)) |
 
 ## A piece of work, start to finish
 
@@ -50,21 +51,21 @@ How Dovestar works and how its parts fit. Why each part is the way it is: the [d
 
 At size L the `orchestrator` agent plans the waves and merges reports; the main session starts and stops every agent, since only it can.
 
-## The library online
+## The cards
 
-The plugin reads `https://raw.githubusercontent.com/seifadin/dovestar/main/practices/index.json` and the cards it lists ([0008](adr/0008-library-on-github.md), [0048](adr/0048-the-library-is-read-from-main.md)). A card is used once it is `Accepted` and on `main`; each release has a tag. A project may point its profile at another library with the same format.
+Every Accepted card comes with the plugin, so a version always works by the same cards and reads none from the internet ([0052](adr/0052-every-card-comes-with-the-plugin.md)). A project may name a library of its own, in the same format, in its overrides file. Each release has a tag.
 
 ## This repository
 
 | Path | What |
 |---|---|
-| `plugin/` | The plugin's source. The packaged file adds the Core cards and the license (`scripts/package-plugin.sh`) |
+| `plugin/` | The plugin's source. The packaged file adds the license (`scripts/package-plugin.sh`) |
 | `server/` | The browser server's source; `build.sh` gathers it with the plugin's files into `server/dist/` when it is deployed |
 | `practices/` | The cards; `README.md` and `index.json` are generated by `scripts/records.js`, which also writes `plugin/scripts/guards.json` and the three tables in the ladder |
 | `docs/adr/` | The decision records; `README.md` is generated by `scripts/records.js` |
 | `tests/` | `node --test`: the guards' and hooks' cases, the shared shell reading (both hooks alike), the audit script's planted cases, the records and indexes, the plugin's files, the repository's scripts |
 | `scripts/` | The git hooks, the names check, the plugin check, the style check (ruff and shellcheck, pinned in `requirements-dev.txt`), their shared helpers (`common.sh`), the generator, the packaging |
-| `.claude-plugin/marketplace.json` | Lets Claude Code install the plugin straight from this repository. Installed that way, the plugin has no bundled Core cards and reads them from the library |
+| `.claude-plugin/marketplace.json` | Lets Claude Code install the plugin straight from this repository. |
 | `.dovestar/profile.md` | Dovestar's own profile, for working on this repository with Dovestar |
 
 The guards run from the repository's own git hooks ([0009](adr/0009-one-repository-with-local-guards.md)); what each hook runs is in [CONTRIBUTING.md](CONTRIBUTING.md#checks).

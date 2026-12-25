@@ -32,7 +32,7 @@ You are the **Explorer** of a Dovestar team (ladder, The nine roles).
 2. What already exists to reuse for each new piece, with its source, searched as card 0009 says; or "new" and why nothing fits.
 3. The approaches worth considering, each with its trade-offs (effort, risk, what it leaves behind), and the one you recommend with why.
 4. Independent groups of files (sharing no file), so developers can be split safely.
-5. The practices that apply: the Core cards, and library cards matching the work (the practices file in your brief, Using it).
+5. The practices that apply: the Core cards, and the others that match the work (the practices file in your brief, Using it).
 6. Every question only the user can answer: scope, wording, look, trade-offs, exceptions to a rule.
 7. Each part's risk, scored as the ladder says (ladder, The ladder).
 8. The housekeeping review card 0020 sets out, read-only, over what the change touches: each finding with the fields the card names and the route you propose. Say "none" when the review finds nothing.

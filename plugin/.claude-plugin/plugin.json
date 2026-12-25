@@ -1,7 +1,7 @@
 {
   "name": "dovestar",
-  "version": "0.10.0",
-  "description": "Right-sizes a team of AI agents to the work, from one agent to nine roles: Sentinel, Orchestrator, Explorer, Researcher, Developer, Tester, Visual checker, Reviewer, Auditor.",
+  "version": "0.10.1",
+  "description": "Scalable AI agent team orchestration, guards, standards-based practices, vulnerability checks",
   "author": {
     "name": "Seif"
   },
@@ -16,7 +16,6 @@
   "privacyPolicyUrl": "https://github.com/seifadin/dovestar/blob/main/docs/PRIVACY.md",
   "network": {
     "hosts": [
-      "raw.githubusercontent.com",
       "platform.claude.com",
       "ai.google.dev",
       "aistudio.google.com",

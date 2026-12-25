@@ -168,7 +168,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["plan"],
                      "properties": {"plan": {"type": "object", "description": "The plan"}, "past_sprints": PAST}}},
     {"name": "read_rules", "title": "Read Dovestar's rules", "annotations": READ_ONLY,
-     "description": "One section of the Dovestar ladder (roles, sizes, limits, checks by risk) or one Core practice "
+     "description": "One section of the Dovestar ladder (roles, sizes, limits, checks by risk) or one practice "
                     "card, as the plugin has it. With no name, the list of both.",
      "inputSchema": {"type": "object", "additionalProperties": False,
                      "properties": {"name": {"type": "string", "description": "A section's name or a card's number"}}}},

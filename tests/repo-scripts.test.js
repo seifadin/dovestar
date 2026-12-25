@@ -78,7 +78,7 @@ test('commit message: a valid header passes; an unknown scope or a long header f
   assert.notEqual(message(`fix(docs): ${'x'.repeat(100)}`), 0);
 });
 
-test('packaging: the plugin, the license and the accepted Core cards only', () => {
+test('packaging: the plugin, the license and the accepted cards only', () => {
   const out = tempDir('dovestar-pkg-');
   const r = sh(REPO, 'scripts/package-plugin.sh', out);
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -88,7 +88,7 @@ test('packaging: the plugin, the license and the accepted Core cards only', () =
   const cards = list.filter((f) => f.startsWith('skills/plan/references/practices/')).map((f) => f.split('/').pop()).sort();
   const core = readdirSync(join(REPO, 'practices')).filter((f) => /^\d{4}-/.test(f)).filter((f) => {
     const text = readFileSync(join(REPO, 'practices', f), 'utf8');
-    return /^- \*\*Priority:\*\* Core$/m.test(text) && /^- \*\*Status:\*\* Accepted$/m.test(text);
+    return /^- \*\*Status:\*\* Accepted$/m.test(text);
   }).sort();
   assert.ok(core.length > 0);
   assert.deepEqual(cards, core);

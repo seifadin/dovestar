@@ -72,14 +72,16 @@ export function diskProfile(project, text = '', table = TABLE) {
   writeFileSync(join(project, '.dovestar', 'profile.md'), Buffer.concat([Buffer.from(text), Buffer.from(`\n${GUARD_MODES_MD(table)}${models}`)]));
 }
 
-export function makeWorld(made, { table = TABLE, session = 's1' } = {}) {
+// The guards run in a test's chat from the start, as in every project with an overrides file; quiet: true leaves that file
+// out, so nobody asked for Dovestar yet (decision 0051; tests/awake.test.js).
+export function makeWorld(made, { table = TABLE, session = 's1', quiet = false } = {}) {
   const data = mkdtempSync(join(tmpdir(), 'dovestar-data-'));
   const project = mkdtempSync(join(tmpdir(), 'dovestar-project-'));
   made.push(data, project);
   const guards = join(data, 'guards-fixture.json');
   writeFileSync(guards, JSON.stringify(guardsJson(table)));
-  diskProfile(project, '', table);
-  const vars = { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1', CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: project, DOVESTAR_GUARDS_FILE: guards, DOVESTAR_ALLOW_PUSH: '', DOVESTAR_NOW: '' };
+  if (!quiet) diskProfile(project, '', table);
+  const vars = { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1', CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: project, DOVESTAR_GUARDS_FILE: guards, DOVESTAR_ALLOW_PUSH: '', DOVESTAR_GUARDS: '', DOVESTAR_NOW: '' };
   return { data, project, vars, session, guards };
 }
 

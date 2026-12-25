@@ -3,7 +3,7 @@
 # docs/CONTRIBUTING.md). Each check below stops the commit when it fails; fix and commit again.
 #   1. Names of other projects (scripts/check-names.sh).
 #   2. A staged file under docs/adr, practices or the bundle, or the ladder, the guards file or the data
-#      files the generator reads: the indexes, the plugin's bundled Core cards, the guards file and the
+#      files the generator reads: the indexes, the plugin's bundled cards, the guards file and the
 #      ladder's generated tables are written (scripts/records.js) and added to this commit; unstaged or
 #      untracked edits to records, cards or those files, or a record it can't read, stop it.
 #   3. A staged .md file: markdownlint over the hand-written Markdown, in-repo links included.

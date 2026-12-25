@@ -23,6 +23,7 @@ Show two short tables.
    - the model levels, built in or overridden, with the date they were read;
    - Checks by path, User interface, Other projects, Shared paths, Practices, Guard modes (each guard's mode and sprints left) and Accepted warnings, from whichever layer gives them;
    - the sprint log's last few rows: the latest `Dovestar-Sprint` lines in the commit history (the `log` skill says how to read them);
+   - in a quiet chat (ladder, Modes of a chat) no reminder comes, so it has no plan, list or count: say so and leave those out;
    - this chat's plan file (the file the Dovestar reminder names): its state, size and estimate;
    - this chat's open-points list (the file the Dovestar reminder names): its open points in full;
    - a handoff in the plugin's data folder, if there is one;

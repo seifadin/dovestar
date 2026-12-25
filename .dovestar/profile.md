@@ -46,6 +46,6 @@ All Core cards: followed (this repository is where they come from).
 
 ## Accepted warnings
 
-- `claude plugin validate`: "Hosts not read for: hooks (N), skills (N)". The validator can't read hosts from scripts and skill text; the one host the plugin reaches is declared in `plugin.json`, and a test keeps it in step with `practices.md`.
+- `claude plugin validate`: "Hosts not read for: hooks (N), skills (N)". The validator can't read hosts from scripts and skill text; the hosts the plugin reaches are declared in `plugin.json`, and a test keeps them in step with its files.
 - `claude plugin validate`, its notes on what it covers: "About these checks" (the repository root taken to be this repository's top folder, and LICENSE taken from it; both right: the plugin folder has none of its own, and packaging adds the repository's), and that the plugin directory's checks are a subset and its safety scan and policy review run only there. They describe the validator, not a problem in the plugin.
 - ruff BLE001 ("blind except"), ignored only for `plugin/scripts/guard_engine.py` in `ruff.toml`: its two `except Exception` safety nets, `guarded()` around each check and the last resort around the whole stage, which decide what happens if a check or the engine itself fails (fail-closed checks and the shell stage block; the others let work go on). It writes the full report to `errors.log`, and tests fail if it fires on any normal case ([0014](../docs/adr/0014-one-shell-reader-for-both-hooks.md)).

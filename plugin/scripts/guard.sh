@@ -2,7 +2,8 @@
 # Dovestar guard (every stage): guard.sh <stage> runs guard_engine.py for that stage; stages.json lists them.
 # A guard that fails to run or runs longer than GUARD_SECONDS (defaults.json: stageSeconds) stops the call only at a fail-closed stage
 # (the shell stage, closed too when stages.json can't be read: hooks.json also sets onFailure "block", for
-# Claude Code 2.1.295 and later). Elsewhere it lets the call through and says so. Without python3 the shell stage falls back to a coarse check (any
+# Claude Code 2.1.295 and later). Elsewhere it lets the call through and says so. All of that only where Dovestar was
+# ever asked for (asked-for.sh); a computer that never did is let be. Without python3 the shell stage falls back to a coarse check (any
 # command whose text has git and then push is blocked, some harmless ones too, and nothing else is checked;
 # without grep as well, every command is blocked), and the prompt stage prints the short reminder.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -29,6 +30,10 @@ elif [[ "${stage}" = "shell" ]]; then
 fi
 FALLBACK="Dovestar reminder: open your reply with three lines, • Scope: … • Not: … • Stop: …; settle open points before handing anything over; read whole outputs."
 
+asked_for() { return 0; }   # where the file that says it is missing or empty: as if it was
+# shellcheck source=plugin/scripts/asked-for.sh
+if [[ -r "${here}/asked-for.sh" ]]; then source "${here}/asked-for.sh"; fi
+
 if command -v python3 >/dev/null 2>&1; then
   limit=()
   if command -v timeout >/dev/null 2>&1; then limit=(timeout "${GUARD_SECONDS}"); fi
@@ -36,6 +41,7 @@ if command -v python3 >/dev/null 2>&1; then
   status=$?
   # 0 lets the call go on and 2 blocks it; anything else means the guard itself failed.
   if [[ "${status}" -eq 0 ]] || [[ "${status}" -eq 2 ]]; then exit "${status}"; fi
+  asked_for || exit 0
   if [[ "${closed}" -eq 1 ]]; then
     echo "Dovestar: the ${stage} guard failed to run (exit ${status}), so the call was blocked to be safe." >&2
     exit 2
@@ -45,6 +51,7 @@ if command -v python3 >/dev/null 2>&1; then
   exit 0
 fi
 
+asked_for || exit 0
 input=$(cat)
 if [[ "${closed}" -eq 1 ]]; then
   [[ "${DOVESTAR_ALLOW_PUSH:-0}" = "1" ]] && exit 0

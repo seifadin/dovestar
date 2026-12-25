@@ -21,7 +21,7 @@ If you work on other projects, list their names in `.git/info/dovestar-blocked-n
 | Command | What it does |
 |---|---|
 | `npm test` | The indexes' check and every test |
-| `npm run indexes` | Writes the generated indexes, the plugin's bundled Core cards, the guards file and the ladder's three tables (the commit hook does this too) |
+| `npm run indexes` | Writes the generated indexes, the plugin's bundled cards, the guards file and the ladder's three tables (the commit hook does this too) |
 | `npm run lint:docs` | markdownlint over the hand-written Markdown, with a rule of its own for links to files that are not there (`scripts/relative-links.js`) |
 | `npm run lint:style` | ruff over the plugin's and the server's Python (`ruff.toml`) and shellcheck at its strictest over every shell script |
 | `npm run check` | Everything the push hook runs: the tests, markdownlint, the style check, the names check over every file and the plugin's validation |
@@ -87,4 +87,4 @@ A guard is a line on a card and a function:
 
 A guard acts as its card says from the start ([0045](adr/0045-the-gates-run-the-cards-conditions.md)): one marked `block` is in `denyFromStart`, or in `blockFromStart` where the answer is the user's, in `plugin/scripts/defaults.json`. One still being tried says `warn` on its card. The principle is [card 0017](../practices/0017-mechanical-safeguards-over-remembered-rules.md).
 
-Only `Accepted` Core cards are bundled into the plugin: `npm run indexes` (and the commit hook) writes them into `plugin/skills/plan/references/practices/`, which is never edited by hand. A card reaches users once it is `Accepted` and pushed to `main` ([0048](adr/0048-the-library-is-read-from-main.md)).
+Every `Accepted` card is bundled into the plugin: `npm run indexes` (and the commit hook) writes them into `plugin/skills/plan/references/practices/`, which is never edited by hand. A card reaches users with the release that carries it ([0052](adr/0052-every-card-comes-with-the-plugin.md)).

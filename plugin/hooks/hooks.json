@@ -1,5 +1,5 @@
 {
-  "description": "Dovestar: one guard per stage (session start, each message, write, agent start, shell, after a check, after a batch of calls, a changed settings file, a subagent's end, delivery, compaction, a turn ended by the plan's usage limit): agents never commit, push or release; nobody pushes with hooks skipped; nothing is written or started before the plan is confirmed; nothing is handed over while a point is open; every message carries the working reminder.",
+  "description": "Dovestar, once a chat asks for it (until then only its own records are protected): one guard per stage (session start, each message, write, agent start, shell, after a check, after a batch of calls, a changed settings file, a subagent's end, delivery, compaction, a turn ended by the plan's usage limit): agents never commit, push or release; nobody pushes with hooks skipped; nothing is written or started before the plan is confirmed; nothing is handed over while a point is open; every message carries the working reminder.",
   "hooks": {
     "SessionStart": [
       {

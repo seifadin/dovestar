@@ -81,9 +81,9 @@ test('the ladder\'s defaults come from the data file: every setting row is there
   assert.deepEqual(data.allowance.map((r) => r.size), ['XS', 'S', 'M', 'L']);
 });
 
-test('the practices reference points to this repository\'s index on main', () => {
+test('no card is read from the internet: the practices reference names no address (decision 0052)', () => {
   const text = read('skills', 'plan', 'references', 'practices.md');
-  assert.match(text, /https:\/\/raw\.githubusercontent\.com\/seifadin\/dovestar\/main\/practices\/index\.json/);
+  assert.doesNotMatch(text, /https?:\/\//);
 });
 
 test('the card format in the plugin matches the fields the library checks', () => {
@@ -92,7 +92,7 @@ test('the card format in the plugin matches the fields the library checks', () =
   for (const s of KINDS.practices.sections) assert.match(text, new RegExp(`^## ${s}$`, 'm'));
 });
 
-test('the manifest declares the hosts the plugin reaches, and nothing else: the library, the vendors\' pages, its server, the sources it may read and the vulnerability lists', () => {
+test('the manifest declares the hosts the plugin reaches, and nothing else: the vendors\' pages, its server, the sources it may read and the vulnerability lists', () => {
   const text = read('skills', 'plan', 'references', 'practices.md');
   const vendors = Object.values(JSON.parse(read('scripts', 'vendors.json'))).flatMap((v) => [...v.docs, v.deprecations, v.pricing]).join(' ');
   const servers = Object.values(JSON.parse(read('.mcp.json')).mcpServers).map((s) => s.url).join(' ');

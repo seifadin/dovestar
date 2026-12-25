@@ -57,8 +57,8 @@
   },
   {
    "key": "practicesLibrary",
-   "label": "Practices library",
-   "default": "Dovestar's own, as `practices.md` says",
+   "label": "A practices library of the project's own",
+   "default": "none: every card comes with the plugin, as `practices.md` says",
    "value": null,
    "profileSection": "Practices"
   },

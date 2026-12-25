@@ -17,6 +17,9 @@ Enforced-by lines), the chat's plan file and its state file, then runs the stage
     fail-closed check at block, which denies; a missing guards.json falls back to the registered checks;
   - slow work (the audit, git, a fingerprint, the version of Claude Code) is done before the lock is
     taken, by the stage module's prefetch(ctx), and its results are handed to the checks in ctx.cache;
+  - in a chat where nobody asked for Dovestar yet, only the guards of its own records run, and nothing is said or
+    kept (awake.py, decision 0051); the first call a guard would have stopped asks the user once whether to turn
+    them on;
   - the plan file and the state file are locked (each by its own lock, the one the command-line tools use)
     while the engine reads, judges and writes them; a lock or a file that can't be used is a warning
     and a fresh in-memory state, never a stop (only a fail-closed check at block stops a call);
@@ -33,6 +36,7 @@ import re
 import sys
 import time
 
+import awake
 import checks
 import guard_context
 import guard_state
@@ -231,16 +235,19 @@ def bookkeep(ctx):
 
 
 def load_plan_and_state(session, warnings):
-    plan, state = None, None
+    plan, state, damaged = None, None, None
     try:
         plan = plan_file.load(plan_file.path_for(session))
     except (OSError, ValueError) as error:
         warnings.append(f"the plan file can't be read ({error.__class__.__name__}), so it was ignored.")
+        damaged = "a plan file that can't be read"
     try:
         state = guard_state.load(guard_state.path_for(session))
     except (OSError, ValueError) as error:
         warnings.append(f"the state file can't be read ({error.__class__.__name__}), so a new one was started.")
-        state = guard_state.fresh()
+        state, damaged = guard_state.fresh(), "a state file that can't be read"
+    if damaged and not state["guards"]:
+        state["quiet"]["unread"] = damaged   # whether Dovestar was asked for can't be told: awake.py counts it as on
     return plan, state
 
 
@@ -291,14 +298,94 @@ def prefetched(entry, event, started, warnings):
         return {}
     plan, state = load_plan_and_state(event.session, [])
     ctx = make_context(entry, event, plan, state or guard_state.fresh(), started)
+    if not entry.get("unlisted") and guarded(lambda: awake.why(ctx), "awake") == (None, None):
+        return {}   # a quiet chat: nothing will read it
     _, failure = guarded(lambda: fn(ctx), f"prefetch {entry['name']}")
     if failure:
         warnings.append(f"Dovestar {entry['name']} could not prepare ({failure}); it is done under the lock.")
     return {k: v for k, v in ctx.cache.items() if k != "profile"}
 
 
+def start_late(ctx, warnings):
+    """What the start hook does and finds, when the guards start in a chat that was quiet until now: nothing of it was
+    done or said then. The guards' look at themselves is left out: it runs the host's own program, and this call has
+    little time."""
+    stage, can_block = ctx.stage, ctx.can_block
+    ctx.stage, ctx.can_block = "session-start", False
+    checks.load(ctx.stage)
+    found = []
+    run_stage(ctx, [g for g in load_guards(ctx.stage, warnings) if g["check"] != "self_integrity"], warnings, found)
+    ctx.stage, ctx.can_block = stage, can_block
+    if stage != "prompt":   # the message that asked for Dovestar came before the guards ran, so it brought no reminder
+        checks.load("prompt")
+        found.append(sys.modules["checks.prompt"].working_reminder(ctx)["note"])
+    warnings += found   # said even when this very call is then stopped
+
+
+def listen(ctx, notes):
+    """The user's message, for what it does to the guards themselves (awake.hear)."""
+    prompt = sys.modules["checks.prompt"]
+    if prompt.is_notification(ctx):
+        return
+    note = awake.hear(ctx, prompt.normal(prompt.own_words(ctx)))
+    if note:
+        notes.append(note)
+
+
+def on(ctx, entry, warnings, notes):
+    """Whether the guards run in this chat. Once they do they stay on: the reason is kept in the state. What can't be
+    told counts as on."""
+    before = ctx.state["guards"]
+    if before or ctx.state["quiet"].get("unread"):   # the guards run whatever he answers
+        awake.withdraw(ctx)
+    if ctx.stage == "prompt":
+        _, failure = guarded(lambda: listen(ctx, notes), "awake")
+        if failure:
+            warnings.append(f"the message could not be read for the guards' own switch ({failure}).")
+    reason, failure = ("an unlisted stage", None) if entry.get("unlisted") else guarded(lambda: awake.why(ctx), "awake")
+    if failure:
+        warnings.append(f"whether Dovestar was asked for in this chat can't be told ({failure}), so its guards run.")
+        reason = "a failure to tell"
+    ctx.state["guards"] = reason
+    if reason and not before:
+        awake.withdraw(ctx)
+        awake.mark(ctx)
+        # A quiet chat can also be overtaken: by a choice made in another one, or an overrides file that a pull brings.
+        if reason in awake.WOKEN or (ctx.state["quiet"].get("started") and ctx.stage != "session-start"):
+            start_late(ctx, warnings)
+    return bool(reason)
+
+
+def quietly(ctx, guards, warnings, notes):
+    """(denial or None, a line for the user or None) for one stage of a quiet chat."""
+    denial = run_stage(ctx, [g for g in guards if g["check"] in awake.ALWAYS], warnings, notes)
+    if denial is None:
+        for later in ctx.after_allow:
+            later()
+    if denial or ctx.stage not in ("session-start", *awake.MOMENTS):
+        return denial, None
+    if ctx.stage == "session-start":
+        shown, failure = guarded(lambda: awake.quiet_start(ctx, HOST), "awake")
+        if shown:
+            notes.append("Dovestar: open your first reply with this line, exactly as written, and then answer:\n"
+                         + shown)
+        return None, None if failure else shown
+
+    def finds(name):
+        ctx.check_name, ctx.mode, waiting = name, "deny", list(ctx.after_allow)
+        found, failure = guarded(lambda: checks.REGISTRY[name].fn(ctx), f"guard {ctx.stage} {name}")
+        ctx.after_allow = waiting
+        return bool(failure or (found and found.get("finding")))   # what can't be judged is a moment to ask
+
+    answer, _ = guarded(lambda: awake.offer(ctx, finds), "awake")
+    asked, note = answer or (awake.QUESTION, None)   # what can't be told is asked
+    if note:
+        notes.append(note)
+    return asked, None
+
+
 def execute(entry, event, warnings):
-    """(denial or None, notes, warnings) for one stage."""
+    """(denial or None, notes, warnings, a line for the user or None) for one stage."""
     started = time.perf_counter()
     stage, notes = entry["name"], []
     checks.load(stage)
@@ -312,6 +399,14 @@ def execute(entry, event, warnings):
         plan, state = load_plan_and_state(session, warnings)
         ctx = make_context(entry, event, plan, state, started)
         ctx.cache.update(early)
+        found_state = json.dumps(state, default=str)
+        if not on(ctx, entry, warnings, notes):
+            denial, shown = quietly(ctx, guards, warnings, notes)
+            if json.dumps(state, default=str) != found_state:
+                saved = save_quietly(lambda: guard_state.save(state_path, state), "state file", warnings)
+                if not saved and denial == awake.QUESTION:   # no answer could be kept: it would be asked for ever
+                    denial = None
+            return denial, notes, warnings, shown
         if stage in ("prompt", "tool-batch"):   # what a stage nobody sees the answer of had to say
             warnings += state["notices"]
             state["notices"] = []
@@ -337,12 +432,12 @@ def execute(entry, event, warnings):
                             "call tries again.")
         if ctx.plan_dirty and (saved or not used):
             save_quietly(lambda: plan_file.save(plan_path, ctx.plan), "plan file", warnings)
-    return denial, notes, warnings
+    return denial, notes, warnings, None
 
 
-def emit(entry, denial, notes, warnings):
+def emit(entry, denial, notes, warnings, shown=None):
     extra = list(dict.fromkeys(w if w.startswith("Dovestar") else f"Dovestar: {w}" for w in warnings))   # each once
-    answer = HOST.reply(entry, denial, "\n".join(extra if denial else notes + extra))
+    answer = HOST.reply(entry, denial, "\n".join(extra if denial else notes + extra), shown)
     sys.stderr.write(answer.err)
     sys.stdout.write(answer.out)
     return answer.status
@@ -377,10 +472,10 @@ def main(argv):
         if HOST.judges_call(entry):
             return 0   # no tool call to judge
         event = {}
-    denial, notes, warnings = execute(entry, HOST.read(event), warnings)
+    denial, notes, warnings, shown = execute(entry, HOST.read(event), warnings)
     if unlisted and entry["failClosed"] and not denial:   # closed by definition: the shell stage blocks
         denial = "Dovestar: stages.json does not name the shell stage, so the command was blocked."
-    return emit(entry, denial, notes, warnings)
+    return emit(entry, denial, notes, warnings, shown)
 
 
 if __name__ == "__main__":

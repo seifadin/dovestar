@@ -2,27 +2,28 @@
 
 A practice is a short card: one way of working that has proven itself, why it holds, and how to check that a project follows it. Cards have one of three priorities:
 
-| Priority | Meaning | Where it lives |
-|---|---|---|
-| **Core** | Every project should follow it | Bundled with the plugin, in `practices/` next to this file, and in the library |
-| **Recommended** | Most projects gain from it | The library only |
-| **Situational** | Helps when its Applies fields match the work | The library only |
+| Priority | Meaning |
+|---|---|
+| **Core** | Every project should follow it |
+| **Recommended** | Most projects gain from it |
+| **Situational** | Helps when its Applies fields match the work |
 
-The plugin carries no list of the library's cards. It knows the library exists, reads the library's index when it needs to, and reports what it found.
+Every card comes with the plugin, in `practices/` next to this file. Nothing is read from the internet for them.
 
-## The library
+## A project's own library
 
-- **Index:** `https://raw.githubusercontent.com/seifadin/dovestar/main/practices/index.json`, a list of cards, each with its `number`, `title` and `file`, and the card format's fields (below) in camelCase; `enforcedBy` lists a card's guards as `check`, `stage` and `mode`, and is empty for a card that says `none (judgment)`.
+A project may keep a library of its own (a company's, say). Only when its profile's Practices section gives one's address, read that library's cards too, since the project's owner chose it; where the two disagree, the owner's stands, but for the limits no project can loosen (ladder, Limits that always hold).
+
+- **Index:** the address given, an `index.json`: a list of cards, each with its `number`, `title` and `file`, and the card format's fields (below) in camelCase; `enforcedBy` lists a card's guards as `check`, `stage` and `mode`, and is empty for a card that says `none (judgment)`.
 - **A card:** the same address with `index.json` replaced by the card's `file`.
-- A project may name another library in its profile (a fork, a company's own); use that address instead.
 
 ## Using it
 
-1. **Core first.** Read the bundled cards in `practices/` next to this file. If that folder is missing, read the Core cards from the library.
-2. **Search.** Fetch the index; keep the cards whose `status` is `Accepted`, then pick by `category`, and by whether `appliesTo`, `appliesWhen` and `appliesWhere` match the project, the people or agents and the work at hand. Read only the cards you pick.
+1. **Core first.** Read the cards in `practices/` whose Priority is Core.
+2. **The others.** Read the header of each card that is Recommended or Situational, and keep those whose Applies to, when and where match the project, the people or agents and the work at hand. In a project's own library, pick the same way from its index, among the cards whose `status` is `Accepted`.
 3. **Report.** For each card that applies: its number and title, whether the project already follows it (and the evidence), and, if not, what adopting it would take. Never adopt a practice on your own: the human decides, and the decision is recorded in the profile.
 
-If the library can't be reached, say so in one line and work from the bundled Core cards alone.
+If a project's own library can't be reached, say so in one line and work from the cards that came with the plugin.
 
 ## Sources beyond the cards
 

@@ -188,6 +188,12 @@ test('OSV.dev: it is sent names and versions only; aliases are kept, a withdrawn
   assert.ok(sent.slice(1).every(([, body]) => body === null));
 });
 
+test('packages held back for a name that is not shown are counted one by one', () => {
+  const lock = npmLock({ 'x|y': '1.0.0', 'x|z': '1.0.0', '@a&b/x': '1.0.0' });
+  const held = py('r = lockfiles.read(given)\nprint(json.dumps([len(r.held), sorted(p.name for p in r.held)]))', { 'package-lock.json': lock });
+  assert.deepEqual(held, [3, ['', '', '']]);
+});
+
 test('OSV.dev: half an answer is none: a record that can\'t be read, a wrong count or an odd form', () => {
   const refused = (code) => py(`${code}\ntry:\n  osv.ask({Package("npm", "m", "1")})\n  print("null")\nexcept Unreachable as e:\n  print(json.dumps(str(e)))`);
   assert.equal(refused('osv.fetch = lambda url, body=None: {"results": [{"vulns": [{"id": "GHSA-aaax-aaax-aaax"}]}]} if body else fetch(url)'), 'URLError');

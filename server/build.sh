@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # server/build.sh — gathers what the server runs into server/dist: its own files and the plugin's scripts, data,
-# ladder and Core cards, copied as they are, so the server never holds a second version of them. wrangler runs it
+# ladder and cards, copied as they are, so the server never holds a second version of them. wrangler runs it
 # before each deploy (wrangler.jsonc); the tests run it into a folder of their own.
 #
 #   bash server/build.sh [folder]

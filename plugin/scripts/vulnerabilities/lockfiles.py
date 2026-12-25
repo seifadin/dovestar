@@ -8,6 +8,7 @@ settings do (npm.py, settings). A requirements file doesn't say it
 at all: pip takes its index from there, from other files, and from settings on any computer. What no reader here can
 read is named, never passed over.
 """
+import hashlib
 import json
 import os
 import re
@@ -45,11 +46,13 @@ class Reading:
     unread: list = field(default_factory=list)  # what was not read, each with why
 
     def add(self, public, *package, inside=False):
+        given = repr(package[1:])
         ecosystem, name, version = (part if isinstance(part, str) and PART.fullmatch(part) else "" for part in package)
         name = name if NAME.fullmatch(name) else ""
+        unshown = "" if name and version else hashlib.sha256(given.encode(errors="replace")).hexdigest()
         kept = self.unplaced if inside else self.held
         known = public and name and VERSION.fullmatch(version)
-        (self.packages if known else kept).add(Package(ecosystem, name, version))
+        (self.packages if known else kept).add(Package(ecosystem, name, version, unshown))
 
 
 def begins(address, places):

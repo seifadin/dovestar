@@ -143,6 +143,10 @@ class ClaudeEvent(port.Event):
         return self.input.get("effort")
 
     @property
+    def started_skill(self):
+        return text_or_none(self.input.get("skill")) if self.tool == "Skill" else None
+
+    @property
     def response(self):
         return self.data.get("tool_response")
 
@@ -191,13 +195,14 @@ def judges_call(entry):
     return entry["event"] in CALL_EVENTS
 
 
-def reply(entry, denial, text):
+def reply(entry, denial, text, shown=None):
     """A denial goes to stderr with exit 2; notes go to the context: as additionalContext for a tool event, as plain
-    text for the others."""
+    text for the others. A line for the user is a systemMessage, which needs the answer to be JSON."""
     if denial:
         return port.Reply("", f"{denial}\n{text}\n" if text else f"{denial}\n", 2)
-    if text and entry["event"] in CONTEXT_EVENTS:
-        text = json.dumps({"hookSpecificOutput": {"hookEventName": entry["event"], "additionalContext": text}},
+    if shown or (text and entry["event"] in CONTEXT_EVENTS):
+        text = json.dumps({**({"systemMessage": shown} if shown else {}),
+                           "hookSpecificOutput": {"hookEventName": entry["event"], "additionalContext": text}},
                           ensure_ascii=False)
     return port.Reply(f"{text}\n" if text else "", "", 0)
 
@@ -444,7 +449,7 @@ def settings_of(path):
 
 
 # Variables that change what the guards do, where they keep their records or what git does behind them.
-GUARD_VARIABLES = re.compile(r"^(?:DOVESTAR_\w+|CLAUDE_PLUGIN_(?:DATA|ROOT)|GIT_CONFIG_\w+|HUSKY)$")
+GUARD_VARIABLES = re.compile(r"^(?:DOVESTAR_(?!GUARDS$)\w+|CLAUDE_PLUGIN_(?:DATA|ROOT)|GIT_CONFIG_\w+|HUSKY)$")
 
 
 def loosened(path):
@@ -492,6 +497,8 @@ def protects(path):
         found.append("sandbox.enabled")
     if limits.get("allowUnsandboxedCommands") is False:
         found.append("sandbox.allowUnsandboxedCommands")
+    if str(part(data, "env").get("DOVESTAR_GUARDS", "")).strip().lower() == "always":
+        found.append("env.DOVESTAR_GUARDS")
     return found + [f"enabledPlugins.{name}" for name, on in (plugins if isinstance(plugins, dict) else {}).items()
                     if on is True and name.split("@")[0] == "dovestar"]
 

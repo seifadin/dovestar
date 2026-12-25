@@ -6,6 +6,7 @@ import os
 import re
 import time
 
+import awake
 import hosts
 import sandbox
 from guard_context import guards_path
@@ -271,7 +272,7 @@ def pushes_turned_off(ctx):
     that has settings in git's own variable which this hook does not see loses them. PowerShell on Windows is given no
     variable whose value holds a slash (Claude Code's hooks reference), so only the release guard stops a push there."""
     host = hosts.current()
-    path = host.variables_file()
+    path = awake.variables_file(ctx, host)
     ctx.state["hostProcess"] = None
     if not path:
         return None

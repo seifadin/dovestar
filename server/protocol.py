@@ -24,8 +24,8 @@ HEADER_MISMATCH, UNSUPPORTED_VERSION, TOO_MANY = -32020, -32022, -32000
 INFO = {"name": "dovestar", "title": "Dovestar", "version": tools.VERSION}
 CAPABILITIES = {"tools": {"listChanged": False}}
 # Every session of the plugin loads this text (decision 0035), so it is short, and says first when not to call.
-INSTRUCTIONS = ("Dovestar's sizing and plan checks, only for a chat where its hooks and scripts don't run (no Dovestar "
-                "reminder comes with a message); elsewhere use the plugin's scripts. " + tools.MODE + " size_work "
+INSTRUCTIONS = ("Dovestar's sizing and plan checks, only for a chat where its hooks and scripts don't run (no shell, "
+                "or no plugin folder); elsewhere use the plugin's scripts. " + tools.MODE + " size_work "
                 "before planning, check_plan on the plan you wrote, read_rules for the ladder and the cards.")
 
 

@@ -1647,6 +1647,7 @@ test('guard_data_protected_shell: the default data folder and its shorthand are 
 test('with no Guard modes line: a boundary is denied with no question, other guards warn; a line, at the owner\'s request, sets the mode', () => {
   const w = world();
   rmSync(join(w.project, '.dovestar'), { recursive: true });
+  w.vars.DOVESTAR_GUARDS = 'always';   // with no overrides file a chat starts quiet (tests/awake.test.js)
   const denied = write(w, 'src/a/x.js');
   assert.equal(denied.status, 2, 'ready_gate is a boundary (denyFromStart): no write before the plan\'s yes');
   assert.match(denied.err, /ready_gate/);
