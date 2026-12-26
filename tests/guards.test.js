@@ -434,6 +434,24 @@ test('fixed_clock: DOVESTAR_NOW set to a number when a session starts is said; u
   }
 });
 
+test('hooks_wired: a folder in no repository stands for the only clone right below it', () => {
+  const w = world();
+  const found = () => run(w, 'session-start', { source: 'startup' }).all;
+  const clone = join(w.project, 'app');
+  mkdirSync(clone);
+  gitRepo({ ...w, project: clone });
+  assert.match(found(), /hooks_wired.*in app, no git hook is installed/s);
+  git(clone, 'config', 'core.hooksPath', 'tools');
+  assert.match(found(), /hooks_wired.*does not exist/s, 'a path in the clone, read from the clone');
+  mkdirSync(join(clone, 'tools'));
+  assert.doesNotMatch(found(), /hooks_wired/);
+  mkdirSync(join(w.project, 'other', '.git'), { recursive: true });
+  assert.match(found(), /hooks_wired.*not a git repository/s, 'several: which is meant is unknown');
+  mkdirSync(join(clone, 'sub'));
+  const below = spawnSync('python3', ['-B', '-c', 'import sys, project_facts; print(project_facts.git_hooks_installed(sys.argv[1]))', join(clone, 'sub')], { encoding: 'utf8', env: w.vars });
+  assert.equal(below.stdout, 'None\n', `a folder inside the repository: the path is read from its top ${below.stderr}`);
+});
+
 test('hooks_wired: a repository with no hooks installed is a finding; one with a hook, or core.hooksPath, is not', () => {
   const w = world();
   assert.match(run(w, 'session-start', { source: 'startup' }).all, /hooks_wired.*not a git repository/s);

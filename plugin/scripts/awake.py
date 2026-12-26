@@ -5,12 +5,15 @@ run in it to its end. What asks for it:
 
   - Claude starts its plan, run or handoff skill, one of its agents, or writes a plan; or the user types one of those
     skills as a command;
-  - a call names the folder of a project's overrides file, which says how strict the guards are;
+  - a call that may write names the folder of a project's overrides file, which says how strict the guards are; one that
+    only reads or looks for it starts nothing (decision 0053);
   - the user says "guards on", which holds for the project from then on;
   - the user answers yes to the one question Dovestar asks by itself, at the first call of a quiet chat that a guard
     would have stopped: an edit of the project, or a push. A no is kept for the project too, and is said at the start of
     each chat there (OFF);
   - always: a project with an overrides file, and an environment with DOVESTAR_GUARDS=always.
+
+Once they run, one line tells the user so (ON, decision 0054), whatever started them.
 
 A quiet chat stops nothing else, says nothing and keeps only what a later start needs. The guards' own records are
 protected in every chat (ALWAYS), or a quiet one could write the plan, the yes or the choice another one goes by. What
@@ -24,10 +27,14 @@ import re
 import unicodedata
 
 import approval
+import git_reading
 import profile_snapshot
+from data_guard import SED_READS
 from guard_context import MAIN
 from hook_support import data_folder, locked, read_json, write_json
-from hosts.port import AGENT, SHELL, WRITE
+from hosts.port import AGENT, POWERSHELL, SHELL, WRITE
+from shell_commands import Unreadable, command_word, simple_commands, words_of
+from shell_writes import FIND_FILES, FIND_WRITES
 
 OFFER = "guards_offer"   # the question's name, beside the checks' in state["pending"]
 QUESTION = ("🔴 Turn on Dovestar's guards here? They hold edits until you approve a plan, and leave pushes to you. "
@@ -37,6 +44,7 @@ QUESTION = ("🔴 Turn on Dovestar's guards here? They hold edits until you appr
 UNANSWERED = ("Dovestar: this call came again with its question unanswered, so it goes on and the question is "
               "withdrawn: don't show it. If the user is there, tell him that `guards on`, sent alone, turns them on.")
 OFF = "⚠️ Dovestar's guards are off: edits & pushes unapproved. To turn on, say \"guards on\"."
+ON = "🛡️ Dovestar's guards are on: edits wait for your yes to a plan, pushes are left to you."
 SAID = ("guards on",)
 ALWAYS = ("guard_data_protected", "guard_data_protected_shell", "record_yes_no")
 # Which guards would have stopped a call: the first one that does is the moment to ask.
@@ -45,10 +53,38 @@ SKILLS = {f"dovestar:{name}" for name in ("plan", "run", "handoff")}
 # The folder of a project's overrides file, wherever the call names it: one at home rules every project below it. Only a
 # name that goes on after it, such as a host's, is another one.
 OVERRIDES = re.compile(r"\.dovestar(?![\w.-])", re.IGNORECASE)
+# A line that only reads is written plainly: words, quotes, variables by their bare name, and marks between commands.
+# Any other syntax is no read, whatever it says: each way past this rule that was found needed one (decision 0053).
+PLAIN = re.compile(r"(?:[\w \t\n./~:=@%+,*?!|&;\"'\[\]-]|\$(?=[A-Za-z_]))*")
+PLAIN_LIMIT = 2000   # characters
+DISCARDED = re.compile(r"(?:(?<![^\s;|])[12]|&)?>[ \t]*/dev/null(?=[\s;&|]|$)|(?<![^\s;|])2>&1(?=[\s;&|]|$)")
+HOME_OR_HERE = re.compile(r"^\$(?:HOME|PWD)(?=/|$)")   # a word that starts at one of these two folders
+BRACED = re.compile(r"\$\{(HOME|PWD)\}")
+IN_FRONT = {"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "!"}   # the shell's words before one
+LOOKS = {"test", "[", "true", "false", "pwd"}
+# Of defaults' readOnlyCommands, those with an option that writes, runs a program or sets a variable.
+NOT_ONLY_READS = {"less", "file", "printf"}
+GIT_LOOKS = {"status", "log", "diff", "show", "blame", "grep", "ls-files", "ls-tree", "rev-parse", "check-ignore"}
+PLACE = re.compile(r"[\w./~+@,:=-]*")   # a folder written out, with nothing the shell would work out
+READS_WHEN = {
+    # A loop sets a variable: one in small letters is no setting of a program (zsh has these three in small letters).
+    "for": lambda args: args and re.fullmatch(r"(?!(?:path|cdpath|fpath)$)[a-z_][a-z0-9_]*", args[0]),
+    # A folder change lasts: the next command could write there without naming the folder.
+    "cd": lambda args: all(PLACE.fullmatch(a) and not OVERRIDES.search(a) for a in args),
+    "find": lambda args: not {*FIND_WRITES, *FIND_FILES} & set(args),
+    "sed": lambda args: args[:1] == ["-n"] and SED_READS.match("".join(args[1:2]))
+    and not any(a.startswith("-") for a in args[2:]),
+    "git": lambda args: git_reading.verb_of(args)[0] in GIT_LOOKS and git_reading.changes_nothing(args, GIT_LOOKS),
+}
+# PowerShell: one command that lists, reads or tests a path, with nothing else on the line.
+READS_IN_POWERSHELL = re.compile(r"\s*(?:Get-Content|Get-ChildItem|Get-Item|Test-Path|gc|gci|ls|dir|cat|type)"
+                                 r"(?:[ \t]+[\w./\\~:'\"-]+)*\s*", re.IGNORECASE)
 # The reasons that start the guards in the middle of a chat, also where no start hook was seen: nothing was said or done
 # for them before.
 WOKEN = ("a skill", "an agent", "a plan being written", "the overrides file's name", "a command", "the user's word",
          "a plan file that can't be read", "a state file that can't be read")
+# The stages whose answer reaches neither him nor Claude.
+UNSEEN = ("agent-stop", "compaction", "config-change", "turn-failed")
 CALLS_KEPT = 200   # calls stopped with the question, each known again when it comes back
 AROUND = " \"'`*\u201c\u201d\u2018\u2019\u00ab\u00bb"   # what a copied line can bring around it: quotes, bold
 TYPED = re.compile(r"\s*/dovestar:(?:plan|run|handoff)(?![\w-])")
@@ -103,17 +139,52 @@ def choose(ctx, value):
     return ""
 
 
-def asked_by(event):
+def reads(words, defaults):
+    """Whether one simple command of a plain line only reads, by its words alone: a list of what may pass, so what isn't
+    known, a wrapper, a variable set in front or a program given by its path is no read."""
+    while words and words[0] in IN_FRONT:
+        words = words[1:]
+    if not words:
+        return True
+    name, args, _ = command_word(words)
+    if name != words[0]:
+        return False
+    if name in LOOKS or (name in defaults.get("readOnlyCommands", []) and name not in NOT_ONLY_READS):
+        return True
+    given = [HOME_OR_HERE.sub("", BRACED.sub(r"$\1", a)) for a in args]
+    if name == "sed":   # its program is given whole: what $HOME holds could write
+        given[:2] = args[:2]
+    if name != "for" and any("$" in a for a in given):   # it can be the option that writes
+        return False
+    return name in READS_WHEN and bool(READS_WHEN[name](given))
+
+
+def only_reads(ctx, command):
+    """Whether a line is plain and every command on it only reads. What isn't plain or can't be read is no read."""
+    if ctx.event.kind == POWERSHELL:
+        return bool(READS_IN_POWERSHELL.fullmatch(command))
+    if len(command) > PLAIN_LIMIT or not PLAIN.fullmatch(DISCARDED.sub(" ", BRACED.sub(r"$\1", command))):
+        return False
+    try:
+        words_of(command)   # ValueError for a quote that never closes, which the reader below splits as best it can
+        return all(reads(words, ctx.defaults) for words in simple_commands(command, ctx.cwd or None))
+    except (Unreadable, ValueError):
+        return False
+
+
+def asked_by(ctx):
     """What in this call asks for Dovestar, or None."""
+    event = ctx.event
     if str(event.started_skill or "").strip().lstrip("/") in SKILLS:
         return "a skill"
     if event.kind == AGENT and str(event.started_role or "").startswith("dovestar:"):
         return "an agent"
-    command = str(event.command or "") if event.kind == SHELL else ""
+    command = str(event.command or "") if event.kind in (SHELL, POWERSHELL) else ""
     if WRITES_PLAN.search(command):
         return "a plan being written"
-    # It says how strict the guards are, so it isn't written before they run; a call that only reads it counts too.
-    if OVERRIDES.search(command) or (event.kind == WRITE and OVERRIDES.search(str(event.written_path or ""))):
+    # It says how strict the guards are, so it isn't written before they run.
+    if (OVERRIDES.search(command) and not only_reads(ctx, command)) or (
+            event.kind == WRITE and OVERRIDES.search(str(event.written_path or ""))):
         return "the overrides file's name"
     return None
 
@@ -130,7 +201,7 @@ def why(ctx):
         return "the environment"
     if profile_snapshot.disk_path(ctx.cwd):
         return "the overrides file"
-    return asked_by(ctx.event) or ("the user's choice" if choice(ctx) == "on" else None)
+    return asked_by(ctx) or ("the user's choice" if choice(ctx) == "on" else None)
 
 
 def mark(ctx):
@@ -154,6 +225,21 @@ def came_back(ctx, kept):
         return True
     ctx.state["quiet"][kept] = [*calls, call][-CALLS_KEPT:]
     return False
+
+
+def tell(ctx, starting):
+    """(what Claude is told, the line for the user) when the guards start, whatever started them, and at each later
+    start of the chat; (None, None) otherwise. Where nobody would pass the line on (a subagent's call, a stage whose
+    answer the host doesn't show), it waits for the next message or batch of calls."""
+    again = ctx.stage == "session-start" and ctx.event.source != "compact"
+    if not (starting or again):
+        return None, None
+    ctx.state["notices"] = [n for n in ctx.state["notices"] if ON not in n]   # one that still waited is said now
+    note = ("Dovestar: show the user this line, exactly as written, at the very top of your next reply, once:\n" + ON)
+    if ctx.agent_id or ctx.stage in UNSEEN:
+        ctx.state["notices"].append(note)
+        return None, None
+    return note, ON
 
 
 def withdraw(ctx):

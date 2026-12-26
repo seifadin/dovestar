@@ -22,6 +22,7 @@ const choices = (w) => JSON.parse(readFileSync(join(w.data, 'choices.json'), 'ut
 const other = (w, session = 's2') => ({ ...w, session });
 const QUESTION = '🔴 Turn on Dovestar\'s guards here? They hold edits until you approve a plan, and leave pushes to you. (y/N)';
 const OFF = '⚠️ Dovestar\'s guards are off: edits & pushes unapproved. To turn on, say "guards on".';
+const ON = '🛡️ Dovestar\'s guards are on: edits wait for your yes to a plan, pushes are left to you.';
 const isQuiet = (r, what) => { assert.equal(r.status, 0, `${what}: ${r.all}`); assert.equal(r.all, '', what); };
 const isOn = (w, what) => { const r = write(w); assert.equal(r.status, 2, what); assert.match(r.err, /ready_gate/, what); };
 
@@ -275,6 +276,98 @@ test('what only looks like the overrides folder starts nothing', () => {
     assert.equal(shell(w, command).status, 0, command);
     assert.ok(write(w).err.startsWith(QUESTION), command);
   }
+});
+
+test('a command that only reads or looks for the overrides folder starts nothing, and the first edit still asks', () => {
+  for (const command of [
+    'ls -la .dovestar', 'cat .dovestar/profile.md 2>/dev/null || echo none', 'ls -la; test -f .dovestar/profile.md && echo yes || echo no',
+    '[ -f ".dovestar/profile.md" ] && cat .dovestar/profile.md 2>&1', 'if [ -f .dovestar/profile.md ]; then echo yes; else echo no; fi',
+    'find "$HOME" -maxdepth 3 -name .dovestar 2>/dev/null', 'for f in .dovestar/profile.md CLAUDE.md; do [ -f "$f" ] && head -5 "$f"; done',
+    'cd src && git status --short && git log -1 -- .dovestar', "sed -n '1,20p' .dovestar/profile.md", 'ls ~/.dovestar | wc -l', 'cat .dovestar/profile.md | grep ready &>/dev/null', 'ls "${HOME}/.dovestar" >/dev/null 2>&1; cat ملف',
+  ]) {
+    const w = quiet();
+    isQuiet(shell(w, command), command);
+    assert.ok(write(w).err.startsWith(QUESTION), command);
+  }
+});
+
+test('a command that names the overrides folder and may write starts the guards, whatever it reads beside', () => {
+  for (const command of [
+    'cat x | tee .dovestar/profile.md', 'cat $(cp a .dovestar/profile.md)', 'echo `cp a .dovestar/p`', 'cat <(cp a .dovestar/p)', 'cat x >| .dovestar/p', 'ls &> .dovestar/p', 'ls >& .dovestar/p', 'cat <<X > .dovestar/p\nx\nX',
+    'cd .dovestar', 'cd ~ && cd .dovestar', 'pushd ~/.dovestar', 'for d in ~/.dovestar; do cd "$d"; done', 'ls .dovestar; cd .dove*', 'cd "$(ls -d .dovestar)"',
+    'ls .dovestar; ./x.sh', 'ls .dovestar; ./cat x', 'cat(){ cp a .dovestar/p; }; cat', 'x(){ ls .dovestar; }; x', 'bash -c "echo x > .dovestar/p"', 'python3 -c "open(\'.dovestar/p\')"', 'eval ls .dovestar', '. .dovestar/env',
+    'git diff --output=.dovestar/p', 'for o in --output=.dovestar/p; do git diff $o; done', 'git checkout main -- .dovestar', 'PAGER=./x git log -- .dovestar', 'git -c core.pager=./x log -- .dovestar',
+    'find . -name .dovestar -delete', 'find .dovestar -exec rm {} +', 'find . -fprint .dovestar/p', 'for a in -delete; do find .dovestar $a; done', "sed -i 's/a/b/' .dovestar/p", "sed -n 'w .dovestar/p' x", "sed -n p -i .dovestar/p", 'cat x | less -o .dovestar/p',
+    'X=1 cat .dovestar/p', 'env cat .dovestar/p', 'time -o .dovestar/p cat x', 'ls .dovestar | xargs rm', 'for PATH in .dovestar; do cat x; done', 'ls .dovestar; read x', 'cat ".dovestar/p', 'rm -r .dovestar',
+    'find .dovestar {-delete,}', 'git diff --no-index {--output=.dovestar/p,a} b', 'sed -n p {-i.bak,a,.dovestar/p}', 'printf -v HOME %s "$PWD/.dovestar"; cd', ': ${OLDPWD:=$PWD/.dovestar}; cd -',
+    "test -v 'a[$(cp a .dovestar/p)]'", "for p in '$(cp a .dovestar/p)'; do echo ${p@P}; done", 'echo ${x:- #}; cp a .dovestar/p', 'cat <<E"OF"\nEOF\ncp a .dovestar/p\nE', '((true<<x))\ncp a .dovestar/p\nx',
+    'echo `echo \\`cp a .dovestar/p\\``', "find .dovestar $'-delete\\0x'", 'echo time [[ a > .dovestar/p ]]', `echo $(echo x > .dovestar/p) ${'$(:) '.repeat(130)}`, 'git apply --stat --app .dovestar/p', "git ls-remote --u='cp a .dovestar/p;' .",
+    `echo ${'if [[ a '.repeat(1000)}; cp a .dovestar/p`, 'echo x 12>.dovestar/p', 'echo x >/dev/null/../.dovestar/p', 'echo x 2>&1.dovestar/p', 'ls .dovestar # x', 'for path in .dovestar; do ls; done', 'ls .dovestar\u000bx', 'sed -n "$HOME/w .dovestar/p" a', 'find .dovestar $HOME:s,/root,-delete,', 'file -C -m .dovestar/p', 'mkdir .dovestar', 'ln -s a .dovestar',
+  ]) {
+    const w = quiet();
+    shell(w, command);
+    assert.ok(existsSync(join(w.data, 'state', 's1.json')), `${command}: still quiet`);
+    assert.equal(state(w).guards, 'the overrides file\'s name', command);
+  }
+});
+
+test('PowerShell: a line that only reads the overrides folder starts nothing, any other does', () => {
+  const go = (w, command) => run(w, 'shell', { tool_name: 'PowerShell', tool_use_id: 'p', tool_input: { command } });
+  for (const command of ['Get-Content .dovestar/profile.md', 'Test-Path -Path ".\\.dovestar"', 'dir .dovestar']) {
+    const w = quiet();
+    isQuiet(go(w, command), command);
+  }
+  for (const command of ['Set-Content .dovestar/p x', 'cat a > .dovestar/p', 'dir .dovestar; ni .dovestar/p', 'cat (ni .dovestar/p)', 'cat .dovestar/a | sc b', 'cd .dovestar']) {
+    const w = quiet();
+    go(w, command);
+    assert.equal(state(w).guards, 'the overrides file\'s name', command);
+  }
+});
+
+test('one line says that the guards are on, once when they start, whatever started them, and at each later start', () => {
+  const starts = {
+    'his yes': (w) => { write(w); return say(w, 'y'); },
+    'his word': (w) => say(w, 'guards on'),
+    'a skill typed': (w) => say(w, '/dovestar:plan x'),
+    'a skill called': (w) => skill(w, 'dovestar:plan'),
+    'a call that may write there': (w) => shell(w, 'cd .dovestar'),
+    'the variable': (w) => { w.vars.DOVESTAR_GUARDS = 'always'; return start(w); },
+    'an overrides file': (w) => { diskProfile(w.project); return start(w); },
+    'a plan, seen after a call': (w) => { seed(w, 'plans', 's1.json', plan()); return run(w, 'after-check', { tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: { stdout: '' } }); },
+  };
+  for (const [name, go] of Object.entries(starts)) {
+    const w = quiet();
+    const shown = JSON.parse(go(w).out);
+    assert.equal(shown.systemMessage, ON, name);
+    assert.ok(shown.hookSpecificOutput.additionalContext.includes(`very top of your next reply, once:\n${ON}`), name);
+    assert.equal(shown.hookSpecificOutput.additionalContext.split(ON).length, 2, name);
+    for (const later of [say(w, 'thanks'), shell(w, 'ls'), start(w, 'compact')]) assert.equal(later.all.includes(ON), false, `${name}: once`);
+    for (const source of ['startup', 'resume', 'clear', 'fork']) assert.equal(JSON.parse(start(w, source).out).systemMessage, ON, `${name}: ${source}`);
+  }
+  const stopped = quiet();
+  diskProfile(stopped.project);
+  const r = write(stopped);
+  assert.equal(r.status, 2);
+  assert.ok(r.err.includes(ON), 'said with the refusal too');
+});
+
+test('the line waits for the next message where nobody would pass it on: a subagent\'s call, a stage nobody sees', () => {
+  for (const go of [(w) => shell(w, 'cd .dovestar', { agent_id: 'sub', agent_type: 'general-purpose' }), (w) => { seed(w, 'plans', 's1.json', plan()); return run(w, 'compaction', { trigger: 'auto' }); }]) {
+    const w = quiet();
+    assert.equal(go(w).all.includes(ON), false);
+    assert.equal(run(w, 'tool-batch', { tool_calls: [], agent_id: 'sub', agent_type: 'general-purpose' }).all.includes(ON), false, 'not to a subagent');
+    assert.ok(say(w, 'and now?').out.includes(ON));
+    assert.equal(say(w, 'and now?').out.includes(ON), false, 'once');
+    const again = quiet();
+    go(again);
+    assert.ok(start(again, 'resume').out.includes(ON));
+    assert.equal(say(again, 'and now?').out.includes(ON), false, 'the start said it');
+  }
+});
+
+test('a quiet chat, and one where he said no, never say that the guards are on', () => {
+  const w = quiet();
+  for (const r of [start(w), say(w, 'hello'), shell(w, 'ls .dovestar'), write(w), say(w, 'no'), start(other(w))]) assert.equal(r.all.includes(ON), false);
 });
 
 test('a data folder nobody can write to holds no chat for good', () => {

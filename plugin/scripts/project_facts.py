@@ -35,7 +35,7 @@ import subprocess
 import sys
 
 import selection
-from hook_support import GIT
+from hook_support import GIT, single_repository
 from selection.readings import dependencies_of
 
 NEVER_READ = {"node_modules", ".git", "__pycache__"}   # skipped even when tracked
@@ -50,21 +50,27 @@ ADR_FOLDER = re.compile(r"^(?:docs?/)?(?:adr|adrs|decisions)/[^/]+\.md$", re.IGN
 
 def git_hooks_installed(project):
     """Why the project's git hooks don't run (not a repository, a missing core.hooksPath, only samples), or None.
-    The one source for session_start's hooks_wired and the settings layers."""
+    A folder that is in no repository stands for the only clone right below it, as it does for the other checks
+    (single_repository). The one source for session_start's hooks_wired and the settings layers."""
     def git(*args):
         return subprocess.run([*GIT, "-C", project, *args], capture_output=True, text=True, timeout=5, check=False)
+    where = ""
     if git("rev-parse", "--git-dir").returncode != 0:
-        return "the project folder is not a git repository"
+        inner = single_repository(project)
+        if inner in (None, project):
+            return "the project folder is not a git repository"
+        project, where = inner, f"in {os.path.basename(inner)}, "
     configured = git("config", "core.hooksPath").stdout.strip()
-    if configured:
-        folder = configured if os.path.isabs(configured) else os.path.join(project, configured)
-        return None if os.path.isdir(folder) else f"core.hooksPath points to {configured}, which does not exist"
+    if configured:   # git reads a relative one from the repository's top folder
+        top = git("rev-parse", "--show-toplevel").stdout.strip() or project
+        folder = os.path.join(top, os.path.expanduser(configured))
+        return None if os.path.isdir(folder) else f"{where}core.hooksPath points to {configured}, which does not exist"
     folder = git("rev-parse", "--git-path", "hooks").stdout.strip()
     folder = folder if os.path.isabs(folder) else os.path.join(project, folder)
     names = os.listdir(folder) if os.path.isdir(folder) else []
     if any(os.access(os.path.join(folder, n), os.X_OK) and not n.endswith(".sample") for n in names):
         return None
-    return "no git hook is installed (core.hooksPath is unset and .git/hooks holds only samples)"
+    return f"{where}no git hook is installed (core.hooksPath is unset and .git/hooks holds only samples)"
 
 
 def project_files(root):

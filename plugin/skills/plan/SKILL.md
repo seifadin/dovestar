@@ -41,7 +41,11 @@ Split developers only along independent groups of files: each file has exactly o
 
 ## 4. Present the plan
 
-Open with the chat's mode (ladder, Modes of a chat). Then present the plan, answering 6W1H (card 0016), in this order:
+Open with the chat's mode (ladder, Modes of a chat).
+
+**At XS,** show the plan short, in a few lines with no numbered list: what changes and in which file, how it is checked, each assumption left unchecked as a risk and each open question where there are any (also written to the open-points list), any work approved ahead in full (item 12 below), and that this session does it and the user reviews it; then ask for his yes. The other details stay in the plan file: say that he can ask for them. Where there is no plan file (guidance only, with no scripts), show them too (decision 0055).
+
+**From S up,** present the plan, answering 6W1H (card 0016), in this order:
 
 1. **Scope:** what changes and what doesn't.
 2. **Files** by owner.
@@ -63,8 +67,8 @@ Record it, then present it:
 1. The plan file's path is on the Dovestar reminder (`Dovestar plan file: <path>`).
 2. Write the plan as JSON (the files and owners, each part this session builds with the owner `main`, the name the gates know it by, risk levels, reuse map, `housekeeping` (the review's findings, `[]` when it found none: card 0020), `assumptions` (each with `assumed`, `where`, and `checked` or `risk`; `[]` when there is none: card 0022), team (every role the ladder calls for at the size, each row a role, its level, and an `effort` only where it isn't the role's own; the write is refused without one), `map` (at L with no explorer: how this session came to hold the map), estimate with `turns` as the ladder's Fit defines them, and the ladder's `scores`: files, lines, surfaces, visible, unknowns) in the session's scratchpad or `/tmp`, never in the plugin's data folder (the guards protect it), with `mainModel`, the model ID this session runs on, for the user to see (`model_fits_work` reads the real one from the host and compares it with the level the plan calls for, ladder, Model levels), and run `plan_file.py write --file <plan file> --from <plan JSON>` first: a write resets the plan to `planned`, so it comes before the snapshot.
 3. Then take the snapshot of the settings and the plan's range: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_file.py" snapshot --file <plan file> --project <the project's folder>`.
-4. Run `plan_file.py score --file <plan file>` and show its result in the Estimate (ladder, Allowance).
+4. Run `plan_file.py score --file <plan file>` and show its result in the Estimate (ladder, Allowance), at XS only when it says that the estimate goes over.
 
-Then stop. Start nothing until the user confirms the plan, including the team. Confirmation is the user's own, as the ladder's Limits that always hold say, recorded by the hook (an answer that is more than a plain yes: ladder, The yes-reader); never record it yourself, and a background agent's notification never confirms. When he asks for work to follow this plan, list it in the plan's `then` (ladder, Limits that always hold) and present it as item 11. When the next plan is written under that approval, in a chat with guards on (ladder, Modes of a chat), give it that `name` and its `questions` list (empty when it asks nothing), present it, and begin: the first write or agent start confirms it and says so, or names the criterion that fails, and then stop for his yes. If the answers change the scope or size, write and present the revised plan and stop again.
+Then stop. Start nothing until the user confirms the plan, including the team. Confirmation is the user's own, as the ladder's Limits that always hold say, recorded by the hook (an answer that is more than a plain yes: ladder, The yes-reader); never record it yourself, and a background agent's notification never confirms. When he asks for work to follow this plan, list it in the plan's `then` (ladder, Limits that always hold) and present it as Approved ahead. When the next plan is written under that approval, in a chat with guards on (ladder, Modes of a chat), give it that `name` and its `questions` list (empty when it asks nothing), present it, and begin: the first write or agent start confirms it and says so, or names the criterion that fails, and then stop for his yes. If the answers change the scope or size, write and present the revised plan and stop again.
 
 After confirmation, continue with the `run` skill.

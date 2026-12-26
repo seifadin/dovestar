@@ -202,7 +202,7 @@ test('git itself refuses a push in the session, whatever starts it, and still fe
   const third = join(w.data, 'env3.sh');
   start({ CLAUDE_ENV_FILE: third, DOVESTAR_ALLOW_PUSH: '1' });
   assert.ok(!existsSync(third));
-  assert.doesNotMatch(start({ CLAUDE_ENV_FILE: '' }).all, /pushes/);
+  assert.doesNotMatch(start({ CLAUDE_ENV_FILE: '' }).all, /pushes are off/);
   assert.match(start({ CLAUDE_ENV_FILE: join(w.data, 'no', 'such') }).all, /could not be turned off/);
 });
 
@@ -374,7 +374,7 @@ const recordWorld = (lines, { id = 'p9', at = 100 } = {}) => {
   const transcript = join(w.data, 'chat.jsonl');
   if (lines) writeFileSync(transcript, `${lines.join('\n')}\n`);
   seed(w, 'plans', 's1.json', plan({ state: 'confirmed', confirmedBy: { promptId: id } }));
-  seed(w, 'state', 's1.json', { confirmedAt: at });
+  seed(w, 'state', 's1.json', { guards: 'a plan', confirmedAt: at });   // a chat whose guards were on already
   const go = (env = {}) => batch(w, [{}], { transcript_path: transcript, ...env });
   // a yes is doubted at the second look
   return { w, go: (env) => { const r = go(env); return r.status === 0 && r.out === '' && !planOf(w).confirmedBy?.seen ? go(env) : r; }, once: go };

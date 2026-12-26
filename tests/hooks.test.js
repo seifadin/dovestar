@@ -26,7 +26,11 @@ function gate(e, input, { shim = false, env: vars = {} } = {}) {
   const r = run(e, 'delivery', {}, { shell: shim, env: vars, raw: typeof input === 'string' ? input : JSON.stringify(input) });
   return { status: r.status, stderr: r.all, stdout: r.out };
 }
-const remind = (e, input, raw) => run(e, 'prompt', input, { raw });
+// What Claude is told: the first message of a chat also brings a line for the user, so its answer is JSON.
+const remind = (e, input, raw) => {
+  const r = run(e, 'prompt', input, { raw });
+  return r.out.startsWith('{') ? { ...r, out: JSON.parse(r.out).hookSpecificOutput.additionalContext } : r;
+};
 const answer = (e, prompt) => remind(e, { session_id: 's1', prompt });
 const call = (tool, extra = {}) => ({ session_id: 's1', tool_name: tool, tool_input: {}, cwd: '/nowhere', ...extra });
 

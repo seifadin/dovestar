@@ -58,3 +58,6 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0050 | [Known vulnerabilities are looked up before hand-over](0050-known-vulnerabilities-before-hand-over.md) | plugin | 2026-12-25 | Accepted |
 | 0051 | [The guards start when asked](0051-the-guards-start-when-asked.md) | plugin | 2026-12-25 | Accepted |
 | 0052 | [Every card comes with the plugin](0052-every-card-comes-with-the-plugin.md) | practices | 2026-12-25 | Accepted |
+| 0053 | [Reading the overrides folder starts no guards](0053-reading-starts-no-guards.md) | plugin | 2026-12-25 | Accepted |
+| 0054 | [A line says when the guards are on](0054-a-line-says-when-the-guards-are-on.md) | plugin | 2026-12-25 | Accepted |
+| 0055 | [A tiny plan is shown short](0055-a-tiny-plan-is-shown-short.md) | plugin | 2026-12-25 | Accepted |

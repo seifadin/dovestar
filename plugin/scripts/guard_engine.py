@@ -347,6 +347,9 @@ def on(ctx, entry, warnings, notes):
         warnings.append(f"whether Dovestar was asked for in this chat can't be told ({failure}), so its guards run.")
         reason = "a failure to tell"
     ctx.state["guards"] = reason
+    if reason and not entry.get("unlisted"):
+        note, ctx.cache["shown"] = awake.tell(ctx, not before)
+        warnings += [note] if note else []   # said even when this very call is then stopped
     if reason and not before:
         awake.withdraw(ctx)
         awake.mark(ctx)
@@ -407,7 +410,8 @@ def execute(entry, event, warnings):
                 if not saved and denial == awake.QUESTION:   # no answer could be kept: it would be asked for ever
                     denial = None
             return denial, notes, warnings, shown
-        if stage in ("prompt", "tool-batch"):   # what a stage nobody sees the answer of had to say
+        # What a stage nobody sees the answer of had to say: to the main session alone, which speaks to him.
+        if stage in ("prompt", "tool-batch") and not event.agent_id:
             warnings += state["notices"]
             state["notices"] = []
         if isinstance(event.transcript, str) and event.transcript and not event.agent_id:   # the chat's, not an agent's
@@ -432,7 +436,7 @@ def execute(entry, event, warnings):
                             "call tries again.")
         if ctx.plan_dirty and (saved or not used):
             save_quietly(lambda: plan_file.save(plan_path, ctx.plan), "plan file", warnings)
-    return denial, notes, warnings, None
+    return denial, notes, warnings, ctx.cache.get("shown")
 
 
 def emit(entry, denial, notes, warnings, shown=None):
