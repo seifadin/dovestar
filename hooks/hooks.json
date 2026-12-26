@@ -1,0 +1,91 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${extensionPath}/plugin/scripts/guard.sh\" session-start gemini-cli",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${extensionPath}/plugin/scripts/guard.sh\" prompt gemini-cli",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "write_file|replace",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${extensionPath}/plugin/scripts/guard.sh\" write gemini-cli",
+            "timeout": 10000
+          }
+        ]
+      },
+      {
+        "matcher": "invoke_agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${extensionPath}/plugin/scripts/guard.sh\" agent-start gemini-cli",
+            "timeout": 10000
+          }
+        ]
+      },
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${extensionPath}/plugin/scripts/guard.sh\" shell gemini-cli",
+            "timeout": 10000
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${extensionPath}/plugin/scripts/guard.sh\" delivery gemini-cli",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "run_shell_command|invoke_agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${extensionPath}/plugin/scripts/guard.sh\" after-check gemini-cli",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "PreCompress": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${extensionPath}/plugin/scripts/guard.sh\" compaction gemini-cli",
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

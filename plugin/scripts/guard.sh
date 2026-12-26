@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Dovestar guard (every stage): guard.sh <stage> runs guard_engine.py for that stage; stages.json lists them.
+# Dovestar guard (every stage): guard.sh <stage> [host] runs guard_engine.py for that stage; stages.json lists them.
+# The host is named by its own wiring (decision 0059); with none it is Claude Code, or Copilot where its hooks' own
+# variable says so (a wiring it took from Claude Code's).
 # A guard that fails to run or runs longer than GUARD_SECONDS (defaults.json: stageSeconds) stops the call only at a fail-closed stage
 # (the shell stage, closed too when stages.json can't be read: hooks.json also sets onFailure "block", for
 # Claude Code 2.1.295 and later). Elsewhere it lets the call through and says so. All of that only where Dovestar was
@@ -8,6 +10,8 @@
 # without grep as well, every command is blocked), and the prompt stage prints the short reminder.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 stage=${1:-}
+export DOVESTAR_HOST=${2:-${COPILOT_PLUGIN_ROOT:+copilot}}
+DOVESTAR_HOST=${DOVESTAR_HOST:-claude-code}
 # The stage's time is defaults.json's stageSeconds (inside the hook's 10 s; the tests set DOVESTAR_GUARD_SECONDS
 # shorter), read with bash alone (one key per line); 9 only when the file or the key can't be read.
 GUARD_SECONDS=''

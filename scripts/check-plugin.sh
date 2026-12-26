@@ -27,7 +27,9 @@ else
     exit 0
   fi
   OUT=""; STATUS=0
-  for TARGET in plugin .; do
+  # The marketplace by its file: given the folder, the validator also reads hooks/hooks.json, which is Gemini CLI's
+  # wiring (decision 0059), as if it were Claude Code's. The plugin's source is ./plugin, so Claude Code never loads it.
+  for TARGET in plugin .claude-plugin/marketplace.json; do
     PART=$(claude plugin validate "${TARGET}" 2>&1) || STATUS=1
     OUT+="${PART}"$'\n'
   done

@@ -208,11 +208,11 @@ test('no model is named in the plugin\'s Markdown or agent headers: levels only 
   const files = [];
   const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith('.md')) files.push(p); } };
   walk(PLUGIN);
-  const names = /\b(?:haiku|sonnet|opus|fable|mythos|gemini|gpt-\d)\b/i;
+  const names = /\b(?:haiku|sonnet|opus|fable|mythos|gemini(?! CLI\b| chats?\b| extensions\b)|gpt-\d)\b/i;   // Gemini CLI, its command and Gemini chats are products
   for (const f of files.filter((p) => !p.includes(`${join('references', 'practices')}`))) {
     assert.doesNotMatch(readFileSync(f, 'utf8'), names, f);
   }
-  assert.match('model: opus', names, 'the pattern catches a named model');
+  for (const named of ['model: opus', 'Gemini 3 Pro', 'gemini-3-pro']) assert.match(named, names, 'the pattern catches a named model');
 });
 
 // ----- Settings bundle -----

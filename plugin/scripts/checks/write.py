@@ -5,7 +5,6 @@ import re
 import approval
 import conditions
 import plan_file
-from hook_support import base_role
 
 from checks import check
 
@@ -63,8 +62,14 @@ def writer(ctx):
     """Who is writing: the linked agent's owner, "main" for the main session, None for an agent not linked."""
     if not ctx.agent_id:
         return "main"
-    me = agent_owner(ctx)
+    me = ctx.agent_link()
     return me.get("owner") if me else None
+
+
+def grows(ctx, grown):
+    """The plan joins this file when the call goes through."""
+    ctx.cache["grown"] = grown
+    ctx.after_allow.append(lambda: grow(ctx, grown))
 
 
 def grow(ctx, grown):
@@ -89,23 +94,24 @@ def outside_plan(ctx, rel):
                            f"({', '.join(approved)}).",
                 "fix": "keep to the files approved, or write the plan again with this file for the work owner's yes"}
     owner = writer(ctx)
-    grown, size = plan_file.widened(ctx.plan, owner, rel) if owner else (None, None)
+    # From the plan as this call's earlier files left it, where it writes several.
+    grown, size = plan_file.widened(ctx.cache.get("grown") or ctx.plan, owner, rel) if owner else (None, None)
     if grown is None:
         who = owner or "an agent not linked to a part"
         return {"finding": f"{rel} is in no part of the plan, and its writer ({who}) holds no part it could join.",
                 "fix": "add the file to a part by writing the plan again, and ask the work owner to confirm it"}
     old = ctx.plan.get("size")
     if plan_file.fit(ctx.plan) is None:   # a plan written before plans carried scores: its size can't be rechecked
-        ctx.after_allow.append(lambda: grow(ctx, grown))
+        grows(ctx, grown)
         return {"note": f"Dovestar: {rel} was not in the plan; it joins {owner}'s part. The plan carries no ladder "
                         "scores (written by an older Dovestar), so its size was not checked again."}
     if size and old in plan_file.SIZES and plan_file.SIZES.index(size) <= plan_file.SIZES.index(old):
         grown["size"] = old
-        ctx.after_allow.append(lambda: grow(ctx, grown))
+        grows(ctx, grown)
         return {"note": f"Dovestar: {rel} was not in the plan; it joins {owner}'s part, and the plan stays size {old}."}
     grown["size"] = size or "L"
     if ctx.mode == "block":   # moved up only on the work owner's y; a warning alone grows nothing
-        ctx.after_allow.append(lambda: grow(ctx, grown))
+        grows(ctx, grown)
     return {"finding": f"{rel} is in no part of the plan, and adding it moves the plan from size {old} to "
                        f"{grown['size']} on the ladder.",
             "fix": (f"the work owner can answer y to add it and move the plan to size {grown['size']}, or keep to "
@@ -144,37 +150,20 @@ def secrets_in_write(ctx):
     return None
 
 
-def agent_owner(ctx):
-    """The owner and role linked to the calling agent. An agent not yet linked is linked by its first call only
-    when exactly one started-and-unlinked agent has the role the hook names for it (agent_type); with more
-    than one such agent, another role, or no agent_type, it stays unknown (None)."""
-    me = ctx.state.get("agents", {}).get(ctx.agent_id)
-    if me is not None:
-        return me
-    kind = base_role(ctx.event.agent_role)
-    same = [(key, found) for key, found in ctx.state.get("pendingAgents", {}).items()
-            if kind and found.get("role") == kind]
-    if len(same) != 1:
-        return None
-    key, me = same[0]
-    ctx.state["agents"][ctx.agent_id] = me
-    del ctx.state["pendingAgents"][key]
-    return me
-
-
 @check()
 def one_owner_per_file(ctx):
     rel = ctx.plan_path(ctx.written_path()) if ctx.agent_id else None
     owners = plan_file.owner_for_path(ctx.plan, rel) if rel else set()
     if not owners:
         return None
-    me = agent_owner(ctx)
-    if me is None:
+    me = ctx.agent_link()
+    if me is None or not me.get("owner"):   # no owner: a host that doesn't name agents keeps the role alone
         if not ctx.first_use(f"owner of {ctx.agent_id}", False):
             return None
         return ctx.warn_only("this agent's owner is unknown (no brief with an Owner line was linked to it), so "
                              "one owner per file can't be checked for it.",
-                             "start each developer with an Owner line in its brief")
+                             "start each developer with an Owner line in its brief" if ctx.event.names_agents else
+                             "start one developer at a time, with an Owner line in its brief")
     if me.get("owner") in owners:
         return None
     return {"finding": f"{rel} belongs to {', '.join(sorted(owners))}, and {me.get('owner')} is writing it.",

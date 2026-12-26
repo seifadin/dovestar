@@ -1,0 +1,16 @@
+{
+  "name": "dovestar",
+  "version": "0.11.0",
+  "description": "Scalable AI agent team orchestration, guards, standards-based practices, vulnerability checks",
+  "author": {
+    "name": "Seif"
+  },
+  "keywords": [
+    "agents",
+    "team",
+    "orchestration",
+    "review",
+    "audit"
+  ],
+  "hooks": "hooks/copilot.json"
+}

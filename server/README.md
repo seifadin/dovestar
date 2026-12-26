@@ -16,6 +16,15 @@ The plugin brings it ([decision 0035](../docs/adr/0035-the-server-comes-with-the
 
 Without the plugin, add a custom connector with the address `https://mcp.dovestar.workers.dev/mcp`.
 
+### In a ChatGPT or Gemini chat
+
+A trial: neither has been tried with this server yet, and a call may fail (What it may use, below). The address is the same, and there is no sign-in.
+
+- **ChatGPT**, on the web, with a paid plan: open Plugins, choose **+**, then **Add custom MCP server**, and enter the address with no authentication. OpenAI's own pages disagree on whether Plus is included, and Free isn't.
+- **Gemini**, on the web, with a personal account in the United States, in English and with Keep Activity on: open Settings, Connected Apps, **Add a custom app**, and enter the address.
+
+Then ask, for example, "Size this work with Dovestar: …". It only advises there: no hook runs, so nothing is held or stopped. If the chat is also connected to GitHub, give that connection read access only, since Dovestar can't stop what it writes.
+
 ## Deploy it (the maintainer)
 
 From this folder, on Node 22 or later:

@@ -40,7 +40,7 @@ def watched_hash():
     """One digest of the files the guards are wired and fed by (hooks.json, stages.json, the secret patterns,
     defaults.json); a missing file counts as its own value."""
     digest = hashlib.sha256()
-    for path in (os.path.join(plugin_root(), "hooks", "hooks.json"),
+    for path in (os.path.join(plugin_root(), *hosts.current().WIRING),
                  *(os.path.join(HERE, name) for name in ("stages.json", "secret-patterns.txt", "defaults.json"))):
         try:
             with open(path, "rb") as f:
@@ -72,9 +72,10 @@ def integrity_problems():
     listed = {g["check"] for g in (read_json(guards_path(), {}) or {}).get("guards", [])}
     found += [f"guard {c} has no function" for c in sorted(listed - set(registry))]
     found += [f"function {c} has no guard in guards.json" for c in sorted(set(registry) - listed)] if listed else []
-    hooks = json.dumps(read_json(os.path.join(plugin_root(), "hooks", "hooks.json"), {}))
-    found += [f"stage {s['name']} is not wired in hooks.json" for s in stages
-              if f"guard.sh\\\" {s['name']}\"" not in hooks]
+    host = hosts.current()
+    hooks = json.dumps(read_json(os.path.join(plugin_root(), *host.WIRING), {}))
+    found += [f"stage {s['name']} is not wired in {host.WIRING[-1]}" for s in stages if s["name"] not in host.ABSENT
+              and not re.search(rf"guard\.sh\\\" {re.escape(s['name'])}[ \"]", hooks)]
     found += defaults_problems()
     try:
         with open(os.path.join(HERE, "secret-patterns.txt"), encoding="utf-8") as f:
@@ -311,11 +312,11 @@ def session_settings(ctx):
     loose = [f"{path}: {phrase}" for path, found in says.items() for phrase in found["loosens"]
              if not phrase.startswith(CHOSEN)]
     state = host.sandbox(ctx.project_dir)
-    lacks = sandbox.missing(state) if state["on"] else []
+    lacks = sandbox.missing(state) if state and state["on"] else []
     if loose or lacks:
         return {"finding": "the host's settings get in the guards' way: " + "; ".join(loose + lacks) + ".",
                 "fix": "correct the setting" if loose else "run the setup skill, which shows the lines to add"}
-    if not state["on"] and list_is_new(ctx, ["off"], "sandbox", "notes.json"):
+    if state and not state["on"] and list_is_new(ctx, ["off"], "sandbox", "notes.json"):
         return {"note": "Dovestar: Claude Code's sandbox is off, so what a program writes or reaches is not limited; "
                         "the setup skill shows how to turn it on, and does so only at the user's yes."}
     return None

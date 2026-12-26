@@ -61,6 +61,7 @@ DEFAULT = {
     "vulnerabilities": {},   # the last check: {key: its lock files, serious: what the change adds, at, accepted}
     "agents": {},
     "pendingAgents": {},
+    "endedUnknown": {},   # {agent: its role or None}: those that ended while several starts waited (settle_ended)
     "fieldsSeen": {},
     "lastEditAt": None,
     "reviewedAt": None,
@@ -159,6 +160,18 @@ def record_time(state, stage, milliseconds):
     t["runs"] += 1
     t["totalMs"] += milliseconds
     t["maxMs"] = max(t["maxMs"], milliseconds)
+
+
+def settle_ended(state):
+    """Drop the starts that wait for their agent once as many agents as wait have ended with no link: all of them are
+    over, so the next one started is the only one again. Where the host tells an agent's role, each role by itself."""
+    ended = state["endedUnknown"]
+    for role in set(ended.values()):
+        waiting = [k for k, a in state["pendingAgents"].items() if role in (None, a.get("role"))]
+        over = [k for k, r in ended.items() if r == role]
+        if len(over) >= len(waiting):
+            state["pendingAgents"] = {k: a for k, a in state["pendingAgents"].items() if k not in waiting}
+            state["endedUnknown"] = {k: r for k, r in state["endedUnknown"].items() if k not in over}
 
 
 def note_finished(state, role, defaults):

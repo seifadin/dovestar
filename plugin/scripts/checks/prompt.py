@@ -4,6 +4,7 @@ import re
 
 import approval
 import guard_state
+import hosts
 import plan_file
 import reading
 from guard_context import words_in
@@ -118,7 +119,7 @@ def record_confirmation(ctx):
     pending = ctx.state.get("pending")
     asked_ready = not pending or pending.get("check") in ctx.defaults.get("readyChecks", [])
     if not (((is_yes(ctx) or is_go_ahead(ctx)) and asked_ready) or is_worded(ctx)):
-        if asked_ready:   # his answer to another guard's question is none to the plan
+        if asked_ready and hosts.current().LOADS_AGENTS:   # his answer to another guard's question is none to the plan
             ctx.state["lastWords"] = {**reading.kept(own_words(ctx).strip(), ctx.event.prompt_id),
                                       "plan": reading.plan_digest(plan)}
         return None
@@ -135,15 +136,17 @@ def record_confirmation(ctx):
 
 
 def same_call(pending, earlier, spent):
-    """The yeses already given for the call a question stops, by another guard: they stay open beside the new one, or
-    that guard would ask again, and the two would use up each other's yes without end. A yes still open counts when it
-    was for the same call, or the same tool and target; one already used, only when this very call used it (its other
-    stage). Each is kept for that one call: a yes that covers a whole hand-over is not made longer."""
+    """The yeses already given for the call a question stops, by another guard or for another of its files: they stay
+    open beside the new one, or that guard would ask again, and the two would use up each other's yes without end. A yes
+    still open counts when it was for the same call, or the same tool and target; one already used, only when this very
+    call used it (its other stage). Each is kept for that one call: a yes that covers a whole hand-over is not
+    made longer."""
     def place(entry):
         return str(entry.get("key")).partition("|")[2]
     kept = [p for p in earlier if place(p) == place(pending) or (p.get("what") and p["what"] == pending.get("what"))]
     kept += [p for p in spent if pending.get("call") and p.get("call") == pending["call"]]
-    once = {(str(p.get("check")), str(p.get("key"))): p for p in kept if p.get("check") != pending.get("check")}
+    once = {(str(p.get("check")), str(p.get("key"))): p for p in kept   # one call may ask for each file it writes
+            if (p.get("check"), p.get("key")) != (pending.get("check"), pending.get("key"))}
     return [{k: v for k, v in p.items() if k not in ("tool", "call")} for p in once.values()]
 
 

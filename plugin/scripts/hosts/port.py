@@ -30,6 +30,18 @@ An adapter is a module with these names:
   sends_nothing(tool, given) whether a tool is known to hand nothing over
   keeps_record(tool, given)  whether a call only keeps a record beside the work, so it hands nothing over
   writes_handoff(tool, given)  whether a call writes the handoff another chat continues from
+  concerns(entry, event)     whether a stage has anything to judge in this event
+  NAME                       the host's name, for a message
+  WIRING                     the steps from the plugin's folder to the file that wires its hooks
+  ABSENT                     the stages it has no hook for
+  UNHEARD                    the events (as stages.json names them) whose notes never reach the model: they are kept
+                             for the work owner's next message
+  CARRIES                    whether what the hook of his message says has to be added by a second one: then also
+                             carry(event, said), which keeps that answer, and carried(event, data), the
+                             second one's answer
+  KNOWS_LEVELS               whether the levels' models are this host's, so that a model can be judged by them
+  LOADS_AGENTS               whether the plugin's agents run there, the one that judges a yes in other words included
+  START_NOTE                 what the session is told when the guards start, {root} being the plugin's folder, or None
   process()                  what tells the host process that runs this hook from any other, or None
 
 An Event is read lazily: a field is looked up when a check asks for it, so a malformed one fails that check
@@ -66,6 +78,12 @@ class Event(abc.ABC):
     # ----- the tool call
     tool = kind = call_id = None
     raw_input = None                  # as given, for the hand-over reading
+    names_agents = True               # whether starting an agent gives its id, and an agent's calls carry it
+
+    @property
+    def writes(self):
+        """The call once for each file it writes, each an Event of its own."""
+        return (self,)
 
     @property
     @abc.abstractmethod
@@ -116,7 +134,8 @@ class Event(abc.ABC):
     @property
     @abc.abstractmethod
     def failed(self):
-        """Whether the response shows that the command failed or was interrupted."""
+        """Whether the response shows that the command failed or was interrupted; for a host that may not say how a
+        command ended, also whenever it doesn't."""
 
     @property
     @abc.abstractmethod

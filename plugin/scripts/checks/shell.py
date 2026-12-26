@@ -116,7 +116,7 @@ def reads_only(ctx):
     record. Such a role's check runs are its own exploration, counted apart from the sprint's (state roleRuns)."""
     if not ctx.agent_id:
         return None
-    name = base_role(ctx.event.agent_role or ctx.state["agents"].get(ctx.agent_id, {}).get("role"))
+    name = base_role(ctx.event.agent_role or (ctx.agent_link() or {}).get("role"))
     return name if name in ctx.defaults.get("readOnlyRoles", []) else None
 
 
@@ -483,7 +483,7 @@ def read_only_roles(ctx):
     if ctx.first_use("agent_type", given):
         note = ctx.warn_only("the hook input names no agent_type for a subagent's call, so its role is read from the "
                              "brief's link when there is one.")
-        if not given and not ctx.state["agents"].get(ctx.agent_id):
+        if not given and not ctx.agent_link():
             return note
     name = reads_only(ctx)
     why = writes(ctx) if name else None

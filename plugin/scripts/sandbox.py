@@ -46,6 +46,8 @@ def programs_missing(platform=None):
 
 def show(project):
     state = hosts.current().sandbox(project)
+    if state is None:
+        return "Dovestar can't read this tool's sandbox: its own documentation says how it is set."
     lines = [f"The sandbox is {'on' if state['on'] else 'off'}."]
     if state["on"]:
         lines += [f"Missing: {m}." for m in missing(state)] or ["Dovestar's tools are set up in it."]

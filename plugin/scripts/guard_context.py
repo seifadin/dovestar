@@ -23,7 +23,7 @@ import guard_state
 import hosts
 import plan_file
 import profile_snapshot
-from hook_support import GIT, data_folder, glob_match, read_json, single_repository
+from hook_support import GIT, base_role, data_folder, glob_match, read_json, single_repository
 from hosts.port import OTHER, SHELL, WRITE
 from shell_commands import Unreadable, changed_directory, command_word, plain_words, simple_commands
 
@@ -99,7 +99,9 @@ class Ctx:
     def profile(self):
         if "profile" not in self.cache:
             snapshot = self.plan.get("profile") if self.plan else None
-            self.cache["profile"] = snapshot or profile_snapshot.load_disk(self.cwd) or {}
+            found = snapshot or profile_snapshot.load_disk(self.cwd) or {}
+            # The levels' models are Claude's: on another host no model can be judged by them.
+            self.cache["profile"] = found if hosts.current().KNOWS_LEVELS else {**found, "models": {}}
         return self.cache["profile"]
 
     @property
@@ -130,6 +132,23 @@ class Ctx:
         with contextlib.suppress(OSError, ValueError):   # a name the system's encoding can't hold: kept as written
             folder = os.path.realpath(folder)
         return f"{folder}|{given}"
+
+    def agent_link(self):
+        """The owner and role linked to the calling agent. An agent not yet linked is linked by its first call only
+        when exactly one started-and-unlinked agent has the role the hook names for it (agent_type); with more
+        than one such agent, another role, or no agent_type, it stays unknown (None). A host that doesn't name an agent
+        when it starts may give no role either: there the only one started and unlinked is it."""
+        me = self.state.get("agents", {}).get(self.agent_id)
+        if me is not None:
+            return me
+        kind, waiting = base_role(self.event.agent_role), self.state.get("pendingAgents", {})
+        same = [key for key, found in waiting.items() if kind and found.get("role") == kind]
+        if not kind and not self.event.names_agents:
+            same = list(waiting)
+        if len(same) != 1 or not self.agent_id:
+            return None
+        self.state["agents"][self.agent_id] = waiting.pop(same[0])
+        return self.state["agents"][self.agent_id]
 
     def key(self, target=None):
         """A pass's key: the check, the tool (Edit, Write and NotebookEdit are one) and the target."""

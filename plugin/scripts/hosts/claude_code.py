@@ -67,6 +67,9 @@ EFFORT_VARIABLE = "CLAUDE_CODE_EFFORT_LEVEL"   # comes before the effort any cal
 MOST_TOKENS = 10**12   # no response comes near it; a larger number is damage, and counts as none
 EFFORT_UNSET = ("", "auto", "unset")
 PROJECT_WRITES = {"project_write", "project_delete"}
+NAME, WIRING, KNOWS_LEVELS, CARRIES, START_NOTE = "Claude Code", ("hooks", "hooks.json"), True, False, None
+LOADS_AGENTS = True
+ABSENT = UNHEARD = ()   # every stage has its hook, and every note its reader
 HANDOFF = "dovestar-handoff.md"   # the Project document the handoff skill writes
 PS_TIMEOUT = 2   # seconds `ps` may take
 
@@ -191,6 +194,10 @@ class ClaudeEvent(port.Event):
 
 def read(data):
     return ClaudeEvent(data)
+
+
+def concerns(_entry, _event):
+    return True   # its matchers choose the calls
 
 
 def judges_call(entry):

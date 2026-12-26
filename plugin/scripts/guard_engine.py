@@ -214,8 +214,17 @@ def run_stage(ctx, guards, warnings, notes):
     return None
 
 
+def keep_unheard(ctx, entry, denial, said):
+    """What a stage said that this host never shows the model, kept for the work owner's next message. Beside a denial
+    it was heard."""
+    if not denial and entry["event"] in HOST.UNHEARD:
+        ctx.state["notices"] += [n for n in dict.fromkeys(said) if n not in ctx.state["notices"]]
+
+
 def bookkeep(ctx):
-    """What the engine records when a stage lets the call through."""
+    """What the checks left to do, and what the engine records, when a stage lets the call through."""
+    for later in ctx.after_allow:
+        later()
     state = ctx.state
     if ctx.stage == "agent-start":
         role = base_role(ctx.event.started_role) or "general-purpose"
@@ -224,14 +233,17 @@ def bookkeep(ctx):
         state["agentRuns"] += 1
         state["agentStarts"][role] = state["agentStarts"].get(role, 0) + 1
         owner = OWNER.search(ctx.event.brief)
-        if ctx.event.call_id and owner:
-            state["pendingAgents"][ctx.event.call_id] = {"owner": owner.group(1), "role": role}
+        if ctx.event.call_id and (owner or not ctx.event.names_agents):   # else its role is told at its end only here
+            state["pendingAgents"][ctx.event.call_id] = {"owner": owner.group(1) if owner else None, "role": role}
+    elif ctx.stage == "prompt" and not ctx.event.names_agents:   # a start that failed waits for no agent
+        state["pendingAgents"] = {k: a for k, a in state["pendingAgents"].items() if a.get("begun")}
+        guard_state.settle_ended(state)
     elif ctx.stage == "shell" and ctx.cache.get("treeBefore"):
         state["trees"].setdefault(ctx.agent_id or MAIN, {**ctx.cache["treeBefore"], "at": now()})   # the first one
     elif ctx.stage == "write":
-        path = ctx.written_path()
-        if path and not ctx.is_free_path(path) and ctx.relpath(path) is not None:
-            state["lastEditAt"] = now()
+        for path in filter(None, (one.written_path for one in ctx.event.writes)):
+            if not ctx.is_free_path(path) and ctx.relpath(path) is not None:
+                state["lastEditAt"] = now()
 
 
 def load_plan_and_state(session, warnings):
@@ -306,6 +318,16 @@ def prefetched(entry, event, started, warnings):
     return {k: v for k, v in ctx.cache.items() if k != "profile"}
 
 
+def host_note():
+    """What a host's session has to know when the guards start: where the plugin is, since only Claude Code writes its
+    folder into the skills' texts, and how a role is given to an agent."""
+    if HOST.NAME == "Claude Code":
+        return []
+    root = os.path.dirname(HERE)
+    return [f"Dovestar: the plugin's folder is {root}; read ${{CLAUDE_PLUGIN_ROOT}} in its skills as that. "
+            + (HOST.START_NOTE or "").replace("{root}", root)]
+
+
 def start_late(ctx, warnings):
     """What the start hook does and finds, when the guards start in a chat that was quiet until now: nothing of it was
     done or said then. The guards' look at themselves is left out: it runs the host's own program, and this call has
@@ -319,6 +341,7 @@ def start_late(ctx, warnings):
     if stage != "prompt":   # the message that asked for Dovestar came before the guards ran, so it brought no reminder
         checks.load("prompt")
         found.append(sys.modules["checks.prompt"].working_reminder(ctx)["note"])
+    found += host_note()
     warnings += found   # said even when this very call is then stopped
 
 
@@ -360,9 +383,21 @@ def on(ctx, entry, warnings, notes, keep):
     return bool(reason)
 
 
+def run_writes(ctx, guards, warnings, notes):
+    """run_stage for each file the call writes, one after the other: the first denial stops the whole call."""
+    whole, denial = ctx.event, None
+    for one in whole.writes:
+        ctx.event = one
+        denial = run_stage(ctx, guards, warnings, notes)
+        if denial:
+            break
+    ctx.event = whole
+    return denial
+
+
 def quietly(ctx, guards, warnings, notes):
     """(denial or None, a line for the user or None) for one stage of a quiet chat."""
-    denial = run_stage(ctx, [g for g in guards if g["check"] in awake.ALWAYS], warnings, notes)
+    denial = run_writes(ctx, [g for g in guards if g["check"] in awake.ALWAYS], warnings, notes)
     if denial is None:
         for later in ctx.after_allow:
             later()
@@ -376,10 +411,13 @@ def quietly(ctx, guards, warnings, notes):
         return None, None if failure else shown
 
     def finds(name):
-        ctx.check_name, ctx.mode, waiting = name, "deny", list(ctx.after_allow)
-        found, failure = guarded(lambda: checks.REGISTRY[name].fn(ctx), f"guard {ctx.stage} {name}")
-        ctx.after_allow = waiting
-        return bool(failure or (found and found.get("finding")))   # what can't be judged is a moment to ask
+        ctx.check_name, ctx.mode, waiting, whole = name, "deny", list(ctx.after_allow), ctx.event
+        said = []
+        for ctx.event in whole.writes:
+            found, failure = guarded(lambda: checks.REGISTRY[name].fn(ctx), f"guard {ctx.stage} {name}")
+            said.append(bool(failure or (found and found.get("finding"))))   # what can't be judged is a moment to ask
+        ctx.after_allow, ctx.event = waiting, whole
+        return any(said)
 
     answer, _ = guarded(lambda: awake.offer(ctx, finds), "awake")
     asked, note = answer or (awake.QUESTION, None)   # what can't be told is asked
@@ -422,16 +460,16 @@ def execute(entry, event, warnings):
             state["notices"] = []
         if isinstance(event.transcript, str) and event.transcript and not event.agent_id:   # the chat's, not an agent's
             state["transcript"] = event.transcript
-        denial = run_stage(ctx, guards, warnings, notes)
+        denial = run_writes(ctx, guards, warnings, notes)
+        notes += host_note() if stage == "session-start" else []
         if denial is None:
-            for later in ctx.after_allow:
-                later()
             bookkeep(ctx)
         warnings += [ctx.cache[k] for k in ("handover_error", "audit_error") if k in ctx.cache]
         used = ctx.cache.get("approvedAheadUsed")
         if used and (denial or not ctx.cache.get("approvedAheadShown")):   # started, though this call is stopped or
             warnings.append(used)                                            # its gate gave a finding
         warnings += [f"Dovestar delivery: {n}" for n in ctx.cache.get("handover_notes", [])]
+        keep_unheard(ctx, entry, denial, notes + warnings)
         guard_state.record_time(state, stage, round((time.perf_counter() - started) * 1000))
         saved = save_quietly(lambda: guard_state.save(state_path, state), "state file", warnings)
         if used and not saved:   # the approval is spent in the state first: unsaved, nothing started
@@ -450,7 +488,23 @@ def emit(entry, denial, notes, warnings, shown=None):
     answer = HOST.reply(entry, denial, "\n".join(extra if denial else notes + extra), shown)
     sys.stderr.write(answer.err)
     sys.stdout.write(answer.out)
-    return answer.status
+    return answer
+
+
+def carry(event, answer):
+    """Where the host drops what the hook of the work owner's message says, keep it for the hook that follows."""
+    if HOST.CARRIES and not answer.status:
+        guarded(lambda: HOST.carry(event, answer.out), "guard prompt carry")
+
+
+def carried(raw):
+    """The hook that follows the work owner's message, for such a host: 0, whatever happens."""
+    def answer():
+        data = json.loads(raw)
+        return HOST.carried(HOST.read(data), data)
+    said, _ = guarded(answer, "guard carried") if HOST.CARRIES else ("", None)
+    sys.stdout.write(said or "")
+    return 0
 
 
 def main(argv):
@@ -459,6 +513,8 @@ def main(argv):
                           for n, e in checks.everything().items()}, indent=1))
         return 0
     name = argv[1] if len(argv) > 1 else ""
+    if name == "carried":
+        return carried(sys.stdin.read())
     entry = stage_entries().get(name)
     unlisted = entry is None
     if unlisted:   # stages.json can't be read, or doesn't list the stage: the checks that can't be overridden still run
@@ -482,10 +538,15 @@ def main(argv):
         if HOST.judges_call(entry):
             return 0   # no tool call to judge
         event = {}
-    denial, notes, warnings, shown = execute(entry, HOST.read(event), warnings)
+    call = HOST.read(event)
+    concerned = HOST.concerns(entry, call)
+    denial, notes, warnings, shown = execute(entry, call, warnings) if concerned else (None, [], [], None)
     if unlisted and entry["failClosed"] and not denial:   # closed by definition: the shell stage blocks
         denial = "Dovestar: stages.json does not name the shell stage, so the command was blocked."
-    return emit(entry, denial, notes, warnings, shown)
+    answer = emit(entry, denial, notes, warnings, shown)
+    if name == "prompt" and concerned:
+        carry(call, answer)
+    return answer.status
 
 
 if __name__ == "__main__":

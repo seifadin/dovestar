@@ -110,7 +110,11 @@ def record_agent_owner(ctx):
     if not ctx.event.in_background:
         guard_state.note_finished(ctx.state, role, ctx.defaults)
     agent_id = ctx.event.started_agent_id
-    if ctx.first_use("agentId", agent_id):
+    if pending and not agent_id and ctx.event.in_background and not ctx.event.names_agents:
+        # Linked by its agent's first call, or when that one stops; one not marked as begun failed to start.
+        ctx.state["pendingAgents"][ctx.event.call_id] = {**pending, "begun": True}
+        return None
+    if ctx.event.names_agents and ctx.first_use("agentId", agent_id):
         return ctx.warn_only("the Agent tool's response carries no agentId, so a subagent's own calls can't be linked "
                              "to its owner (one owner per file fails open).")
     if agent_id and pending:
