@@ -29,7 +29,7 @@ export const TABLE = [
   ['write', 'one_owner_per_file', '0016', 'block', 'Core'], ['write', 'guard_data_protected', '0018', 'block', 'Core'],
   ['agent-start', 'ready_gate_agents', '0014', 'block', 'Core'], ['agent-start', 'agent_budget', '0015', 'block', 'Core'],
   ['agent-start', 'agent_level', '0015', 'block', 'Core'], ['agent-start', 'brief_6w1h', '0016', 'block', 'Core'],
-  ['shell', 'read_only_roles', '0004', 'block', 'Core'], ['shell', 'release_guard', '0006', 'block', 'Core'],
+  ['shell', 'read_only_roles', '0004', 'block', 'Core'], ['shell', 'release_guard', '0006', 'block', 'Core'], ['delivery', 'connector_writes', '0006', 'block', 'Core'],
   ['shell', 'pipes_hide_output', '0012', 'block', 'Core'], ['shell', 'check_run_budget', '0015', 'block', 'Core'],
   ['shell', 'guard_data_protected_shell', '0018', 'block', 'Core'], ['shell', 'full_set_once', '0015', 'block', 'Core'],
   ['shell', 'handoff_before_new_work', '0019', 'block', 'Core'], ['shell', 'model_fits_work', '0015', 'warn', 'Core'],

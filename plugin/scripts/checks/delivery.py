@@ -11,6 +11,7 @@ import tempfile
 from collections import Counter
 
 import conditions
+import github_writes
 import hosts
 import plan_file
 from hook_support import GIT, base_role, glob_match, record_error
@@ -87,7 +88,8 @@ def unknown(ctx):
     """The tool's name when the guards know it neither as one that hands work over nor as one that sends nothing out: it
     counts as a hand-over while points are open, until it is decided which it is. It never ends the plan."""
     tool = ctx.event.tool
-    known = not isinstance(tool, str) or not tool or ctx.handover() or hosts.current().sends_nothing(tool)
+    known = not isinstance(tool, str) or not tool or ctx.handover() \
+        or hosts.current().sends_nothing(tool, ctx.event.raw_input)
     return None if known else tool
 
 
@@ -125,13 +127,23 @@ def points_open(ctx, what):
     calls = f"write of {HANDOFF}" if handoff(ctx) and not what else f"{what or unknown(ctx)} call"
     return {"finding": f"{doing(ctx, what)}, but {len(still_open)} point(s) are still open in "
                        f"{path_for(ctx.session)}: {shown}.",
-            "fix": "settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first"
+            "fix": "settle each one with the user (done, decided, or set aside by them) and tick it ('- [x]') first; "
+                   "one he put off is written '- [ ] Later: ...'"
                    if not handoff(ctx) or what else
                    "write it once, when the work moves to another chat or stops, or after a final release, not after "
                    "each step",
             "holds": {"tool": file_tool(ctx), "points": still_open, "plan": plan_file.identity(ctx.plan)},
             "covers": f"every {calls} for this plan until your next message, unless another point is opened"
                       if file_tool(ctx) else None}
+
+
+@check(fail_closed=True, override=False)
+def connector_writes(ctx):
+    """A connector that changes a repository on GitHub pushes by another name: it is the user's, whatever is done."""
+    changed = github_writes.tool_reason(ctx.event.tool, ctx.event.raw_input)
+    if not changed or os.environ.get("DOVESTAR_ALLOW_PUSH") == "1":
+        return None
+    return {"finding": github_writes.LEFT.format(what=changed), "fix": "deliver the work as the project profile says"}
 
 
 @check(override=False)

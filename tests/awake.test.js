@@ -508,6 +508,16 @@ test('settings: DOVESTAR_GUARDS loosens nothing, and taking it out does', () => 
   assert.equal(says({ DOVESTAR_GUARDS_FILE: '/x' })[0].length, 1);
 });
 
+test('the guards stay on when the check that started them runs out of time', () => {
+  const w = quiet();
+  start(w);
+  const slow = shell(w, `echo ${'if [[ a '.repeat(14_000)}; cp a .dovestar/p`, {});
+  assert.equal(slow.status, 2, 'blocked to be safe');
+  assert.ok(state(w).guards, 'and kept on');
+  assert.ok(say(w, 'hello').all.includes(ON), 'said at the next message');
+  assert.ok(!say(w, 'hello again').all.includes(ON), 'once');
+});
+
 test('without python3: silent where Dovestar was never used, closed where it was', () => {
   const bin = mkdtempSync(join(tmpdir(), 'dovestar-bin-'));
   made.push(bin);

@@ -37,7 +37,7 @@ Save it where the next chat can read it, never in the project's repository (deci
 <each agent or task, its state, what's left>
 
 ## Open
-<every point still open on the open-points list, as "- [ ] Question: …" (waiting on the user) or "- [ ] Task: …" (work still to do)>
+<every point still open on the open-points list, as "- [ ] Question: …" (waiting on the user) or "- [ ] Task: …" (work still to do); and every one he put off, as "- [ ] Later: …">
 
 ## Next step
 <the single next action>

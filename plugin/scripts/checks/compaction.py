@@ -5,7 +5,7 @@ import time
 import guard_state
 import plan_file
 from hook_support import chat_file
-from open_points import open_points, path_for
+from open_points import later_points, open_points, path_for
 
 from checks import check
 
@@ -16,7 +16,7 @@ def snapshot_path(ctx):
 
 def points(ctx):
     try:
-        return open_points(ctx.session)
+        return open_points(ctx.session) + later_points(ctx.session)
     except OSError:
         return []
 

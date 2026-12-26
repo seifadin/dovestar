@@ -408,6 +408,7 @@
   "repeat_run_reused",
   "one_owner_per_file",
   "agent_level",
+  "connector_writes",
   "read_only_roles",
   "pipes_hide_output",
   "full_set_once",

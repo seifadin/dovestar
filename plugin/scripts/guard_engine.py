@@ -332,9 +332,9 @@ def listen(ctx, notes):
         notes.append(note)
 
 
-def on(ctx, entry, warnings, notes):
+def on(ctx, entry, warnings, notes, keep):
     """Whether the guards run in this chat. Once they do they stay on: the reason is kept in the state. What can't be
-    told counts as on."""
+    told counts as on. keep: saves that they started."""
     before = ctx.state["guards"]
     if before or ctx.state["quiet"].get("unread"):   # the guards run whatever he answers
         awake.withdraw(ctx)
@@ -353,6 +353,7 @@ def on(ctx, entry, warnings, notes):
     if reason and not before:
         awake.withdraw(ctx)
         awake.mark(ctx)
+        keep([note] if not entry.get("unlisted") and note else [])
         # A quiet chat can also be overtaken: by a choice made in another one, or an overrides file that a pull brings.
         if reason in awake.WOKEN or (ctx.state["quiet"].get("started") and ctx.stage != "session-start"):
             start_late(ctx, warnings)
@@ -403,7 +404,12 @@ def execute(entry, event, warnings):
         ctx = make_context(entry, event, plan, state, started)
         ctx.cache.update(early)
         found_state = json.dumps(state, default=str)
-        if not on(ctx, entry, warnings, notes):
+
+        def keep(unsaid):
+            """Kept now: a check that runs out of time ends this call before its state is saved."""
+            waiting = {**state, "notices": state["notices"] + unsaid}   # what this call then can't say
+            save_quietly(lambda: guard_state.save(state_path, waiting), "state file", warnings)
+        if not on(ctx, entry, warnings, notes, keep):
             denial, shown = quietly(ctx, guards, warnings, notes)
             if json.dumps(state, default=str) != found_state:
                 saved = save_quietly(lambda: guard_state.save(state_path, state), "state file", warnings)

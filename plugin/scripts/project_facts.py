@@ -50,8 +50,8 @@ ADR_FOLDER = re.compile(r"^(?:docs?/)?(?:adr|adrs|decisions)/[^/]+\.md$", re.IGN
 
 def git_hooks_installed(project):
     """Why the project's git hooks don't run (not a repository, a missing core.hooksPath, only samples), or None.
-    A folder that is in no repository stands for the only clone right below it, as it does for the other checks
-    (single_repository). The one source for session_start's hooks_wired and the settings layers."""
+    A folder that is in no repository stands for the only clone one or two folders below it, as it does for the other
+    checks (single_repository). The one source for session_start's hooks_wired and the settings layers."""
     def git(*args):
         return subprocess.run([*GIT, "-C", project, *args], capture_output=True, text=True, timeout=5, check=False)
     where = ""

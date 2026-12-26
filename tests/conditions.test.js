@@ -340,3 +340,33 @@ test('a read yes is compared with the words in the chat\'s own record', () => {
   assert.doesNotMatch(batch('sure, why not', 'sure, why not'), /did not give it/);
   assert.match(batch('sure, why not', 'let me think'), /did not give it/);
 });
+
+const ready = () => {   // everything done, so that only an open point can hold the work
+  const w = world();
+  put(w, { state: 'delivering' });
+  seed(w, 'state', 's1.json', { finishedRoles: { developer: 1, tester: 1, reviewer: 1 }, misses: [{ none: true, at: 1 }] });
+  return w;
+};
+
+test('a point put off by the work owner stays on the list and holds nothing up', () => {
+  const holds = (list, tool = 'SendUserFile', input = {}) => {
+    const v = ready();
+    points(v, list);
+    return run(v, 'delivery', { tool_name: tool, tool_use_id: 't', tool_input: input });
+  };
+  assert.equal(holds('- [ ] Later: a\n- [ ] **Later** (Seif, 12-26 11:49): b\n- [ ] لاحقًا: ج\n').status, 0);
+  assert.equal(holds('- [ ] Later: a\n', 'Projects', { method: 'project_write', path: 'claude/dovestar-handoff.md', content: 'x' }).status, 0);
+  for (const list of ['- [ ] Later: a\n- [ ] Task: b\n', '- [ ] Later on we decide\n', '- [ ] Task: later: b\n', '- [ ] Question: later?\n']) assert.equal(holds(list).status, 2, list);
+  const w = ready();
+  points(w, '- [ ] Later: read the numbers\n- [ ] Task: b\n');
+  const said = run(w, 'prompt', { prompt: 'hello', prompt_id: 'p9' }).all;
+  assert.match(said, /Open now \(1\): Task: b/);
+  assert.match(said, /Put off by the work owner, still on the list: 1\./);
+});
+
+test('attaching a repository to read it is no hand-over; one to push to is', () => {
+  const v = ready();
+  points(v, '- [ ] Task: one\n');
+  const attach = (input) => run(v, 'delivery', { tool_name: 'mcp__claude-code-remote__add_repo', tool_use_id: 't', tool_input: input }).status;
+  assert.deepEqual([attach({ owner: 'o', repo: 'r' }), attach({ owner: 'o', repo: 'r', access: 'read' }), attach({ owner: 'o', repo: 'r', access: 'push' }), attach({ owner: 'o', repo: 'r', access: 1 })], [0, 0, 2, 2]);
+});

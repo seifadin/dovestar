@@ -9,6 +9,7 @@ import contextlib
 import errno
 import functools
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -179,16 +180,39 @@ def glob_match(glob, path):
     return glob_pattern(glob).fullmatch(path) is not None
 
 
+WHOLE_MACHINE = {os.path.realpath(p) for p in ("/", "~") for p in (os.path.expanduser(p),)}   # no project's folder
+FOLDERS_LOOKED_IN = 50   # how many folders are looked in for a repository two folders below
+
+
+ENTRIES_LOOKED_AT = 1000   # entries of one such folder: one with more is no folder of projects
+
+
+def folders_in(folder, most=None):
+    """The folders in a folder; None when it holds more entries than are looked at."""
+    try:
+        with os.scandir(folder) as entries:
+            found = list(itertools.islice(entries, None if most is None else most + 1))
+            return None if most is not None and len(found) > most else sorted(e.path for e in found if e.is_dir())
+    except OSError:
+        return []
+
+
 def single_repository(folder):
     """The repository a folder stands for: the folder itself when it is one (a .git entry in it), else its one
-    child that is, when exactly one child is; None otherwise (no repository, or several: which is meant is unknown)."""
+    child that is, when exactly one child is, else the one a folder further down (owner/project), when no child is;
+    None otherwise (no repository, or several: which is meant is unknown)."""
     if not folder or not os.path.isdir(folder):
         return None
     if os.path.exists(os.path.join(folder, ".git")):
         return folder
-    try:
-        children = [os.path.join(folder, n) for n in sorted(os.listdir(folder))]
-    except OSError:
-        return None
-    found = [c for c in children if os.path.isdir(c) and os.path.exists(os.path.join(c, ".git"))]
+    children = folders_in(folder)
+    found = [c for c in children if os.path.exists(os.path.join(c, ".git"))]
+    if not found:   # one folder further down: hidden folders hold tools' copies, and a link can lead anywhere
+        owners = [c for c in children if not os.path.basename(c).startswith(".") and not os.path.islink(c)]
+        below = [] if len(owners) > FOLDERS_LOOKED_IN or os.path.realpath(folder) in WHOLE_MACHINE \
+            else [folders_in(owner, ENTRIES_LOOKED_AT) for owner in owners]
+        if None in below:   # not all was looked at, so one found may not be the only one
+            return None
+        found = [c for inside in below for c in inside
+                 if not os.path.islink(c) and os.path.exists(os.path.join(c, ".git"))]
     return found[0] if len(found) == 1 else None

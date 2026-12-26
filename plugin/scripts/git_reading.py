@@ -80,7 +80,8 @@ READS_WHEN = {
     "bundle": lambda a: first(a) in ("verify", "list-heads"),
     "sparse-checkout": lambda a: first(a) == "list",
     "lfs": lambda a: first(a) in ("ls-files", "status", "env", "version"),
-    "apply": lambda a: bool({"--check", "--stat", "--numstat", "--summary"} & set(a)) and "--apply" not in a,
+    "apply": lambda a: bool({"--check", "--stat", "--numstat", "--summary"} & set(a))
+    and not any(cut_short(w, ("--apply",)) for w in a),
     "hash-object": lambda a: "-w" not in a,
     "symbolic-ref": lambda a: len(plain(a)) == 1 and not {"-d", "--delete", "-m"} & set(a),
     "archive": lambda a: not any(re.match(r"^(?:-o|--output)", w) for w in a),

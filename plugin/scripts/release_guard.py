@@ -5,6 +5,7 @@ judge(event) takes the hook's event (hosts/port.py) and returns the reason to bl
   - anyone: git push (unless DOVESTAR_ALLOW_PUSH=1), and the pushes of hub, jj, hg, sl and gh repo create; skipping a
     project's own hooks (--no-verify, commit -n, core.hooksPath, a settings file given with include.path, HUSKY=0,
     LEFTHOOK=0) or removing one of them (.git/hooks); a git alias that stands for any of these, or for a shell line;
+  - anyone: a write to a GitHub repository by gh or a web request, past its issues and reviews (github_writes.py);
   - agents (a subagent: agent_id present): history-changing git commands and release commands.
 The main session may commit, for example to rehearse a commit message in a throwaway copy.
 
@@ -16,7 +17,8 @@ package's script holds (make ship, npm run ship); its push still meets
 git's own setting. Nor is a command handed to another place (tmux, ssh, at, parallel's list, expect), a word that a
 pipe or the environment brings, or one that `set --` keeps. A PowerShell
 command is judged by what its text holds (powershell.py says how). A command that can't be read, or input
-it can't read, blocks the command; so does a failure of the check itself (the check is registered
+it can't read, blocks the command; so does a line written in a way whose commands can't be told for certain, when its
+text gives git a push (push_barrier.py); so does a failure of the check itself (the check is registered
 fail-closed, and has no override: the human releases himself).
 """
 import contextlib
@@ -24,8 +26,10 @@ import os
 import re
 
 import git_reading
+import github_writes
 import powershell
 import program_code
+import push_barrier
 from hosts.port import POWERSHELL, SHELL
 from releases import GIT_PUSHES, release_reason
 from shell_commands import (
@@ -469,6 +473,13 @@ def check(words, agent, state, direct=None):
     elif agent and release_reason(program, args):
         block(f"agents never publish, deploy or release ({release_reason(program, args)}); "
               "report back to the Sentinel instead.")
+    left_on_github(program, args)
+
+
+def left_on_github(program, args):
+    changed = None if allow_push() else github_writes.reason(program, args)
+    if changed:
+        block(github_writes.LEFT.format(what=changed))
 
 
 def places(command, cwd):
@@ -530,6 +541,8 @@ def judge(event):
             if isinstance(event.command, str) and has_other_ways(event.command, event.cwd):
                 with other_ways():
                     judge_line(event.command, event)
+            if isinstance(event.command, str) and not allow_push():
+                return push_barrier.in_doubt(event.command)
     except RecursionError:
         return "the command is too deeply nested to read, so it was blocked to be safe."
     except Unreadable as reason:

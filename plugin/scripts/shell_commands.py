@@ -126,6 +126,11 @@ INLINE_DEPTH = 20   # eval/source nesting read in place; deeper ones are queued
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=", re.ASCII)   # A=x, and A+=x, which adds to what A holds
 PROGRAM_ENDING = re.compile(r"\.(?:exe|cmd|bat|com)$", re.IGNORECASE)   # git.exe is git
 HEREDOC_AT = re.compile(r"<<(-?)[ \t]*\\?(['\"]?)([A-Za-z_][\w.-]*)\2")
+# A line written plainly: words, quotes, variables by their bare name, and marks between commands; output may only be
+# thrown away. What such a line does can be told from its words; the many ways to hide a command need other syntax.
+PLAIN = re.compile(r"(?:[\w \t\n./~:=@%+,*?!|&;\"'\[\]-]|\$(?=[A-Za-z_]))*")
+PLAIN_LIMIT = 2000   # characters
+DISCARDED = re.compile(r"(?:(?<![^\s;|])[12]|&)?>[ \t]*/dev/null(?=[\s;&|]|$)|(?<![^\s;|])2>&1(?=[\s;&|]|$)")
 SEPARATOR_CHARS = ";&|()\n"   # where a new simple command may start (a case pattern ends with ")")
 
 
@@ -503,6 +508,10 @@ def every_reading(words):
                 found.append(reading)
                 waiting.append(reading)
     return found
+
+
+def written_plainly(text):
+    return len(text) <= PLAIN_LIMIT and PLAIN.fullmatch(DISCARDED.sub(" ", text)) is not None
 
 
 # Kept for the whole process, which judges one call: each check of a stage reads the same texts, and a limit would let

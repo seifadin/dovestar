@@ -41,7 +41,7 @@ function hook(stage, command, { cwd = '/nowhere', env = {}, scripts = SCRIPTS, r
 const guard = (command, options) => hook('shell', command, options);
 const gate = (command, options) => hook('delivery', command, options);
 
-// [shape with X for the command, whether X runs]
+// [shape with X for the command, whether X runs, whether the guard stops it all the same (decision 0056)]
 const PARITY = [
   ['X', true], ['echo "$(X)"', true], ['echo `X`', true], ['diff <(X) a', true], ['echo "$(echo $(X))"', true],
   ["bash -c 'X'", true], ["bash -lc 'X'", true], ["bash -O extglob -c 'X'", true], ["eval 'X'", true],
@@ -60,7 +60,7 @@ const PARITY = [
   ['cat <<EOF | \\\nbash\nX\nEOF', true], ['cat <<E\\\nOF\nEOF\nX\nE', true], ['cat <<EOF\nx\nEO\\\nF\nX\nEOF', true],
   ["cat <<EOF | $'bash'\nX\nEOF", true], ['source /dev/stdin <<EOF\nX\nEOF', true], ["bash -s x <<< 'X'", true],
   ["cat <<< 'X' | bash", true], ['echo a | xargs -i X', true], ['watch -d X', true], ['sudo -iu root X', true],
-  ['coproc NAME { X; }', true], ["echo ';' X", false], ['echo \\; X', false], ["printf '%s|%s' X", false],
+  ['coproc NAME { X; }', true], ["echo ';' X", false], ['echo \\; X', false, true], ["printf '%s|%s' X", false],
   ["echo 'X'", false], ['echo "X"', false], ["grep -n 'X' notes.md", false], ['# X\nls', false], ['ls # a;X', false],
   ["cat > notes.md <<'EOF'\nX\nEOF", false], ["cat <<'EOF'\n$(X)\nEOF", false], ["python3 - <<'EOF'\nprint('X')\nEOF", false],
   ["git commit -m 'run `X` later'", false], ["echo '$(X)'", false], ["cat <<EOF\nx\n EOF\nX\nEOF", false],
@@ -68,10 +68,10 @@ const PARITY = [
 ];
 
 test('parity: the guard and the gate read every command shape alike', () => {
-  for (const [shape, runs] of PARITY) {
+  for (const [shape, runs, doubt] of PARITY) {
     const pushed = guard(shape.replaceAll('X', PUSH)).status;
     const handed = gate(shape.replaceAll('X', HANDOVER)).status;
-    assert.equal(pushed, runs ? 2 : 0, `guard: ${JSON.stringify(shape)}`);
+    assert.equal(pushed, runs || doubt ? 2 : 0, `guard: ${JSON.stringify(shape)}`);
     assert.equal(handed, runs ? 2 : 0, `gate: ${JSON.stringify(shape)}`);
   }
 });

@@ -33,7 +33,7 @@ from data_guard import SED_READS
 from guard_context import MAIN
 from hook_support import data_folder, locked, read_json, write_json
 from hosts.port import AGENT, POWERSHELL, SHELL, WRITE
-from shell_commands import Unreadable, command_word, simple_commands, words_of
+from shell_commands import Unreadable, command_word, simple_commands, words_of, written_plainly
 from shell_writes import FIND_FILES, FIND_WRITES
 
 OFFER = "guards_offer"   # the question's name, beside the checks' in state["pending"]
@@ -48,16 +48,13 @@ ON = "🛡️ Dovestar's guards are on: edits wait for your yes to a plan, pushe
 SAID = ("guards on",)
 ALWAYS = ("guard_data_protected", "guard_data_protected_shell", "record_yes_no")
 # Which guards would have stopped a call: the first one that does is the moment to ask.
-MOMENTS = {"write": ("ready_gate",), "shell": ("release_guard", "ready_gate_shell")}
+MOMENTS = {"write": ("ready_gate",), "shell": ("release_guard", "ready_gate_shell"), "delivery": ("connector_writes",)}
 SKILLS = {f"dovestar:{name}" for name in ("plan", "run", "handoff")}
 # The folder of a project's overrides file, wherever the call names it: one at home rules every project below it. Only a
 # name that goes on after it, such as a host's, is another one.
 OVERRIDES = re.compile(r"\.dovestar(?![\w.-])", re.IGNORECASE)
-# A line that only reads is written plainly: words, quotes, variables by their bare name, and marks between commands.
-# Any other syntax is no read, whatever it says: each way past this rule that was found needed one (decision 0053).
-PLAIN = re.compile(r"(?:[\w \t\n./~:=@%+,*?!|&;\"'\[\]-]|\$(?=[A-Za-z_]))*")
-PLAIN_LIMIT = 2000   # characters
-DISCARDED = re.compile(r"(?:(?<![^\s;|])[12]|&)?>[ \t]*/dev/null(?=[\s;&|]|$)|(?<![^\s;|])2>&1(?=[\s;&|]|$)")
+# A line that only reads is written plainly (shell_commands.written_plainly). Any other syntax is no read, whatever it
+# says: each way past this rule that was found needed one (decision 0053).
 HOME_OR_HERE = re.compile(r"^\$(?:HOME|PWD)(?=/|$)")   # a word that starts at one of these two folders
 BRACED = re.compile(r"\$\{(HOME|PWD)\}")
 IN_FRONT = {"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "!"}   # the shell's words before one
@@ -163,7 +160,7 @@ def only_reads(ctx, command):
     """Whether a line is plain and every command on it only reads. What isn't plain or can't be read is no read."""
     if ctx.event.kind == POWERSHELL:
         return bool(READS_IN_POWERSHELL.fullmatch(command))
-    if len(command) > PLAIN_LIMIT or not PLAIN.fullmatch(DISCARDED.sub(" ", BRACED.sub(r"$\1", command))):
+    if not written_plainly(BRACED.sub(r"$\1", command)):
         return False
     try:
         words_of(command)   # ValueError for a quote that never closes, which the reader below splits as best it can

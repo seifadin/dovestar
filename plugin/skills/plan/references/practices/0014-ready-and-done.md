@@ -37,11 +37,11 @@ Each project keeps two short checklists, agreed with the work owner (the person 
 **While working:**
 
 - **stays-in-size:** Work that grows past what was agreed joins it while the size holds; when it would change the size, the work owner decides first. *(checked by `ready_gate`, `ready_gate_shell`; judgment: a file written by a command line, which the shell gate holds only to the files approved ahead)*
-- **points-kept:** Every point raised (a question, a fix, a choice, "what about…?") goes on the open-points list, marked as a question or a task, and closes only when it is done, decided, or set aside by the work owner. *(checked by `save_snapshot`, `keep_instructions`, `snapshot_restored`, `profile_health`; judgment: the checks keep the list and the plan through a compaction; whether every point is on it, and rightly closed, is for the reader)*
+- **points-kept:** Every point raised (a question, a fix, a choice, "what about…?") goes on the open-points list, marked as a question, a task or, once the work owner has put it off, as later, and closes only when it is done, decided, or set aside by the work owner. *(checked by `save_snapshot`, `keep_instructions`, `snapshot_restored`, `profile_health`; judgment: the checks keep the list and the plan through a compaction; whether every point is on it, and rightly closed, is for the reader)*
 
 **Done:**
 
-- **no-open-point:** No point is open, question or task. Exception: the work owner lets the hand-over through with his own yes. *(checked by `done_gate`; judgment: text in a reply hands over too, and no hook reads it)*
+- **no-open-point:** No point is open, question or task. One the work owner himself put off is no open point: it is marked as later, stays on the list and is named when the work ends. Exception: the work owner lets the hand-over through with his own yes. *(checked by `done_gate`; judgment: text in a reply hands over too, and no hook reads it)*
 - **team-ran:** Every role in the plan's team ran and finished. Exception: a developer the plan lists, when the main session built every part. *(checked by `done_gate`; judgment: an agent that was stopped counts as finished, since the host says only that it ended; whether each did its work well)*
 - **checks-pass:** The checks pass at each part's risk level (card 0015), each judged on its whole output (card 0012). *(judgment: the project's own hooks run them; whether they are the right ones is for the reviewer)*
 - **misses-logged:** The misses found are recorded, or that there were none. Work that misses the DoD isn't finished: it goes back, and a miss found after hand-over is added to the DoD. *(checked by `misses_logged`; judgment: whether every miss was seen)*

@@ -116,6 +116,11 @@
         "mode": "block"
       },
       {
+        "check": "connector_writes",
+        "stage": "delivery",
+        "mode": "block"
+      },
+      {
         "check": "pushes_turned_off",
         "stage": "session-start",
         "mode": "warn"

@@ -106,7 +106,7 @@ def no_open_question(ctx):
     shown = "; ".join(p[:160] for p in asked[:SHOWN]) + ("; ..." if len(asked) > SHOWN else "")
     return {"finding": f"{len(asked)} question(s) are open in {path_for(ctx.session)}: {shown}.",
             "fix": "ask the work owner, and tick each once he has answered; a point that is work to do, not a "
-                   "question, is written '- [ ] Task: ...'", "deny": True}
+                   "question, is written '- [ ] Task: ...', and one he put off '- [ ] Later: ...'", "deny": True}
 
 
 def waiting_or_in_hand(ctx):

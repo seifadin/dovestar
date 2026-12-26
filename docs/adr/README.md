@@ -61,3 +61,6 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0053 | [Reading the overrides folder starts no guards](0053-reading-starts-no-guards.md) | plugin | 2026-12-25 | Accepted |
 | 0054 | [A line says when the guards are on](0054-a-line-says-when-the-guards-are-on.md) | plugin | 2026-12-25 | Accepted |
 | 0055 | [A tiny plan is shown short](0055-a-tiny-plan-is-shown-short.md) | plugin | 2026-12-25 | Accepted |
+| 0056 | [A push named in an unusual line is stopped](0056-a-push-named-in-an-unusual-line.md) | plugin | 2026-12-26 | Accepted |
+| 0057 | [Writes to GitHub are left to the user](0057-writes-to-github-are-left-to-the-user.md) | plugin | 2026-12-26 | Accepted |
+| 0058 | [A point put off holds nothing up](0058-a-point-put-off-holds-nothing-up.md) | plugin | 2026-12-26 | Accepted |

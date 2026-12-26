@@ -8,7 +8,7 @@ import plan_file
 import reading
 from guard_context import words_in
 from hook_support import now, record_error
-from open_points import folder, open_points, path_for
+from open_points import folder, later_points, open_points, path_for
 from prompt_reminder import reminder
 
 from checks import check
@@ -16,16 +16,16 @@ from checks import check
 
 @check()
 def working_reminder(ctx):
-    where, still_open, plan_path, state_path = "", [], None, None
+    where, still_open, later, plan_path, state_path = "", [], [], None, None
     if ctx.session:
         where = path_for(ctx.session)
         plan_path, state_path = plan_file.path_for(ctx.session), guard_state.path_for(ctx.session)
         try:
             os.makedirs(folder(), exist_ok=True)
-            still_open = open_points(ctx.session)
+            still_open, later = open_points(ctx.session), later_points(ctx.session)
         except OSError:
             record_error("guard prompt")   # the reminder still goes out, without the open points
-    return {"note": reminder(where, still_open, plan_path, state_path)}
+    return {"note": reminder(where, still_open, plan_path, state_path, len(later))}
 
 
 ANSWERS_KEPT = 500   # message ids whose yeses are counted

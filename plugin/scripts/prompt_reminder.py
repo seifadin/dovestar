@@ -9,7 +9,7 @@ FALLBACK = ("Dovestar reminder: open your reply with three lines, • Scope: …
             "before handing anything over; read whole outputs.")
 
 
-def reminder(where, still_open, plan_path=None, state_path=None):
+def reminder(where, still_open, plan_path=None, state_path=None, later=0):
     lines = [
         "Dovestar reminder:",
         ("- Scope line: before acting, open your reply with exactly these three lines (a reply that only answers "
@@ -21,13 +21,16 @@ def reminder(where, still_open, plan_path=None, state_path=None):
         "- Ready and Done: keep every point raised in this chat in the open-points file"
         + (f" {where}" if where else "")
         + ", one per line, '- [ ] Question: ...' (waits on the work owner; stops the work) or '- [ ] Task: ...' while "
-        "open, '- [x] ...' once done, decided or set aside by the work owner. Start nothing before the Ready checklist "
-        "is met; finish or hand over nothing before Done is met or while a point is open.",
+        "open, '- [ ] Later: ...' when the work owner himself put it off (it then holds nothing up), '- [x] ...' once "
+        "done, decided or set aside by the work owner. Start nothing before the Ready checklist is met; finish or "
+        "hand over nothing before Done is met or while a point is open.",
         "- Whole output: judge every check on its whole output; never shorten it, report every warning.",
     ]
     if still_open:
         shown = "; ".join(still_open[:SHOWN_POINTS]) + ("; …" if len(still_open) > SHOWN_POINTS else "")
         lines.append(f"- Open now ({len(still_open)}): {shown}")
+    if later:
+        lines.append(f"- Put off by the work owner, still on the list: {later}. Name them when the work ends.")
     if plan_path:
         lines.append(f"Dovestar plan file: {plan_path}")
     if state_path:

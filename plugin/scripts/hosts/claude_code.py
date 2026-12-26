@@ -40,6 +40,7 @@ QUIET_TOOLS = [
     r"(?:Task|Todo|Enter|Exit|Web|List|Read|Search|Suggest|Refresh|Report|Show|Mcp)[A-Z]\w*|Task|ReadNotifications",
     r"(?:Cron|Schedule|Push)[A-Z]\w*|enable__\w+|propose_skills",
     r"LSP|Sleep|mcp__(?:memory|claude-in-chrome|remote-browser|computer-use|Claude_Browser|ide|context7)__.+",
+    r"mcp__claude-code-remote__register_repo_root",
 ]
 # Another server's tool is judged by the words of its own name: the first or the last says it reads, and none says that
 # it writes.
@@ -56,6 +57,7 @@ WRITING_WORDS = {"add", "append", "apply", "approve", "archive", "assign", "broa
                  "patch", "post", "publish", "purge", "push", "put", "remove", "rename", "replace", "reply",
                  "resolve", "run", "save", "send", "set", "share", "submit", "sync", "transfer", "trigger", "tweet",
                  "update", "upload", "upsert", "write"}
+ATTACHES = "mcp__claude-code-remote__add_repo"   # attaches a repository to the chat, to read it or to push to it
 FILE_TOOLS = ("SendUserFile",)   # those of them that only send files to the user
 # Where an administrator's settings file is, by system (Claude Code's managed settings page). A policy delivered another
 # way (from claude.ai, a device profile, the registry) is in none of these, so it is not seen.
@@ -219,11 +221,13 @@ def keeps_record(tool, given):
     return not any(w in str(given).lower() for w in PROJECT_WRITES)
 
 
-def sends_nothing(tool):
+def sends_nothing(tool, given=None):
     """Whether a tool is known to hand nothing over (Projects is judged by what the call does: keeps_record and
-    writes_handoff)."""
+    writes_handoff). A repository attached to be read is a read; one attached to push to isn't."""
     if tool == "Projects":
         return True
+    if tool == ATTACHES:
+        return isinstance(given, dict) and given.get("access", "read") == "read"
     if any(re.fullmatch(p, tool) for p in QUIET_TOOLS):
         return True
     if not tool.startswith("mcp__"):

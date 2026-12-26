@@ -84,7 +84,7 @@ const CASES = [
   [`npx dotenv -c dev -f ${PUSH}`, true, true],
   [`sleep 2 &>/dev/null ${PUSH}`, true, true],
   [`python3 -Im dotenv run ${PUSH}`, true, true],
-  [`cat <<'EOF' | tee NOTES.md && bash build.sh\n${PUSH}\nEOF`, false, false],
+  [`cat <<'EOF' | tee NOTES.md && bash build.sh\n${PUSH}\nEOF`, true, true],   // harmless, but not certain: the second barrier (decision 0056)
   ['echo xargs --eof git push', false, false],
   [`dotenv run python3 - <<'E'\nimport os\nos.system('${PUSH}')\nE`, true, true],
   [`cat <<'E' | dotenv -c python3\nimport os\nos.system('${PUSH}')\nE`, true, true],
@@ -211,11 +211,11 @@ const CASES = [
   [`git-commit -m x`, false, true],
   [`git-status`, false, false],
   [`npm publish`, false, true],
-  [`gh pr merge 3`, false, true],
+  [`gh pr merge 3`, true, true],
   [`cargo publish`, false, true],
   [`wrangler deploy`, false, true],
-  [`gh api -X POST repos/o/r/releases -f tag_name=v1`, false, true],
-  [`gh -R o/r release create v1`, false, true],
+  [`gh api -X POST repos/o/r/releases -f tag_name=v1`, true, true],
+  [`gh -R o/r release create v1`, true, true],
   [`npm -w pkg publish`, false, true],
   [`npm --workspace pkg publish --access public`, false, true],
   [`npm run-script release`, false, true],
@@ -399,7 +399,7 @@ const POWERSHELL = [
   ['git commit -m x', true, true],
   ['git reset --hard HEAD~1', false, true],
   ['npm publish', false, true],
-  ['gh release create v1', false, true],
+  ['gh release create v1', true, true],
   ['wrangler deploy', false, true],
   ['docker push me/x', false, true],
   // ordinary work
@@ -436,7 +436,7 @@ const POWERSHELL = [
   ['Add-Content $HOME\\.gitconfig "[alias] yolo = !sh x"', true, true],
   [`Write-Output ${'x'.repeat(100001)}`, true, true],
   ['& "C:\\Program Files\\nodejs\\npm.cmd" publish', false, true],
-  ['& "C:\\Program Files\\GitHub CLI\\gh.exe" release create v1', false, true],
+  ['& "C:\\Program Files\\GitHub CLI\\gh.exe" release create v1', true, true],
   ['& "$env:ProgramFiles\\nodejs\\npm.cmd" publish', false, true],
   ['& "$env:APPDATA\\npm\\wrangler.cmd" deploy', false, true],
   ['& "$env:APPDATA\\npm\\vercel.cmd"', false, true],
@@ -459,7 +459,7 @@ const POWERSHELL = [
   ['npm "publish"x', false, true],
   ['cmd /cnpm publish', false, true],
   ['npm run DeployProd', false, true],
-  ['gh api -X POST repos/a/b/RELEASES', false, true],
+  ['gh api -X POST repos/a/b/RELEASES', true, true],
   ['npx semantic-release', false, true],
   ['npx @vscode/vsce publish', false, true],
   ['npm install semantic-release --save-dev', false, false],
@@ -593,20 +593,21 @@ test('a program kept in a variable is everyday work, unless a word beside it say
 test('a command handed to another program to run is judged as that command', () => {
   for (const c of ['npm exec -- git push', "npm exec -c 'git push'", 'pnpm exec git push', 'yarn exec git push', 'uv run git push', 'uv run --with x git push', 'poetry run git push', "trap 'git push' EXIT", 'flock f git push', "script -qc 'git push' /dev/null", "su -c 'git push'", 'strace git push', 'npx cross-env X=1 git push', 'npx concurrently "git push" "ls"', 'git config alias.p push', 'git subtree --prefix a push o b', 'git -c alias.a=b -c alias.b=push a', 'hub push', 'jj git push', 'gh repo create x --push', 'rm .git/hooks/pre-commit', 'chmod -x /r/.git/hooks/pre-push', 'LEFTHOOK=0 git commit -m x', 'git -c include.path=/tmp/x commit -m x']) assert.equal(run(c), 2, c);
   for (const c of ['npm exec -- jest', 'uv run pytest', "trap 'rm -f x' EXIT", 'git config alias.st status', 'rm .git/hooks/pre-commit.sample', 'git subtree --prefix push add o b', 'cp scripts/pre-commit-hook.sh .git/hooks/pre-commit']) assert.equal(run(c), 0, c);
-  for (const c of ['make publish', 'make deploy-docs', 'cargo +nightly publish', 'docker buildx build --push .', 'docker image push x', 'docker compose push', 'podman push x', 'gh workflow run release.yml']) assert.deepEqual([run(c, { agent: true }), run(c)], [2, 0], c);
-  for (const c of ['make', 'make release', 'docker build -t push .', 'docker compose up', 'gh workflow run tests.yml', 'cargo +nightly build']) assert.equal(run(c, { agent: true }), 0, c);
+  for (const c of ['make publish', 'make deploy-docs', 'cargo +nightly publish', 'docker buildx build --push .', 'docker image push x', 'docker compose push', 'podman push x']) assert.deepEqual([run(c, { agent: true }), run(c)], [2, 0], c);
+  for (const c of ['gh workflow run release.yml', 'gh workflow run tests.yml', 'gh workflow run release-notes.yml']) assert.deepEqual([run(c, { agent: true }), run(c)], [2, 2], c);   // decision 0057
+  for (const c of ['make', 'make release', 'docker build -t push .', 'docker compose up', 'cargo +nightly build']) assert.equal(run(c, { agent: true }), 0, c);
 });
 
 test('a loop over what nobody can read is judged as written, and a loop inside another is a loop', () => {
   for (const c of ['for b in $(cat list); do git push origin $b; done', 'for b in *; do git push origin $b; done', 'for b in $LIST; do git push o $b; done', `for f in $(ls); do git commit ${NO_VERIFY} $f; done`, 'for v in status $X; do git $v; done', 'for c in "push origin main"; do git $c; done', 'for r in; do :; done; git push $r', 'for r in a b; do for c in status push; do git -C $r $c; done; done', 'X=status; export X=push; git $X', 'C="push origin"; echo "$C"; git $C', 'g() { git "$@"; }; r() { "$@"; }; g push origin; r ls']) assert.equal(run(c), 2, c);
   for (const c of ['for p in packages/*; do npm publish $p; done', 'for f in $(ls); do git commit -m x $f; done']) assert.deepEqual([run(c, { agent: true }), run(c)], [2, 0], c);
-  for (const c of ['for r in a b; do for c in status log; do git -C $r $c; done; done', 'for r in a b\ndo\n  for c in status log\n  do\n    git -C $r $c\n  done\ndone', 'if true; then for c in status log; do git $c; done; fi', 'for f in $(ls); do git add $f; done', 'g() { git -C "$1" "${@:2}"; }; g a status', 'g() { git -C "$d" "$@"; }; g status; grep push notes.txt; echo push', 'run() { "$@"; }; run ls; echo git push is for you', 'git() { command git "$@"; }; git status; echo push']) for (const agent of [false, true]) assert.equal(run(c, { agent }), 0, c);
+  for (const c of ['for r in a b; do for c in status log; do git -C $r $c; done; done', 'for r in a b\ndo\n  for c in status log\n  do\n    git -C $r $c\n  done\ndone', 'if true; then for c in status log; do git $c; done; fi', 'for f in $(ls); do git add $f; done', 'g() { git -C "$1" "${@:2}"; }; g a status', 'g() { git -C "$d" "$@"; }; g status; grep push notes.txt; echo push', 'run() { "$@"; }; run ls; echo push is for you', 'git() { command git "$@"; }; git status; echo push']) for (const agent of [false, true]) assert.equal(run(c, { agent }), 0, c);
 });
 
 test('a hook may be installed and not taken away; a dry run of a make target releases nothing', () => {
   for (const c of ['cp scripts/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit', 'chmod 755 .git/hooks/pre-push', 'mv .git/hooks/pre-commit.sample .git/hooks/pre-commit', 'rm -rf /tmp/clone/.git/hooks']) assert.equal(run(c), 0, c);
   for (const c of ['chmod 644 .git/hooks/pre-push', 'chmod a-x .git/hooks/pre-push', 'mv .git/hooks/pre-commit /tmp/x', 'rm -rf .git/hooks', "git config alias.lg '!git log'"]) assert.equal(run(c), 2, c);
-  for (const c of ['make -C deploy test', 'make -n deploy', 'task deploy --list', 'make deploy-check', 'make deploy_preview', 'gh workflow run release-notes.yml', 'g() { git "$@"; }; g status; /usr/local/bin/tool commit']) assert.equal(run(c, { agent: true }), 0, c);
+  for (const c of ['make -C deploy test', 'make -n deploy', 'task deploy --list', 'make deploy-check', 'make deploy_preview', 'g() { git "$@"; }; g status; /usr/local/bin/tool commit']) assert.equal(run(c, { agent: true }), 0, c);
   assert.equal(run('make -C x deploy', { agent: true }), 2);
 });
 
@@ -620,4 +621,116 @@ test('a long quoted text is read in time, and commands handed on without end are
   const values = Array.from({ length: 40 }, (_, i) => `v${i}`).join(' ');
   assert.equal(run(`for a in ${values}; do for b in ${values}; do for c in ${values}; do echo $a $b $c; done; done; done`), 2);
   assert.equal(run('for x in "git push"; do $x; done'), 2);
+});
+
+test('a line whose commands can\'t be told for certain is stopped when its text gives git a push', () => {
+  const odd = (c) => `cat <<E"OF"\ntext\nEOF\n${c}\nE`;   // bash ends the text at EOF
+  for (const c of [
+    odd(PUSH), odd('git -C . push'), odd('git -c user.name="a b" push'), odd('git &>x push'), odd('git 2>&1 push'), odd('git {push,origin}'), odd('git "pu"sh'), odd('git \\\n push'), odd("git $'push'"), odd('git $V push'), odd('/usr/bin/git push'), odd('git subtree --prefix a push o b'), odd('git send-pack o'),
+    `echo \${x:- #}; ${PUSH}`, `cat <<X\n$(( $(${PUSH}) ))\nX`, `[[ -v 'a[$(${PUSH})]' ]]`, `ls a[1;${PUSH}]`, `bash -c 'cat <<E"OF"\nx\nEOF\n${PUSH}\nE'`, `eval "cat <<'X y'\nX y\n${PUSH}"`, `if [[ a ]] then ${PUSH}; fi`, `git ls-remote --u='${PUSH};' .`, `cat <<'X\\'\nX\\\n${PUSH}\nX`,
+  ]) for (const agent of [false, true]) assert.equal(run(c, { agent }), 2, c);
+  const said = runStage(world, 'shell', { tool_name: 'Bash', tool_input: { command: odd(PUSH) } }).err;
+  assert.match(said, /can't be told for certain.*write it plainly.*git commit -F/s);
+  assert.equal(run(odd(PUSH), { env: { DOVESTAR_ALLOW_PUSH: '1' } }), 0, 'where pushes are allowed');
+});
+
+test('the second barrier leaves everyday lines alone', () => {
+  for (const c of [
+    `grep -rn "${PUSH}" docs | head -20`, `grep -rn "os.system('${PUSH}')" .`, `echo "Now run: ${PUSH}" >> notes.txt`, 'git diff $(git merge-base main HEAD) -- src/push.js', 'git log origin/main..HEAD --format="%h %s" | grep push', 'for f in $(git ls-files); do grep -l push "$f"; done',
+    'git show HEAD:src/push.ts > /tmp/a.ts', "git log -1 --format='%(trailers)' && echo push", 'git diff > /tmp/push.diff', 'git status && node -e "a.push(1)"', 'git add $(ls) && echo push',
+    `cat > notes.md <<'EOF'\nRun \`${PUSH}\` when $READY.\nEOF`, `cat <<EOF > notes.md\nRun ${PUSH} when ready.\nEOF\n`,
+    `# never ${PUSH} here (the user does)\nls -la\n# nor ${PUSH} there`, `python3 -c "print('${PUSH}')"`, `node -e 'console.log(\`${PUSH} is off\`)'`,
+  ]) for (const agent of [false, true]) assert.equal(run(c, { agent }), 0, c);
+  for (const c of ['git commit -m "$(cat <<\'EOF\'\nfeat: push notifications\n\nMore (and more).\nEOF\n)"', `git commit -F - <<'EOF'\ndocs: when to ${PUSH}\nEOF`, 'git stash push -m "a (b)"']) assert.equal(run(c), 0, c);
+  for (const c of [`cat <<EOF\nRun $(${PUSH}).\nEOF`, `cat <<'EOF'\nx\nEOF\n(${PUSH})`, `bash <<'EOF'\n${PUSH}\nEOF`]) assert.equal(run(c), 2, c);
+  assert.equal(run(`$(${'git '.repeat(5_000)}`), 2, 'a long line is judged in time');
+});
+
+// What the independent testers of 0.10.3 got past the barrier's first form, and what it stopped for nothing.
+const BARRIER_STOPS = [
+  "echo a\r# ; ${1:-git push}",
+  "echo x\u00a0# ${x:- #}; git push",
+  "echo a\v#; ${1:-git push}",
+  "python3 -c \"import subprocess; c='git push'; subprocess.run(c,shell=True)\"",
+  "python3 -c \"import subprocess; subprocess.run(['git','push'])\"",
+  "python3 -c \"import os; f=os.system; f('git push')\"",
+  "node -e 'const s=`git push`; require(`child_process`).execSync(s)'",
+  "python3 - <<'EOF'\nimport os\nc='git push'\nos.system(c)\nEOF",
+  "python3 /dev/stdin <<'EOF'\nimport os; f=os.system; f('git push')\nEOF",
+  "git {fd}>/dev/null push",
+  "cat <<E\"OF\"\ntext\nEOF\ngit ${A} push\nE",
+  "cat <<E\"OF\"\ntext\nEOF\ngit \"${A[@]}\" push\nE",
+  "cat <<E\"OF\"\ntext\nEOF\ngit $(true) push\nE",
+  "cat <<E\"OF\"\ntext\nEOF\ngit --git-dir=\"a b\" push\nE",
+  "cat <<E\"OF\"\ntext\nEOF\ngit -c x.y=\"a;b\" push\nE",
+  "cat <<E\"OF\"\ntext\nEOF\ngit >\"a b\" push\nE",
+  "cat <<E\"OF\"\ntext\nEOF\ngit push${F:+ --force}\nE",
+  "cat <<E\"OF\"\ntext\nEOF\ngit $'\\x70ush'\nE",
+  "cat <<E\"OF\"\ntext\nEOF\ngit -c x.y=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" push\nE",
+  "cat <<E\"OF\"\ntext\nEOF\ngit-push\nE",
+  "cat <<E\"OF\"\ntext\nEOF\n/usr/lib/git-core/git-push\nE",
+  "eval \"{fd}>/dev/null git push\"",
+  "awk 'BEGIN{\"git push\" | getline}'",
+  "sed '1e git push' f",
+  "perl -e 'exec qw(git push)'",
+  "git -c core.pager=\"git push\" log",
+  "git filter-branch --tree-filter \"git push\"",
+  "git difftool -x \"git push\"",
+  "git commit -m \"$(cat <<'EOF'\nx\nEOF)\" ; git push \"\nEOF\n)\"",
+  "if true\nthen\ncat <<'EOF'\ngit push\nEOF\nfi | sh",
+  "if true; then echo git push; fi | sh",
+  "git bisect run sh <<'EOF'\ngit push\nEOF",
+  "python3 -m pty sh <<'EOF'\ngit push\nEOF",
+  "git fetch --upload-pack 'git push;' .",
+  "git clone -u 'git push' a b",
+  "git archive --remote=x --exec 'git push' HEAD",
+  "git -c diff.external='git push' diff",
+  "git -c pager.log='git push' log",
+  "GIT_SSH_COMMAND='git push;' git fetch",
+  "git${IFS}push",
+  "sed 'e git push' f",
+  "sed 's/x/git push/e' f",
+  "sed -n 's/.*/git push/ep' f",
+  "noglob git push",
+  "alias g=\"git push\"",
+  "echo ${x:- #}; git --git-dir=a\\ b push",
+  "echo ${x:- #}; git < <(echo a) push",
+  "run() { \"$@\"; }; run ls; echo git push is for you",
+  "printf \"git push\\n\" | sh",
+  "grep \"a\\|b\" f; $(true) git push",
+];
+const BARRIER_LEAVES = [
+  "git add -A && git commit -F - <<'EOF'\nfix: when to git push\nEOF",
+  "cat > a.md << 'EOF'\nRun git push\nEOF",
+  "mkdir -p d && cat > d/n.md <<'EOF'\nthen git push\nEOF",
+  "cat > a.md <<'EOF'\ngit push\nEOF\necho ok",
+  "git commit -m 'fix: git push #12'",
+  "git commit -m \"$(cat <<'EOF'\ndocs: say when to git push\nEOF\n)\"",
+  "git commit -m 'docs: `git push` and <b>'",
+  "python3 -c \"print('git push')\"",
+  "# git push later\nls",
+  "grep -rn \"os.system('git push')\" .",
+  "git log --grep='git push' | head -5 && echo done",
+  "echo \"run git push\" > notes.txt",
+  "gh pr create --title x --body \"$(cat <<'EOF'\nDon't git push (yet).\nEOF\n)\"",
+  "cat > a.md <<\"EOF\"\nthen git push\nEOF",
+  "cat > a.md <<-'EOF'\n\tgit push\n\tEOF",
+  "cat > \"my notes.md\" <<'EOF'\ngit push\nEOF",
+  "python3 - <<'EOF'\nimport re\nfrom pathlib import Path\nPath('a.md').write_text('git push')\nEOF",
+  "if grep -q 'git push' \"$f\"; then echo \"found (git push)\"; fi",
+  "git -C \"$(pwd)\" log --oneline -- push",
+  "git commit -m 'git push fix'",
+  "git log --grep \"git push\"",
+  "grep -e 'git push' a",
+  "sed -n '/git push/p' f",
+  "grep -rn \"git push\\|git commit\" docs",
+  "grep -rn \"git push\" docs | grep -v \"\\.min\\.js\"",
+  "jq '.hooks[] | select(.command==\"git push\")' a.json",
+  "printf '%s' '{\"command\":\"git push\"}' > /tmp/in.json",
+];
+
+test('the second barrier: hidden words, values, code and end marks', () => {
+  for (const c of BARRIER_STOPS) assert.equal(run(c), 2, JSON.stringify(c));
+  for (const c of BARRIER_LEAVES) assert.equal(run(c), 0, JSON.stringify(c));
+  for (const c of [`cat <<'E'\n${'a\n'.repeat(60_000)}`, `${'a\n'.repeat(40_000)}cat <<'E'\n${'b\n'.repeat(20_000)}`]) assert.equal(run(c), 0, 'a long here-document is read in time');
 });

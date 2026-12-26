@@ -3,7 +3,8 @@
 One file per chat (session), in the plugin's own data folder, never in a project or a repository:
     <the plugin's data folder>/open-points/<session id>.md      (hook_support.data_folder)
 One point per line while open: "- [ ] Question: ..." for what waits on the user's answer, "- [ ] Task: ..." for work to
-do (one with neither mark counts as a question); "- [x] ..." once it is done, decided, or set aside by the user. Used by
+do (one with neither mark counts as a question); "- [ ] Later: ..." for one the user himself put off: it stays on the
+list and holds nothing up; "- [x] ..." once it is done, decided, or set aside by the user. Used by
 prompt_reminder.py (which names the file) and the gates (conditions.py).
 """
 import os
@@ -20,6 +21,10 @@ OPEN = re.compile(rf"[\s>{MARKS}]*(?:(?:[-*+•\u2013\u2014]|\d+[.)])[\s{MARKS}]
 TASK = re.compile(rf"[*_`{MARKS}]*(?:tasks?|(?:ال)?مهمّ?ة)\b[*_`]*\s*(?:\([^)]{{0,40}}\))?\s*:", re.IGNORECASE)
 
 
+LATER = re.compile(rf"[*_`{MARKS}]*(?:later|لاحق(?:\u064b?\u0627\u064b?)?)[*_`]*\s*(?:\([^)]{{0,80}}\))?\s*:",
+                   re.IGNORECASE)
+
+
 def is_question(point):
     """Whether an open point waits on the user: every one not marked as a task (card 0014)."""
     return not TASK.match(point)
@@ -34,8 +39,17 @@ def path_for(session_id):
 
 
 def open_points(session_id):
-    """The points still open in this chat's list; none when the file doesn't exist.
+    """The points still open in this chat's list, without those put off; none when the file doesn't exist.
     Raises OSError when the list exists but can't be read."""
+    return [p for p in unticked(session_id) if not LATER.match(p)]
+
+
+def later_points(session_id):
+    """The points the user put off, each still on the list."""
+    return [p for p in unticked(session_id) if LATER.match(p)]
+
+
+def unticked(session_id):
     try:
         with open(path_for(session_id), encoding="utf-8-sig", errors="replace") as f:
             found = []

@@ -139,8 +139,8 @@ test('registry: every guard has a function in its stage module, every function a
   check(guardsJson().guards, 'fixture');
   const real = join(SCRIPTS, 'guards.json');
   if (existsSync(real)) check(JSON.parse(readFileSync(real, 'utf8')).guards, 'guards.json');
-  assert.deepEqual(Object.keys(registry).filter((n) => registry[n].failClosed).sort(), ['done_gate', 'guard_data_protected', 'guard_data_protected_shell', 'reader_only_answers', 'reading_brief', 'ready_gate', 'ready_gate_agents', 'ready_gate_shell', 'release_guard']);
-  assert.deepEqual(Object.keys(registry).filter((n) => !registry[n].override).sort(), ['guard_data_protected', 'guard_data_protected_shell', 'reader_alone', 'reader_only_answers', 'reading_brief', 'release_guard']);
+  assert.deepEqual(Object.keys(registry).filter((n) => registry[n].failClosed).sort(), ['connector_writes', 'done_gate', 'guard_data_protected', 'guard_data_protected_shell', 'reader_only_answers', 'reading_brief', 'ready_gate', 'ready_gate_agents', 'ready_gate_shell', 'release_guard']);
+  assert.deepEqual(Object.keys(registry).filter((n) => !registry[n].override).sort(), ['connector_writes', 'guard_data_protected', 'guard_data_protected_shell', 'reader_alone', 'reader_only_answers', 'reading_brief', 'release_guard']);
 });
 
 test('registry: a function registered in two modules stops the engine loading', () => {
@@ -434,7 +434,7 @@ test('fixed_clock: DOVESTAR_NOW set to a number when a session starts is said; u
   }
 });
 
-test('hooks_wired: a folder in no repository stands for the only clone right below it', () => {
+test('a folder in no repository stands for the only clone one or two folders below it', () => {
   const w = world();
   const found = () => run(w, 'session-start', { source: 'startup' }).all;
   const clone = join(w.project, 'app');
@@ -447,6 +447,16 @@ test('hooks_wired: a folder in no repository stands for the only clone right bel
   assert.doesNotMatch(found(), /hooks_wired/);
   mkdirSync(join(w.project, 'other', '.git'), { recursive: true });
   assert.match(found(), /hooks_wired.*not a git repository/s, 'several: which is meant is unknown');
+  const deep = world();   // owner/project, as a cloud chat clones it
+  const below2 = join(deep.project, 'owner', 'app');
+  mkdirSync(below2, { recursive: true });
+  gitRepo({ ...deep, project: below2 });
+  mkdirSync(join(deep.project, '.cache', 'tool', '.git'), { recursive: true });
+  assert.match(run(deep, 'session-start', { source: 'startup' }).all, /hooks_wired.*in app, no git hook is installed/s, 'two folders below; a tool\'s hidden copy is none');
+  putPlan(deep, confirmed({ size: 'M', parts: [{ name: 'a', owner: 'main', role: 'developer', risk: 'normal', files: ['src/a/**'] }] }), profile({ guardModes: {} }));
+  assert.doesNotMatch(write(deep, 'owner/app/src/a/x.js').all, /was not in the plan|in no part of the plan/, 'a planned file, from the folder above');
+  mkdirSync(join(deep.project, 'owner', 'other', '.git'), { recursive: true });
+  assert.match(run(deep, 'session-start', { source: 'startup' }).all, /hooks_wired.*not a git repository/s, 'two of them');
   mkdirSync(join(clone, 'sub'));
   const below = spawnSync('python3', ['-B', '-c', 'import sys, project_facts; print(project_facts.git_hooks_installed(sys.argv[1]))', join(clone, 'sub')], { encoding: 'utf8', env: w.vars });
   assert.equal(below.stdout, 'None\n', `a folder inside the repository: the path is read from its top ${below.stderr}`);
@@ -1371,8 +1381,8 @@ test('done_gate: a yes reaches no other plan, no other command of a tool that ru
   const other = world();
   putPlan(other, {}, profile({ deliveryTools: ['mcp__sh__run'] }));
   seed(other, 'open-points', 's1.md', '- [ ] one\n');
-  for (const [tool, a, b] of [['mcp__sh__run', { cmd: 'deploy a' }, { cmd: 'deploy b' }], ['mcp__github__merge_pull_request', { pullNumber: 1 }, { pullNumber: 2 }],
-    ['mcp__github__delete_file', { repo: 'a', path: 'README.md' }, { repo: 'live', path: 'README.md' }]]) {
+  for (const [tool, a, b] of [['mcp__sh__run', { cmd: 'deploy a' }, { cmd: 'deploy b' }], ['mcp__github__create_pull_request', { title: 'a' }, { title: 'b' }],
+    ['mcp__github__issue_write', { repo: 'a', title: 'x' }, { repo: 'live', title: 'x' }]]) {
     const call = (tool_input) => run(other, 'delivery', { tool_name: tool, tool_input });
     const asked = call(a);
     assert.equal(asked.status, 2);
@@ -3451,7 +3461,7 @@ test('ready_gate_shell: every way a line can write a project file waits; a compa
   const p = w.project;
   for (const c of ['echo x >& src/a/x.js', 'echo x &> src/a/x.js', 'echo x >| src/a/x.js', "bash -c 'echo x > src/a/x.js'", "bash -lc 'echo x > src/a/x.js'", "eval 'echo x > src/a/x.js'",
     "sed -e s/a/b/ -i src/a/x.js", 'find src -name x -delete', 'find . -delete', 'find src -exec rm {} \\;', 'find src -ok rm {} \\;', 'find src -fprint src/list', 'ls | xargs rm', 'ls src | xargs -I{} cp /tmp/x {}', 'ls | xargs touch /tmp/a',
-    'git checkout main', 'git checkout -- src/a/x.js', 'git restore src/a/x.js', 'git reset --hard', 'git stash', 'git clean -fd', 'git rm src/a/x.js', 'git mv a b', 'git apply /tmp/x.diff', 'git switch main',
+    'git checkout main', 'git checkout -- src/a/x.js', 'git restore src/a/x.js', 'git reset --hard', 'git stash', 'git clean -fd', 'git rm src/a/x.js', 'git mv a b', 'git apply /tmp/x.diff', 'git apply --stat --app /tmp/x.diff', 'git switch main',
     `git -C ${p} checkout main`, 'patch -p1 < /tmp/x.diff', 'patch src/a/x.js /tmp/x.diff', 'tar xf /tmp/a.tar', 'unzip /tmp/a.zip', 'unzip -q /tmp/a.zip -d src', '7z x /tmp/a.7z', 'gunzip src/a.gz', 'cpio -i < /tmp/a',
     `ln -s ${p}/src /tmp/dv-l; echo x > /tmp/dv-l/a.js`, `ln -sfn ${p} /tmp/dv-l && touch /tmp/dv-l/a.js`, 'cd src && touch ../../x.js', 'cd src; echo x > a/x.js', '(( a > b )); echo x > src/a/x.js', 'echo [[ > src/a/x.js',
     '((echo a > src/a/x.js); (echo b))', '[[ a > b ]] > src/a/x.js']) assert.ok(stopped(c), c);

@@ -38,7 +38,6 @@ const PUSHES = [
 const HARMLESS = [
   `python3 -c "print('git push')"`, `python3 -c "import subprocess; subprocess.run(['git','log'])"`,
   "cat > f.py <<'EOF'\nimport os\nos.system('git push')\nEOF",
-  "python3 - <<'EOF'\nopen('a','w').write(\"subprocess.run(['git','push'])\")\nEOF",
   `node -e "/x/.exec('git push'); console.log('git push')"`, 'node --test r.mjs', 'python3 -m http.server --help', 'python3 missing.py',
   `grep -rn "os.system('git push')" .`, 'node quiet.mjs', 'python3 -c "it doesn"',
 ];
@@ -58,6 +57,8 @@ test('a push that a program on the line starts is stopped, and a text that only 
     assert.match(r.err, /git push is blocked.*started by/, command);
   }
   for (const command of HARMLESS) assert.doesNotMatch(shell(w, command).err, /release_guard/, command);
+  const text = "python3 - <<'EOF'\nopen('a','w').write(\"subprocess.run(['git','push'])\")\nEOF";
+  assert.match(shell(w, text).err, /can't be told for certain/, 'only writes a text, but one that could start a program (decision 0056)');
 });
 
 test('a here-document is read to its own end, and thousands of them in one pass', () => {
