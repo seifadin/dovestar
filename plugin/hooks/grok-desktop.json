@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" session-start grok-desktop",
+        "timeout": 10
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" prompt grok-desktop",
+        "timeout": 10
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" write grok-desktop",
+        "timeout": 10,
+        "matcher": "^(Write|StrReplace|EditNotebook|Delete)$"
+      },
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" agent-start grok-desktop",
+        "timeout": 10,
+        "matcher": "^Task$"
+      },
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" shell grok-desktop",
+        "timeout": 10,
+        "matcher": "^Shell$"
+      },
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" delivery grok-desktop",
+        "timeout": 10
+      }
+    ],
+    "beforeMCPExecution": [
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" delivery grok-desktop",
+        "timeout": 10
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" after-check grok-desktop",
+        "timeout": 10,
+        "matcher": "^(Shell|Task)$"
+      },
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" carried grok-desktop",
+        "timeout": 10
+      }
+    ],
+    "preCompact": [
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" compaction grok-desktop",
+        "timeout": 10
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "bash \"${CURSOR_PLUGIN_ROOT}/scripts/guard.sh\" agent-stop grok-desktop",
+        "timeout": 10
+      }
+    ]
+  }
+}

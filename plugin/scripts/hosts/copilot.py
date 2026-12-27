@@ -4,8 +4,8 @@ fields and tool names, with these differences:
 
   - a file's fields are path, file_text, old_str and new_str; what a call gave back is tool_result;
   - a denial is JSON on stdout with exit 0: beside exit 2 its reason is thrown away, whatever the reference says;
-  - what the hook of the work owner's message says is dropped: it is kept (carry) for userPromptTransformed, which fires
-    next and may add to what the model reads;
+  - what the hook of the work owner's message says is dropped: it is kept for userPromptTransformed, which fires next
+    and may add to what the model reads;
   - an agent's calls carry the agent's own id as the session: the chat is its parent. An agent started by an agent can't
     be followed to the chat, so nothing is confirmed for it;
   - its shell tool is called Bash on Windows too, where it runs PowerShell;
@@ -13,13 +13,10 @@ fields and tool names, with these differences:
 
 VS Code's older Local sessions fire the same hooks with tool names of their own and for every tool (KINDS in plain.py):
 those names are taken from its documentation and source, not seen."""
-import contextlib
 import json
 import os
 import re
 import sys
-
-from hook_support import chat_file, data_folder
 
 from hosts import plain, port
 from hosts.plain import (  # noqa: F401 - the port's answers that this host shares with the others
@@ -28,9 +25,11 @@ from hosts.plain import (  # noqa: F401 - the port's answers that this host shar
     KNOWS_LEVELS,
     MAIN_SHELL,
     SHELL_TOOLS,
+    began,
     concerns,
     forced_effort,
     judges_call,
+    keep,
     keeps_record,
     loosened,
     policy,
@@ -38,6 +37,7 @@ from hosts.plain import (  # noqa: F401 - the port's answers that this host shar
     protects,
     sandbox,
     settings_files,
+    take,
     turns,
     typed,
     usage,
@@ -48,7 +48,7 @@ from hosts.plain import (  # noqa: F401 - the port's answers that this host shar
 NAME = "GitHub Copilot"
 WIRING = ("hooks", "copilot.json")
 ABSENT = ("tool-batch", "config-change", "turn-failed")   # the stages it has no hook for
-UNHEARD = ("PreCompact",)
+UNHEARD = ("UserPromptSubmit", "PreCompact")
 CARRIES = True
 LOADS_AGENTS = True
 START_NOTE = None
@@ -150,29 +150,12 @@ def reply(entry, denial, text, shown=None):
     return port.Reply(json.dumps(said, ensure_ascii=False) + "\n" if said else "", "", 0)
 
 
-def carried_file(session):
-    return chat_file(os.path.join(data_folder(), "carried"), session, ".txt")
-
-
-def carry(event, said):
-    """Keep what the hook of the work owner's message answered, for the hook that follows it."""
-    path, text = carried_file(event.session), json.loads(said).get("additionalContext", "") if said else ""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8", errors="replace") as f:
-        f.write(text)
-
-
-def carried(event, data):
-    """The answer of the hook that follows the message: the message with what was kept for it, once; "" for none."""
+def telling(event, data, text):
+    """The answer of the hook that follows the message: the message, with what was kept added to it."""
     whole = data.get("transformedPrompt")
     if event.agent_id or not isinstance(whole, str):
         return ""
-    path, text = carried_file(event.session), ""
-    with contextlib.suppress(OSError):
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        os.remove(path)
-    return json.dumps({"modifiedTransformedPrompt": f"{whole}\n\n{text}"}, ensure_ascii=False) + "\n" if text else ""
+    return json.dumps({"modifiedTransformedPrompt": f"{whole}\n\n{text}"}, ensure_ascii=False) + "\n"
 
 
 def version():

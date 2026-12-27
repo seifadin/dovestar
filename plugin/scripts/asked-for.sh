@@ -17,3 +17,10 @@ asked_for() {
   for file in "${data}"/plans/*.json; do [[ -e "${file}" ]] && return 0; done   # from a version before that sign
   return 1
 }
+
+# Whether a note waits for the next hook that is heard (hosts/plain.py, keep).
+anything_kept() {
+  local file
+  for file in "${CLAUDE_PLUGIN_DATA:-${HOME}/.dovestar}"/carried/*.json; do [[ -e "${file}" ]] && return 0; done
+  return 1
+}

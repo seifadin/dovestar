@@ -217,7 +217,7 @@ def run_stage(ctx, guards, warnings, notes):
 def keep_unheard(ctx, entry, denial, said):
     """What a stage said that this host never shows the model, kept for the work owner's next message. Beside a denial
     it was heard."""
-    if not denial and entry["event"] in HOST.UNHEARD:
+    if not denial and entry["event"] in HOST.UNHEARD and not HOST.CARRIES:
         ctx.state["notices"] += [n for n in dict.fromkeys(said) if n not in ctx.state["notices"]]
 
 
@@ -230,10 +230,13 @@ def bookkeep(ctx):
         role = base_role(ctx.event.started_role) or "general-purpose"
         if role == reading.ROLE:   # no part of the work, so no run of the plan
             return
-        state["agentRuns"] += 1
-        state["agentStarts"][role] = state["agentStarts"].get(role, 0) + 1
+        for one in ctx.event.writes:
+            started = base_role(one.started_role) or "general-purpose"
+            state["agentRuns"] += 1
+            state["agentStarts"][started] = state["agentStarts"].get(started, 0) + 1
         owner = OWNER.search(ctx.event.brief)
-        if ctx.event.call_id and (owner or not ctx.event.names_agents):   # else its role is told at its end only here
+        single = ctx.event.call_id and len(ctx.event.writes) == 1
+        if single and (owner or not ctx.event.names_agents):   # else its role is told at its end only here
             state["pendingAgents"][ctx.event.call_id] = {"owner": owner.group(1) if owner else None, "role": role}
     elif ctx.stage == "prompt" and not ctx.event.names_agents:   # a start that failed waits for no agent
         state["pendingAgents"] = {k: a for k, a in state["pendingAgents"].items() if a.get("begun")}
@@ -485,24 +488,35 @@ def execute(entry, event, warnings):
 
 def emit(entry, denial, notes, warnings, shown=None):
     extra = list(dict.fromkeys(w if w.startswith("Dovestar") else f"Dovestar: {w}" for w in warnings))   # each once
-    answer = HOST.reply(entry, denial, "\n".join(extra if denial else notes + extra), shown)
+    text = "\n".join(extra if denial else notes + extra)
+    answer = HOST.reply(entry, denial, text, shown)
     sys.stderr.write(answer.err)
     sys.stdout.write(answer.out)
-    return answer
+    return answer, "" if denial else text
 
 
-def carry(event, answer):
-    """Where the host drops what the hook of the work owner's message says, keep it for the hook that follows."""
-    if HOST.CARRIES and not answer.status:
-        guarded(lambda: HOST.carry(event, answer.out), "guard prompt carry")
+def carry(entry, event, text):
+    """Where the host drops what this hook says, keep it for the next one that is heard."""
+    if HOST.CARRIES and text and entry["event"] in HOST.UNHEARD:
+        guarded(lambda: HOST.keep(event.session, entry["event"], text), "guard carry")
 
 
-def carried(raw):
-    """The hook that follows the work owner's message, for such a host: 0, whatever happens."""
-    def answer():
-        data = json.loads(raw)
-        return HOST.carried(HOST.read(data), data)
-    said, _ = guarded(answer, "guard carried") if HOST.CARRIES else ("", None)
+def carried(data):
+    """The next hook that is heard, for such a host: what was kept for it, once."""
+    event = HOST.read(data)
+    if not HOST.CARRIES or event.agent_id or not HOST.telling(event, data, "?"):
+        return ""
+    text = HOST.take(event.session)
+    return HOST.telling(event, data, text) if text else ""
+
+
+# The hooks that judge nothing: what each answers, for an input that can be read.
+HELPERS = {"carried": carried, "agent-began": lambda data: HOST.began(data) or ""}
+
+
+def helped(name, raw):
+    """One of them: 0, whatever happens."""
+    said, _ = guarded(lambda: HELPERS[name](json.loads(raw)), f"guard {name}")
     sys.stdout.write(said or "")
     return 0
 
@@ -513,8 +527,8 @@ def main(argv):
                           for n, e in checks.everything().items()}, indent=1))
         return 0
     name = argv[1] if len(argv) > 1 else ""
-    if name == "carried":
-        return carried(sys.stdin.read())
+    if name in HELPERS:
+        return helped(name, sys.stdin.read())
     entry = stage_entries().get(name)
     unlisted = entry is None
     if unlisted:   # stages.json can't be read, or doesn't list the stage: the checks that can't be overridden still run
@@ -543,9 +557,8 @@ def main(argv):
     denial, notes, warnings, shown = execute(entry, call, warnings) if concerned else (None, [], [], None)
     if unlisted and entry["failClosed"] and not denial:   # closed by definition: the shell stage blocks
         denial = "Dovestar: stages.json does not name the shell stage, so the command was blocked."
-    answer = emit(entry, denial, notes, warnings, shown)
-    if name == "prompt" and concerned:
-        carry(call, answer)
+    answer, text = emit(entry, denial, notes, warnings, shown)
+    carry(entry, call, text)
     return answer.status
 
 

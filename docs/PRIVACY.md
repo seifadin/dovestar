@@ -6,9 +6,9 @@ What Dovestar does with your data. It covers the plugin and the Dovestar server 
 
 It runs on your computer, or in the cloud session Claude Code runs in. It keeps its own records there, in the plugin's data folder: whether you want its guards on in a project, the plan, counts, open points, the last vulnerability check's result, the numbers it learns from use, and an error log. Nothing in them is sent to Dovestar's maintainer, and there is no usage tracking.
 
-In GitHub Copilot, Codex and Gemini CLI it works the same way and reads only what the tool gives its hooks and the project's files, not the tool's record of the chat. For Copilot it keeps its own reminder for a moment, in the same folder, until the next hook has read it.
+In GitHub Copilot, Codex, Gemini CLI, Grok Build and Antigravity it works the same way and reads only what the tool gives its hooks and the project's files, not the tool's record of the chat. For Copilot and Grok Build it keeps its own notes for a moment, in the same folder, until the next hook has read them; for Grok Build also which chat started an agent, by their ids, in its desktop app with the agent's role and when each chat was last heard from, and the reasons of its latest twenty stops. In Grok Build's desktop app its install command, which you run yourself, adds Dovestar's hooks to `~/.cursor/hooks.json` and keeps a copy of that file as it was.
 
-In Claude Code and GitHub Copilot, while a plan waits for your yes, it keeps your last message there, so that a separate agent can judge whether it was a yes.
+In Claude Code, GitHub Copilot and Grok Build, while a plan waits for your yes, it keeps your last message there, so that a separate agent can judge whether it was a yes.
 
 In a chat of Claude Code where its guards run, it also reads the record Claude Code keeps of that chat on the same computer. It looks up your own messages to check that a recorded yes is really yours, and the counts of tokens and the model names, to estimate what the work costs. It copies nothing else of the chat, and sends nothing of that record anywhere. In a chat where nobody asked for Dovestar, it reads none of it.
 

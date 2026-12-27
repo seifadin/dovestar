@@ -32,7 +32,7 @@ test('every adapter answers everything the port names', () => {
   const named = [...doc.matchAll(/^ {2}([A-Za-z_]+)(?:\(|\s{2,})/gm)].map((m) => m[1]);
   assert.ok(named.length >= 8, named.join(' '));
   const lacks = py(`import importlib\nprint(json.dumps({n: [a for a in ${JSON.stringify(named)} if not hasattr(importlib.import_module("hosts." + m), a)] for n, m in hosts.ADAPTERS.items()}))`);
-  assert.deepEqual(lacks, { 'claude-code': [], copilot: [], codex: [], 'gemini-cli': [] });
+  assert.deepEqual(lacks, { 'claude-code': [], copilot: [], codex: [], 'gemini-cli': [], grok: [], 'grok-desktop': [], antigravity: [] });
 });
 
 test('each kind of tool call is told apart, and a call is read lazily', () => {
@@ -56,9 +56,9 @@ test('a denial and a note are told the way the host reads them', () => {
 
 const PLUGIN = join(SCRIPTS, '..');
 const json = (...path) => JSON.parse(readFileSync(join(PLUGIN, ...path), 'utf8'));
-const OTHERS = ['copilot', 'codex', 'gemini-cli'];
+const OTHERS = ['copilot', 'codex', 'gemini-cli', 'grok', 'grok-desktop'];
 const ask = (code, env) => {
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:DOVESTAR_HOST|COPILOT_|CODEX_|GEMINI_)/.test(k)));
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:DOVESTAR_HOST|COPILOT_|CODEX_|GEMINI_|GROK_)/.test(k)));
   const r = spawnSync('python3', ['-B', '-c', `import json,hosts\nh=hosts.current()\nprint(json.dumps(${code}))`], { encoding: 'utf8', env: { ...clean, PYTHONPATH: SCRIPTS, ...env } });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
@@ -69,24 +69,56 @@ test('a hook runs with the adapter its wiring names, a script with its shell\'s'
   assert.equal(chosen({}), 'Claude Code');
   assert.equal(chosen({ DOVESTAR_HOST: 'codex', COPILOT_CLI: '1' }), 'Codex', 'the wiring comes first');
   assert.equal(chosen({ DOVESTAR_HOST: 'nothing-known' }), 'Claude Code');
-  assert.deepEqual([chosen({ COPILOT_CLI: '1' }), chosen({ CODEX_THREAD_ID: 'x' }), chosen({ GEMINI_CLI: '1' })], ['GitHub Copilot', 'Codex', 'Gemini CLI']);
+  assert.deepEqual([chosen({ COPILOT_CLI: '1' }), chosen({ CODEX_THREAD_ID: 'x' }), chosen({ GEMINI_CLI: '1' }), chosen({ GROK_AGENT: '1' })], ['GitHub Copilot', 'Codex', 'Gemini CLI', 'Grok Build']);
 });
 
 test('each host has a hook for every stage but those its adapter says it lacks, under its own name', () => {
   const stages = json('scripts', 'stages.json').stages.map((s) => s.name);
   for (const host of OTHERS) {
     const [wiring, absent, carries] = ask('[h.WIRING, h.ABSENT, h.CARRIES]', { DOVESTAR_HOST: host });
-    const hooks = Object.values(json(...wiring).hooks).flat().flatMap((e) => e.hooks);
+    const hooks = Object.values(json(...wiring).hooks).flat().flatMap((e) => e.hooks ?? [e]);
     const wired = hooks.map((h) => h.command.match(/guard\.sh" ([a-z-]+) ([a-z-]+)$/));
     assert.ok(wired.every((m) => m?.[2] === host), host);
-    assert.deepEqual(wired.map((m) => m[1]).sort(), [...stages.filter((s) => !absent.includes(s)), ...(carries ? ['carried'] : [])].sort(), host);
+    const helpers = [...(carries ? ['carried'] : []), ...(host === 'grok' ? ['agent-began'] : [])];
+    const again = host === 'grok-desktop' ? ['delivery'] : [];   // a server's tool has a hook of its own there
+    assert.deepEqual(wired.map((m) => m[1]).sort(), [...stages.filter((s) => !absent.includes(s)), ...helpers, ...again].sort(), host);
     assert.ok(hooks.every((h) => h.timeout === (host === 'gemini-cli' ? 10000 : 10)), `${host}: ten seconds, in its own unit`);
   }
 });
 
+test('each manifest names its own host\'s hooks', () => {
+  for (const [host, folder] of [['copilot', '.plugin'], ['codex', '.codex-plugin'], ['grok', '.grok-plugin'], ['grok-desktop', '.cursor-plugin']]) {
+    assert.equal(json(folder, 'plugin.json').hooks.replace(/^\.\//, ''), ask('h.WIRING', { DOVESTAR_HOST: host }).join('/'), host);
+  }
+});
+
+test('both of Grok Build\'s hooks files send every tool their adapter knows to its stage', () => {
+  const stageOf = { Bash: 'shell', Monitor: 'shell', Write: 'write', Edit: 'write', Agent: 'agent-start' };
+  for (const [host, tools] of [['grok', 'h.TOOLS'], ['grok-desktop', 'h.plain.CURSOR_TOOLS']]) {
+    const [wiring, known] = ask(`[h.WIRING, ${tools}]`, { DOVESTAR_HOST: host }), { hooks } = json(...wiring);
+    const before = hooks.PreToolUse ?? hooks.preToolUse, after = hooks.PostToolUse ?? hooks.postToolUse;
+    const takes = (list, stage, tool) => list.some((e) => (e.hooks ?? [e])[0].command.includes(`guard.sh" ${stage} `) && new RegExp(`^(?:${e.matcher})$`).test(tool));
+    for (const [tool, as] of Object.entries(known).filter(([, name]) => stageOf[name])) {
+      assert.ok(takes(before, stageOf[as], tool), `${host}: ${tool}`);
+      if (stageOf[as] !== 'write') assert.ok(takes(after, 'after-check', tool), `${host}: ${tool}, after`);
+    }
+  }
+});
+
+test('Antigravity\'s hooks are in the portable format: its events, no matcher, every argument apart', () => {
+  const wiring = json('..', 'hooks.json');
+  assert.deepEqual(Object.keys(wiring), ['$schema', 'hooks']);
+  const root = '${PLUGIN_ROOT}/plugin/scripts';
+  assert.deepEqual(Object.fromEntries(Object.entries(wiring.hooks).map(([event, [hook, ...more]]) => [event, [more.length, Object.keys(hook), hook.command, ...hook.args]])), {
+    SessionStart: [0, ['command', 'args'], 'bash', `${root}/guard.sh`, 'session-start', 'antigravity'], UserPromptSubmit: [0, ['command', 'args'], 'bash', `${root}/guard.sh`, 'prompt', 'antigravity'],
+    PreToolUse: [0, ['command', 'args'], 'bash', `${root}/hosts/antigravity/guard-call.sh`, 'before', 'antigravity'], PostToolUse: [0, ['command', 'args'], 'bash', `${root}/hosts/antigravity/guard-call.sh`, 'after', 'antigravity'],
+  });
+  assert.equal(json('..', 'plugin.json').$schema.split('/').at(-2), wiring.$schema.split('/').at(-2), 'both files name one version of the format');
+});
+
 test('every manifest gives the same name, version and description', () => {
   const main = json('.claude-plugin', 'plugin.json');
-  for (const path of [['.plugin', 'plugin.json'], ['.codex-plugin', 'plugin.json'], ['..', 'gemini-extension.json']]) {
+  for (const path of [['.plugin', 'plugin.json'], ['.codex-plugin', 'plugin.json'], ['.grok-plugin', 'plugin.json'], ['..', 'gemini-extension.json'], ['.cursor-plugin', 'plugin.json'], ['..', 'plugin.json']]) {
     const other = json(...path);
     assert.deepEqual([other.name, other.version, other.description], [main.name, main.version, main.description], path.join('/'));
     if (other.hooks) assert.ok(json(...other.hooks.replace('./', '').split('/')).hooks, path.join('/'));

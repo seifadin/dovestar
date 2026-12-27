@@ -1,8 +1,13 @@
-"""What the adapters of the hosts beside Claude Code share (decision 0059). Copilot, Codex and Gemini CLI took over
-the shape of Claude Code's hooks, each with names of its own, so an adapter puts a call into that shape and
-ClaudeEvent reads it. What such a host doesn't tell is answered here, once, in the port's own words for "not known":
-the guards then say nothing about it."""
+"""What the adapters of the hosts beside Claude Code share (decisions 0059 and 0060). Those hosts took over the shape
+of Claude Code's hooks, each with names of its own, so an adapter puts a call into that shape and ClaudeEvent reads it.
+What such a host doesn't tell is answered here, once, in the port's own words for "not known": the guards then say
+nothing about it."""
+import contextlib
+import json
+import os
 import re
+
+from hook_support import chat_file, data_folder, locked
 
 from hosts import claude_code, port
 from hosts.claude_code import ClaudeEvent
@@ -19,6 +24,17 @@ CARRIES = False
 KINDS = {"write": (port.WRITE,), "agent-start": (port.AGENT,), "shell": (port.SHELL, port.POWERSHELL),
          "after-check": (port.SHELL, port.AGENT)}
 ROLE_LINE = re.compile(r"(?im)^[ \t>*_#-]*Role:[ \t*_`]*(?:dovestar:)?([a-z][a-z-]*)")
+# Cursor's names of tools and fields: Grok Build's desktop app keeps them, and its terminal tool gives them too since
+# 2.0.
+CURSOR_TOOLS = {"Shell": "Bash", "Write": "Write", "StrReplace": "Edit", "EditNotebook": "Edit", "Delete": "Edit",
+                "Task": "Agent"}
+CURSOR_FIELDS = {"path": "file_path", "target_file": "file_path", "target_notebook": "file_path",
+                 "contents": "content", "old_str": "old_string", "new_str": "new_string",
+                 "agent_type": "subagent_type"}
+CURSOR_QUIET = (r"Read|List|Grep|Glob|Fetch|ReadLints|ListMcpResources|FetchMcpResource|ComputerUse|RecordScreen"
+                r"|WriteShellStdin|WebSearch|WebFetch|SemanticSearch|TodoWrite|AskQuestion|SwitchMode|Skill|Await\w*")
+LEVELS = 5   # how deep an agent started by an agent is followed to its chat
+CUT_PATH = re.compile(r'"(?:file_path|path)"\s*:\s*"((?:[^"\\]|\\.)*)"')
 PATCH_FILE = re.compile(r"\*\*\* (?:(?:Add|Update|Delete) File|Move to):[ \t]*(\S.*)")
 
 
@@ -45,13 +61,14 @@ def patched(patch):
 
 class Event(ClaudeEvent):
     """A call put into Claude Code's shape; given: its input as the host gave it; files: [(path, text)] when one call
-    writes several."""
+    writes several; inputs: the input of each when one call starts several agents."""
     names_agents = False
 
-    def __init__(self, data, given=None, files=()):
+    def __init__(self, data, given=None, files=(), inputs=()):
         super().__init__(data)
         self.raw_input = given if given is not None else self.raw_input
-        self.files = list(files)
+        self.stray = data.get("stray")
+        self.inputs = [{"file_path": path, "content": text} for path, text in files] or list(inputs)
 
     @property
     def command(self):
@@ -65,11 +82,10 @@ class Event(ClaudeEvent):
 
     @property
     def writes(self):
-        """One event for each file the call writes."""
-        if not self.files[1:]:   # one file is the call itself
+        """One event for each file the call writes, or for each agent it starts."""
+        if not self.inputs[1:]:   # one is the call itself
             return (self,)
-        return tuple(Event({**self.data, "tool_input": {"file_path": path, "content": text}}, self.raw_input)
-                     for path, text in self.files)
+        return tuple(type(self)({**self.data, "tool_input": one}, self.raw_input) for one in self.inputs)
 
 
 def concerns(entry, event):
@@ -83,6 +99,87 @@ def concerns(entry, event):
 
 judges_call = claude_code.judges_call
 reply = claude_code.reply
+began = claude_code.began
+
+
+def parent_file(agent):
+    return chat_file(os.path.join(data_folder(), "agents"), agent, ".txt")
+
+
+def keep_parent(agent, chat):
+    """Keep which chat (or which agent) started an agent."""
+    if isinstance(agent, str) and isinstance(chat, str) and agent and agent != chat:
+        path = parent_file(agent)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            f.write(chat)
+        os.replace(path + ".new", path)   # a call of the agent may be reading it
+
+
+def chat_of(session):
+    """The chat that a session belongs to: itself, or the one its start was kept for, up through agents of agents."""
+    for _ in range(LEVELS):
+        try:
+            with open(parent_file(session), encoding="utf-8") as f:
+                session = f.read()
+        except (OSError, TypeError, ValueError):
+            break
+    return session
+
+
+def kept_file(session):
+    return chat_file(os.path.join(data_folder(), "carried"), session, ".json")
+
+
+def keep(session, event, text):
+    """Keep what a hook that is not heard had to say for the next one that is: of the start and of the work owner's
+    message the latest, of the calls since then each once."""
+    path = kept_file(session)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with locked(path):
+        notes = kept(path)
+        before = notes.pop(event, "")
+        if event not in ("SessionStart", "UserPromptSubmit") and before:
+            text = before if text in before else f"{before}\n{text}"
+        with open(path, "w", encoding="utf-8", errors="replace") as f:
+            json.dump({**notes, event: text}, f)
+
+
+def kept(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            found = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in found.items() if isinstance(v, str)} if isinstance(found, dict) else {}
+
+
+def take(session):
+    """What was kept for this chat, once."""
+    path = kept_file(session)
+    if not os.path.exists(path):   # the usual case, at every call
+        return ""
+    with locked(path):
+        notes = kept(path)
+        with contextlib.suppress(OSError):
+            os.remove(path)
+    return "\n".join(notes.values())
+
+
+def readable(text):
+    """The start of an input that the host cut off, as far as it can be read: the file it names and its text."""
+    found = CUT_PATH.search(text)
+    if not found:
+        return {}
+    with contextlib.suppress(ValueError):
+        return {"file_path": json.loads(f'"{found[1]}"'), "content": text.replace("\\n", "\n").replace('\\"', '"')}
+    return {}
+
+
+def folder(given, cwd):
+    """The folder a command runs in, where the tool's own input names one."""
+    own = given.get("working_directory") or given.get("cwd")
+    return os.path.join(cwd or "", own) if isinstance(own, str) and own else cwd
 
 
 def quiet(tool, given, own):

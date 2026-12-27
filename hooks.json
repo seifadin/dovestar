@@ -1,0 +1,45 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json",
+  "hooks": {
+    "SessionStart": [
+      {
+        "command": "bash",
+        "args": [
+          "${PLUGIN_ROOT}/plugin/scripts/guard.sh",
+          "session-start",
+          "antigravity"
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "command": "bash",
+        "args": [
+          "${PLUGIN_ROOT}/plugin/scripts/guard.sh",
+          "prompt",
+          "antigravity"
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "command": "bash",
+        "args": [
+          "${PLUGIN_ROOT}/plugin/scripts/hosts/antigravity/guard-call.sh",
+          "before",
+          "antigravity"
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "command": "bash",
+        "args": [
+          "${PLUGIN_ROOT}/plugin/scripts/hosts/antigravity/guard-call.sh",
+          "after",
+          "antigravity"
+        ]
+      }
+    ]
+  }
+}

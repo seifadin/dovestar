@@ -11,6 +11,7 @@ run in it to its end. What asks for it:
   - the user answers yes to the one question Dovestar asks by itself, at the first call of a quiet chat that a guard
     would have stopped: an edit of the project, or a push. A no is kept for the project too, and is said at the start of
     each chat there (OFF);
+  - on a host whose agents go by ids that name no chat: a call by an unknown id, beside a guarded chat (guarded_near);
   - always: a project with an overrides file, and an environment with DOVESTAR_GUARDS=always.
 
 Once they run, one line tells the user so (ON, decision 0054), whatever started them.
@@ -31,7 +32,7 @@ import git_reading
 import profile_snapshot
 from data_guard import SED_READS
 from guard_context import MAIN
-from hook_support import data_folder, locked, read_json, write_json
+from hook_support import chat_file, data_folder, locked, read_json, write_json
 from hosts.port import AGENT, POWERSHELL, SHELL, WRITE
 from shell_commands import Unreadable, command_word, simple_commands, words_of, written_plainly
 from shell_writes import FIND_FILES, FIND_WRITES
@@ -198,7 +199,19 @@ def why(ctx):
         return "the environment"
     if profile_snapshot.disk_path(ctx.cwd):
         return "the overrides file"
-    return asked_by(ctx) or ("the user's choice" if choice(ctx) == "on" else None)
+    near = "a guarded chat in this folder" if guarded_near(ctx) else None
+    return asked_by(ctx) or near or ("the user's choice" if choice(ctx) == "on" else None)
+
+
+def guarded_near(ctx):
+    """Whether this call is by an agent whose chat isn't known, on a host whose agents can go by ids of their own, while
+    the guards run in a chat it could belong to: they then run here too, or an agent could push for a guarded chat."""
+    if ctx.event.stray is None:
+        return False
+    if not ctx.event.stray:
+        return choice(ctx) != "off"
+    states = [chat_file(os.path.join(ctx.data_dir, "state"), chat, ".json") for chat in ctx.event.stray]
+    return any(read_json(path, {}).get("guards") for path in states)
 
 
 def mark(ctx):

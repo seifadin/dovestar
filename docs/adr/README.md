@@ -65,3 +65,4 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0057 | [Writes to GitHub are left to the user](0057-writes-to-github-are-left-to-the-user.md) | plugin | 2026-12-26 | Accepted |
 | 0058 | [A point put off holds nothing up](0058-a-point-put-off-holds-nothing-up.md) | plugin | 2026-12-26 | Accepted |
 | 0059 | [Adapters for Copilot, Codex and Gemini CLI](0059-adapters-for-copilot-codex-and-gemini-cli.md) | plugin | 2026-12-26 | Accepted |
+| 0060 | [Adapters for Grok Build and Antigravity](0060-adapters-for-grok-build-and-antigravity.md) | plugin | 2026-12-27 | Accepted |

@@ -7,6 +7,7 @@ import { SCRIPT, answer, problems } from '../scripts/live-hosts.js';
 const requests = {
   copilot: (results) => ({ tools: [{}], messages: results.map((content) => ({ role: 'tool', content })) }),
   codex: (results) => ({ input: results.map((output) => ({ type: 'function_call_output', output })) }),
+  grok: (results) => ({ tools: [{}], messages: results.map((content) => ({ role: 'tool', content })) }),
   gemini: (results) => ({ tools: [{ name: 'write_file' }], contents: [{ parts: results.map((r) => ({ functionResponse: { response: r } })) }] }),
 };
 

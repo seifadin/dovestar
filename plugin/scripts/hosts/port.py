@@ -35,10 +35,13 @@ An adapter is a module with these names:
   WIRING                     the steps from the plugin's folder to the file that wires its hooks
   ABSENT                     the stages it has no hook for
   UNHEARD                    the events (as stages.json names them) whose notes never reach the model: they are kept
-                             for the work owner's next message
-  CARRIES                    whether what the hook of his message says has to be added by a second one: then also
-                             carry(event, said), which keeps that answer, and carried(event, data), the
-                             second one's answer
+                             for the work owner's next message, or, with CARRIES, for the next hook that is heard
+  CARRIES                    whether that next hook is wired as the stage `carried`, because not even the hook of his
+                             message is heard: then also keep(session, event, text) and take(session), which hold them
+                             till then, and telling(event, data, text), that hook's answer with them, or ""
+                             where it can't tell them
+  began(data)                where an agent's calls name only the agent: keeps which chat started it (the stage
+                             `agent-began`)
   KNOWS_LEVELS               whether the levels' models are this host's, so that a model can be judged by them
   LOADS_AGENTS               whether the plugin's agents run there, the one that judges a yes in other words included
   START_NOTE                 what the session is told when the guards start, {root} being the plugin's folder, or None
@@ -78,6 +81,7 @@ class Event(abc.ABC):
     # ----- the tool call
     tool = kind = call_id = None
     raw_input = None                  # as given, for the hand-over reading
+    stray = None                      # by an unknown agent: the chats it could belong to, () when none is known
     names_agents = True               # whether starting an agent gives its id, and an agent's calls carry it
 
     @property

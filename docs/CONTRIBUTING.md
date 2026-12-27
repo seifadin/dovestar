@@ -26,7 +26,7 @@ If you work on other projects, list their names in `.git/info/dovestar-blocked-n
 | `npm run lint:style` | ruff over the plugin's and the server's Python (`ruff.toml`) and shellcheck at its strictest over every shell script |
 | `npm run check` | Everything the push hook runs: the tests, markdownlint, the style check, the names check over every file and the plugin's validation |
 | `node scripts/github-writes.js` | Compares the guard's list of GitHub writes that go on with the permissions GitHub publishes ([0057](adr/0057-writes-to-github-are-left-to-the-user.md)); run it when a release is prepared, it needs the internet |
-| `node scripts/live-hosts.js <folder>` | Runs the plugin in the real Copilot CLI, Codex and Gemini CLI with a scripted model, and looks whether the guards work there ([0059](adr/0059-adapters-for-copilot-codex-and-gemini-cli.md)); the script's first lines say how to install them into the folder. Run it when a release is prepared |
+| `node scripts/live-hosts.js <folder>` | Runs the plugin in the real Copilot CLI, Codex, Gemini CLI and Grok's terminal tool with a scripted model, and looks whether the guards work there ([0059](adr/0059-adapters-for-copilot-codex-and-gemini-cli.md), [0060](adr/0060-adapters-for-grok-build-and-antigravity.md)); the script's first lines say how to install them into the folder. Run it when a release is prepared |
 | `npm run package` | Builds `dist/dovestar.plugin` |
 
 The browser server is deployed by the maintainer, by hand, after a release that changes `server/` or the plugin files it carries: [server/README.md](../server/README.md).
@@ -50,7 +50,7 @@ Guards follow cards [0002](../practices/0002-guards-never-loosened.md) (never lo
 - **Self-contained** ([card 0007](../practices/0007-projects-self-contained.md)): nothing here names or depends on another project; examples stay generic.
 - **Decisions are recorded** ([card 0008](../practices/0008-decision-records.md)) in `docs/adr/`. A changed decision gets a new record that supersedes the old one; a decision that changes part of an earlier one says so in the first line of its Context ("Refines NNNN"), and the earlier record stays as it is.
 - **Plain words.** Short sentences, no jargon where a plain word works.
-- **Versions.** The plugin's version lives only in `plugin/.claude-plugin/plugin.json`, with a line in the plugin readme's version list.
+- **Versions.** The plugin's version is set in `plugin/.claude-plugin/plugin.json`; the other hosts' manifests repeat it, and a test holds them equal. It has a line in the plugin readme's version list.
 - **Delivery.** Changes arrive as a patch, applied to a fresh clone and checked there, with the commit command rehearsed against the commit hook. The maintainer commits, pushes, and tags each release (`vX.Y.Z`).
 - **Co-author.** A commit made with Claude ends with a `Co-authored-by:` trailer naming the Claude model that worked on it and `noreply@anthropic.com` (for example `Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>`), so the repository lists Claude among its contributors.
 

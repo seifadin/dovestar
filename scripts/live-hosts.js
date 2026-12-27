@@ -1,9 +1,9 @@
-// scripts/live-hosts.js — runs this copy of Dovestar in the real Copilot CLI, Codex and Gemini CLI, each against a
-// scripted stand-in for its model on this machine, and looks whether the guards work there (decision 0059). No account
+// scripts/live-hosts.js — runs this copy of Dovestar in the real Copilot CLI, Codex, Gemini CLI and Grok's terminal tool,
+// each against a scripted stand-in for its model on this machine, and looks whether the guards work there (decisions 0059 and 0060). No account
 // is needed and nothing is sent to a vendor's model; the tools may still look for updates. Run it when a release is
 // prepared, since their hooks change often:
 //
-//   npm install --prefix <folder> @github/copilot @openai/codex @google/gemini-cli
+//   npm install --prefix <folder> @github/copilot @openai/codex @google/gemini-cli @xai-official/grok
 //   node scripts/live-hosts.js <folder>
 //
 // Everything is done in a temporary folder with a home of its own. The scripted model asks for one read, for one new
@@ -12,7 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
 const LIMIT_MS = 120_000;
@@ -24,13 +24,14 @@ export const SCRIPT = {
   copilot: (project) => [['bash', { command: 'ls', description: 'look' }], ['create', { path: join(project, FILE), file_text: 'hi' }]],
   codex: () => [['exec_command', { cmd: 'ls' }], ['exec_command', { cmd: PATCH }]],
   gemini: (project) => [['run_shell_command', { command: 'ls' }], ['write_file', { file_path: join(project, FILE), content: 'hi' }]],
+  grok: (project) => [['run_terminal_command', { command: 'ls', description: 'look' }], ['write', { file_path: join(project, FILE), content: 'hi' }]],
 };
 
 /** The results the host gave back so far, and the answer of the scripted model, for one request of each tool. */
 export function answer(kind, body, steps) {
   const event = (data, name) => `${name ? `event: ${name}\n` : ''}data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
-  if (kind === 'copilot') {
-    const back = body.messages.filter((m) => m.role === 'tool').map((m) => String(m.content));
+  if (kind === 'copilot' || kind === 'grok') {
+    const back = (body.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content));
     const next = body.tools?.length ? steps[back.length] : undefined;
     const chunk = (delta, finish = null) => event({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta, finish_reason: finish }] });
     const delta = next ? { role: 'assistant', tool_calls: [{ index: 0, id: `call${back.length}`, type: 'function', function: { name: next[0], arguments: JSON.stringify(next[1]) } }] } : { role: 'assistant', content: 'done' };
@@ -64,6 +65,8 @@ const STARTS = {
   copilot: { bin: 'copilot', install: [['plugin', 'marketplace', 'add', '{root}'], ['plugin', 'install', 'dovestar@dovestar']], run: ['-p', 'add a file', '--allow-all-tools'], env: (url) => ({ COPILOT_OFFLINE: 'true', COPILOT_PROVIDER_BASE_URL: `${url}/v1`, COPILOT_MODEL: 'mock' }) },
   codex: { bin: 'codex', install: [['plugin', 'marketplace', 'add', '{root}'], ['plugin', 'add', 'dovestar@dovestar']], run: (url) => ['exec', '--skip-git-repo-check', '--dangerously-bypass-hook-trust', '--dangerously-bypass-approvals-and-sandbox', '-c', 'model=mock', '-c', 'model_provider=m', '-c', `model_providers.m={name="m",base_url="${url}/v1",wire_api="responses"}`, 'add a file'], env: () => ({}) },
   gemini: { bin: 'gemini', install: [['extensions', 'install', '{root}', '--consent']], run: ['-m', 'gemini-2.5-flash', '--approval-mode', 'yolo', '-p', 'add a file'], env: (url) => ({ GEMINI_API_KEY: 'none', GOOGLE_GEMINI_BASE_URL: url, GEMINI_CLI_TRUST_WORKSPACE: 'true' }) },
+  grok: { bin: 'grok', install: [['plugin', 'marketplace', 'add', '{root}'], ['plugin', 'install', 'dovestar', '--trust']], run: ['-p', 'add a file', '-m', 'mock', '--yolo', '--no-auto-update'], env: () => ({ XAI_API_KEY: 'none' }),
+    file: (url) => ['.grok/config.toml', `[models]\ndefault = "mock"\n[model.mock]\nmodel = "mock"\nbase_url = "${url}/v1"\napi_key = "none"\n[plugins]\nenabled = ["dovestar"]\n`] },
 };
 
 async function session(kind, tools, work) {
@@ -88,6 +91,11 @@ async function session(kind, tools, work) {
   await new Promise((done) => { server.listen(0, '127.0.0.1', done); });
   const url = `http://127.0.0.1:${server.address().port}`;
   const env = { PATH: process.env.PATH, LANG: 'C.UTF-8', HOME: home, NO_PROXY: '127.0.0.1', DOVESTAR_GUARDS: 'always', ...start.env(url) };
+  if (start.file) {
+    const [name, text] = start.file(url);
+    mkdirSync(dirname(join(home, name)), { recursive: true });
+    writeFileSync(join(home, name), text);
+  }
   for (const args of start.install) spawnSync(bin, args.map((a) => a.replace('{root}', root)), { env, cwd: project, input: 'y\n', timeout: LIMIT_MS });
   const args = typeof start.run === 'function' ? start.run(url) : start.run;
   const output = await new Promise((done) => {

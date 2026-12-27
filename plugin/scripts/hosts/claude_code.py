@@ -196,6 +196,10 @@ def read(data):
     return ClaudeEvent(data)
 
 
+def began(_data):
+    """Its calls name their chat themselves."""
+
+
 def concerns(_entry, _event):
     return True   # its matchers choose the calls
 
