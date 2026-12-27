@@ -1227,7 +1227,7 @@
     {
       "card": "0023",
       "name": "looked-up",
-      "text": "The packages of a changed lock file are looked up in a public list of known vulnerabilities, in the versions that are handed over. Exceptions: the work owner turned the check off; a package that isn't shown to come from a public registry, whose name stays private; a kind of lock file the check doesn't read; no service that could be reached, which is said.",
+      "text": "The packages of a changed lock file are looked up in a public list of known vulnerabilities, in the versions that are handed over. Exceptions: the work owner turned the check off; a package that isn't shown to come from a public registry, whose name stays private; a kind of lock file the check doesn't read, whose ecosystem's own check is named where it has one; no service that could be reached, which is said.",
       "checks": [
         "vulnerabilities_checked"
       ],

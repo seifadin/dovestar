@@ -706,12 +706,24 @@ def team_fits_budget(ctx):
                          f"{said['advice']}; the work owner decides")
 
 
+IN_FOLDER = " in "
+
+
+def tree_key(ctx):
+    """What the tree of this folder is kept under: the caller, and for each further folder the caller with it."""
+    who = ctx.agent_id or MAIN
+    first = ctx.state["trees"].get(who) or {}
+    return who if first.get("folder") in (None, ctx.project_dir) else f"{who}{IN_FOLDER}{ctx.project_dir}"
+
+
 def prefetch(ctx):
     """Before the lock: the fingerprints and the file list a check command's judgment needs; and, once per caller since
     the work owner's last message, the project's tree before a command that may not change it (checks/tool_batch.py)."""
-    if (ctx.agent_id or MAIN) not in ctx.state["trees"] and may_not_write(ctx):
+    key = tree_key(ctx)
+    if key not in ctx.state["trees"] and may_not_write(ctx):
         # one too large or slow to read is noted as unknown, so that it isn't tried again before every command
-        ctx.cache["treeBefore"] = ctx.tree_state() or {"head": None, "files": None, "named": {}}
+        ctx.cache["treeBefore"] = {**(ctx.tree_state() or {"head": None, "files": None, "named": {}}),
+                                   "folder": ctx.project_dir, "key": key}
     if ctx.is_bash:
         for _run, matched in ctx.check_runs():
             ctx.fingerprint([g for g, _ in matched])

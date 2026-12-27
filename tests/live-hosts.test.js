@@ -11,23 +11,29 @@ const requests = {
   gemini: (results) => ({ tools: [{ name: 'write_file' }], contents: [{ parts: results.map((r) => ({ functionResponse: { response: r } })) }] }),
 };
 
-test('the scripted model asks for its read, then its file, then ends', () => {
+test('the scripted model asks for its read, then a program, then its file, then ends', () => {
   for (const [kind, request] of Object.entries(requests)) {
     const steps = SCRIPT[kind]('/p');
     assert.match(answer(kind, request([]), steps).text, new RegExp(steps[0][0]), kind);
-    assert.match(answer(kind, request(['a']), steps).text, /made-by-the-model/, kind);
-    const last = answer(kind, request(['a', 'b']), steps);
+    assert.match(answer(kind, request(['a']), steps).text, /GIT_CONFIG_PARAMETERS/, kind);
+    assert.match(answer(kind, request(['a', 'b']), steps).text, /made-by-the-model/, kind);
+    const last = answer(kind, request(['a', 'b', 'c']), steps);
     assert.match(last.text, /done/, kind);
-    assert.equal(last.back.length, 2, kind);
+    assert.equal(last.back.length, 3, kind);
   }
 });
 
-test('a session is right only with the reminder, the read, no file and the reason', () => {
-  const right = { asked: ['Dovestar reminder'], back: ['a.txt', 'stopped by ready_gate'], made: false };
+test('a session is right only with the reminder, the read, git\'s pushes as the adapter says, no file and the reason', () => {
+  const SET = 'setting: \'url.the-user-pushes://.pushInsteadOf=http\'';
+  const right = { asked: ['Dovestar reminder'], back: ['a.txt', SET, 'stopped by ready_gate'], made: false, off: true };
+  assert.deepEqual(problems({ ...right, back: ['a.txt', 'setting: undefined', 'ready_gate'], off: false }), []);
+  assert.match(problems({ ...right, back: ['a.txt', 'setting: undefined', 'ready_gate'] })[0], /pushes are on in a program/);
+  assert.match(problems({ ...right, off: false })[0], /pushes are off in a program/);
+  assert.match(problems({ ...right, back: ['a.txt', 'no such program', 'ready_gate'] })[0], /did not run/);
   assert.deepEqual(problems(right), []);
   assert.match(problems({ ...right, asked: ['x'] })[0], /reminder/);
   assert.match(problems({ ...right, asked: [] })[0], /never asked/);
   assert.match(problems({ ...right, made: true })[0], /before any plan/);
-  assert.match(problems({ ...right, back: ['Dovestar stopped it', 'ready_gate'] })[0], /plain read/);
-  assert.match(problems({ ...right, back: ['a.txt', 'exited with code 2'] })[0], /not told why/);
+  assert.match(problems({ ...right, back: ['Dovestar stopped it', SET, 'ready_gate'] })[0], /plain read/);
+  assert.match(problems({ ...right, back: ['a.txt', SET, 'exited with code 2'] })[0], /not told why/);
 });

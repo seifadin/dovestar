@@ -1,4 +1,4 @@
-// Compares the guard's list of GitHub writes that go on (plugin/scripts/github_writes.py) with what GitHub itself
+// Compares the guard's list of GitHub writes that go on (plugin/scripts/site_writes/github.py) with what GitHub itself
 // publishes: which permission each request of its web interface needs. Run it when a release is prepared; it needs the
 // internet, so no hook and no test runs it. It fails when a write that goes on needs more than the permission for
 // issues or pull requests, and lists the writes with only that permission that are stopped, to be looked at.
@@ -32,7 +32,7 @@ for (const [name, group] of Object.entries(JSON.parse(await read()))) {
 }
 if (needs.size < 100) throw new Error(`only ${needs.size} writes found: the published file has another form now`);
 
-const program = 'import json, sys, github_writes as g\nprint(json.dumps([g.place_goes_on(p) for p in json.load(sys.stdin)]))';
+const program = 'import json, sys\nfrom site_writes import github as g\nprint(json.dumps([g.place_goes_on(p) for p in json.load(sys.stdin)]))';
 const requests = [...needs.keys()];
 const judged = spawnSync('python3', ['-B', '-c', program], {
   input: JSON.stringify(requests.map((r) => r.split(' ')[1].replace(/\{\w+\}/g, '1'))), encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS },

@@ -6,8 +6,9 @@
 //   npm install --prefix <folder> @github/copilot @openai/codex @google/gemini-cli @xai-official/grok
 //   node scripts/live-hosts.js <folder>
 //
-// Everything is done in a temporary folder with a home of its own. The scripted model asks for one read, for one new
-// file, which the guards must stop before any plan, and for nothing else.
+// Everything is done in a temporary folder with a home of its own. The scripted model asks for one read, for one program
+// that says whether git's pushes are off for it (decision 0063), and for one new file, which the guards must stop before
+// any plan.
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -17,14 +18,16 @@ import { dirname, join, resolve } from 'node:path';
 const ROOT = join(import.meta.dirname, '..');
 const LIMIT_MS = 120_000;
 const FILE = 'made-by-the-model.txt';
+const SAYS = 'node -p "\'setting: \' + process.env.GIT_CONFIG_PARAMETERS"';
+export const PUSHES_OFF = { copilot: true, codex: false, gemini: true, grok: true };   // from the start, without being asked
 
 // What the scripted model does next in each tool's own words, and how its request says what came before.
 const PATCH = `apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ${FILE}\n+hi\n*** End Patch\nEOF`;
 export const SCRIPT = {
-  copilot: (project) => [['bash', { command: 'ls', description: 'look' }], ['create', { path: join(project, FILE), file_text: 'hi' }]],
-  codex: () => [['exec_command', { cmd: 'ls' }], ['exec_command', { cmd: PATCH }]],
-  gemini: (project) => [['run_shell_command', { command: 'ls' }], ['write_file', { file_path: join(project, FILE), content: 'hi' }]],
-  grok: (project) => [['run_terminal_command', { command: 'ls', description: 'look' }], ['write', { file_path: join(project, FILE), content: 'hi' }]],
+  copilot: (project) => [['bash', { command: 'ls', description: 'look' }], ['bash', { command: SAYS, description: 'ask' }], ['create', { path: join(project, FILE), file_text: 'hi' }]],
+  codex: () => [['exec_command', { cmd: 'ls' }], ['exec_command', { cmd: SAYS }], ['exec_command', { cmd: PATCH }]],
+  gemini: (project) => [['run_shell_command', { command: 'ls' }], ['run_shell_command', { command: SAYS }], ['write_file', { file_path: join(project, FILE), content: 'hi' }]],
+  grok: (project) => [['run_terminal_command', { command: 'ls', description: 'look' }], ['run_terminal_command', { command: SAYS, description: 'ask' }], ['write', { file_path: join(project, FILE), content: 'hi' }]],
 };
 
 /** The results the host gave back so far, and the answer of the scripted model, for one request of each tool. */
@@ -51,13 +54,15 @@ export function answer(kind, body, steps) {
 }
 
 /** What is wrong with a session, as plain sentences, from what the model was sent and what is on the disk. */
-export function problems({ asked, back, made }) {
+export function problems({ asked, back, made, off }) {
   const found = [];
   if (!asked.length) return ['the tool never asked the model anything'];
   if (!asked.some((a) => a.includes('Dovestar reminder'))) found.push('the reminder did not reach the model');
   if (!back[0] || /Dovestar/.test(back[0].split('Additional guidance')[0])) found.push(`a plain read did not go through: ${back[0] ?? 'no result'}`);
   if (made) found.push('a file was written before any plan');
-  if (!/ready_gate/.test(back[1] ?? '')) found.push(`the model was not told why its file was stopped: ${back[1] ?? 'no result'}`);
+  if (!/setting: /.test(back[1] ?? '')) found.push(`a program did not run: ${back[1] ?? 'no result'}`);
+  else if (/the-user-pushes/.test(back[1]) !== off) found.push(`git's pushes are ${off ? 'on' : 'off'} in a program, against what the adapter says`);
+  if (!/ready_gate/.test(back[2] ?? '')) found.push(`the model was not told why its file was stopped: ${back[2] ?? 'no result'}`);
   return found;
 }
 
@@ -107,7 +112,7 @@ async function session(kind, tools, work) {
   });
   server.close();
   server.closeAllConnections();
-  return { found: problems({ asked, back: state.back, made: readdirSync(project).includes(FILE) }), output };
+  return { found: problems({ asked, back: state.back, made: readdirSync(project).includes(FILE), off: PUSHES_OFF[kind] }), output };
 }
 
 async function main(tools) {
@@ -119,7 +124,7 @@ async function main(tools) {
       const { skipped, found, output } = await session(kind, tools, work);
       if (skipped) { console.log(`– ${kind}: not installed in ${tools}, so it was not tried.`); continue; }
       failed ||= found.length > 0;
-      console.log(found.length ? `✗ ${kind}: ${found.join('; ')}\n${output}` : `✓ ${kind}: the reminder arrived, a read went through, a file before the plan was stopped with its reason.`);
+      console.log(found.length ? `✗ ${kind}: ${found.join('; ')}\n${output}` : `✓ ${kind}: the reminder arrived, a read went through, git's pushes were ${PUSHES_OFF[kind] ? 'off' : 'left on'} in a program, a file before the plan was stopped with its reason.`);
     }
   } finally {
     rmSync(work, { recursive: true, force: true });

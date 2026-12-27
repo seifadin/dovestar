@@ -47,6 +47,8 @@ ABSENT = ("tool-batch", "config-change", "turn-failed", "agent-stop")   # the st
 EVENTS = {"PreToolUse": "BeforeTool", "PostToolUse": "AfterTool", "UserPromptSubmit": "BeforeAgent",
           "PreCompact": "PreCompress"}
 UNHEARD = ("PreToolUse", "PreCompact")
+PUSHES_OFF = "on"
+UNSEEN = "which call an agent makes"
 START_NOTE = ("In Gemini CLI the plugin's agents are not loaded. To give a role to an agent, start invoke_agent with "
               "the agent generalist and a brief that has the line \"Role: <role>\" and tells it to read "
               "{root}/agents/<role>.md first and to follow it. "
@@ -109,6 +111,10 @@ def reply(entry, denial, text, shown=None):
         event = EVENTS.get(entry["event"], entry["event"])
         said["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": text}
     return port.Reply(json.dumps(said, ensure_ascii=False) + "\n" if said else "", "", 0)
+
+
+def with_command(answer, event, command):
+    return plain.with_command(answer, event, command, "tool_input", hookEventName="BeforeTool")
 
 
 def sends_nothing(tool, given=None):

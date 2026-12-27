@@ -44,6 +44,10 @@ An adapter is a module with these names:
                              `agent-began`)
   KNOWS_LEVELS               whether the levels' models are this host's, so that a model can be judged by them
   LOADS_AGENTS               whether the plugin's agents run there, the one that judges a yes in other words included
+  PUSHES_OFF                 whether git's pushes are turned off by changing a command (pushes_off.py): "on", "asked"
+                             (once the user turns it on), or None where that isn't done
+  with_command(answer, event, command)  a Reply to a shell call that also tells the host to run this command instead
+  UNSEEN                     what the guards don't see in this host, for the reminder, or None
   START_NOTE                 what the session is told when the guards start, {root} being the plugin's folder, or None
   process()                  what tells the host process that runs this hook from any other, or None
 

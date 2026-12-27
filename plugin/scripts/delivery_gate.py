@@ -15,15 +15,16 @@ another machine (`ssh -L`, a tunnel) from a local server.
 import os
 import re
 
-import github_writes
 import hosts
 from releases import GH_OPTION_VALUES, WRITE_METHODS, release_reason
 from shell_commands import Unreadable, command_word, last_value, positional, simple_commands
+from site_writes import SITES, github
+from site_writes.port import READ
 
 HOST = hosts.current()
 # gh: every command hands work over except reads (as with GitHub's own tools above). Groups that
 # only read or change the local set-up, and the verbs that read, pass.
-GH_LOCAL_GROUPS = {*github_writes.LOCAL, "alias"}
+GH_LOCAL_GROUPS = {*github.LOCAL, "alias"}
 GH_FIELDS = re.compile(r"(?:-[fF]|--field|--raw-field|--input)(?:$|=)|-[fF].")
 # curl: its short options that take a value (in a cluster, the rest of it is that value), and
 # its long options that send data (accepted when shortened to 3 letters or more, as curl does).
@@ -87,10 +88,10 @@ def gh_reason(args):
         return api_reason(args)
     if not rest or rest[0] in GH_LOCAL_GROUPS or {"--help", "-h", "--list"} & set(args):   # help, or a listing
         return None
-    nested = rest[1:2] and rest[1] in github_writes.NESTED   # gh repo deploy-key <verb>
+    nested = rest[1:2] and rest[1] in github.NESTED   # gh repo deploy-key <verb>
     verb_at = 2 if nested else 1
     verb = rest[verb_at] if len(rest) > verb_at else None
-    if verb is None or verb in github_writes.READ_VERBS or verb.endswith("-list"):
+    if verb is None or verb in github.READ_VERBS or verb.endswith("-list"):
         return None
     return f"gh {' '.join(rest[:verb_at + 1])}"
 
@@ -213,7 +214,16 @@ def copy_reason(name, args):
     return f"{name} to another machine" if positional and REMOTE.match(positional[-1]) else None
 
 
+def by_site(judge):
+    """The hand-over's reading of a site's own program: all but its reads, as with gh."""
+    def reason(args):
+        kind, says = judge(args)
+        return None if kind == READ else says
+    return reason
+
+
 REASONS = {
+    **{program: by_site(judge) for site in SITES for program, judge in site.TOLD.items()},
     "gh": gh_reason,
     "curl": curl_reason,
     "wget": wget_reason,

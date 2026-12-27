@@ -12,6 +12,7 @@ import sandbox
 from guard_context import guards_path
 from hook_support import data_folder, fixed_time, read_json, write_json
 from project_facts import git_hooks_installed
+from pushes_off import NO_PUSH
 
 from checks import check, everything
 from checks.compaction import snapshot_path
@@ -239,8 +240,7 @@ def snapshot_restored(ctx):
 
 # What the owner may well have set on purpose: said when it changes during a session, not at each start.
 CHOSEN = ("sandbox.enabled", "env sets DOVESTAR_ALLOW_PUSH")
-# Git asks for a push address through this one, whose helper doesn't exist: the push stops with a message naming it.
-NO_PUSH = "the-user-pushes://"
+# Git asks for a push address through NO_PUSH, whose helper doesn't exist: the push stops with a message naming it.
 PUSH_ADDRESSES = ("https://", "http://", "ssh://", "git://", "git+ssh://", "git@")
 PUSH_MARK = "# Dovestar: git pushes are off in this session's commands (DOVESTAR_ALLOW_PUSH=1 leaves them on)"
 # Those lines and no other hook's: the count, each numbered setting with its address, or the one line of parameters.

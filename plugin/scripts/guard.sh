@@ -49,6 +49,16 @@ stop_call() {
   exit 2
 }
 
+# The short reminder, in the form each host reads: as text, as JSON, or not at all where that hook isn't heard.
+remind() {
+  case "${DOVESTAR_HOST}" in
+    antigravity) printf '{"additional_context":"%s"}\n' "${FALLBACK}" ;;
+    gemini-cli) printf '{"hookSpecificOutput":{"hookEventName":"BeforeAgent","additionalContext":"%s"}}\n' "${FALLBACK}" ;;
+    copilot | grok | grok-desktop) ;;
+    *) echo "${FALLBACK}" ;;
+  esac
+}
+
 if command -v python3 >/dev/null 2>&1; then
   limit=()
   if command -v timeout >/dev/null 2>&1; then limit=(timeout "${GUARD_SECONDS}"); fi
@@ -64,7 +74,7 @@ if command -v python3 >/dev/null 2>&1; then
     stop_call "Dovestar: the ${stage} guard failed to run (exit ${status}), so the call was blocked to be safe."
   fi
   echo "Dovestar: the ${stage} guard failed to run (exit ${status}); the call went on unchecked." >&2
-  if [[ "${stage}" = "prompt" ]]; then echo "${FALLBACK}"; fi
+  if [[ "${stage}" = "prompt" ]]; then remind; fi
   exit 0
 fi
 
@@ -80,5 +90,5 @@ if [[ "${closed}" -eq 1 ]]; then
   esac
 fi
 echo "Dovestar guard (${stage}): python3 is missing, so nothing was checked." >&2
-if [[ "${stage}" = "prompt" ]]; then echo "${FALLBACK}"; fi
+if [[ "${stage}" = "prompt" ]]; then remind; fi
 exit 0

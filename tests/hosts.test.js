@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, readlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SCRIPTS } from './guard-helpers.js';
 
@@ -54,6 +55,18 @@ test('a denial and a note are told the way the host reads them', () => {
   assert.deepEqual(plain, ['n\n', '', 0]);
 });
 
+test('without python3 the reminder comes in the form each host reads, or not where its hook isn\'t heard', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'dovestar-no-python-'));
+  try {
+    for (const tool of ['bash', 'cat', 'dirname', 'grep']) symlinkSync(spawnSync('which', [tool], { encoding: 'utf8' }).stdout.trim(), join(bin, tool));
+    const said = (host) => spawnSync(join(bin, 'bash'), [join(SCRIPTS, 'guard.sh'), 'prompt', host], { input: '{}', encoding: 'utf8', env: { PATH: bin, HOME: bin, DOVESTAR_GUARDS: 'always' } }).stdout;
+    assert.match(JSON.parse(said('antigravity')).additional_context, /^Dovestar reminder/);
+    assert.match(JSON.parse(said('gemini-cli')).hookSpecificOutput.additionalContext, /^Dovestar reminder/);
+    assert.match(said('codex'), /^Dovestar reminder/);
+    assert.deepEqual(['copilot', 'grok', 'grok-desktop'].map(said), ['', '', '']);
+  } finally { rmSync(bin, { recursive: true, force: true }); }
+});
+
 const PLUGIN = join(SCRIPTS, '..');
 const json = (...path) => JSON.parse(readFileSync(join(PLUGIN, ...path), 'utf8'));
 const OTHERS = ['copilot', 'codex', 'gemini-cli', 'grok', 'grok-desktop'];
@@ -70,6 +83,7 @@ test('a hook runs with the adapter its wiring names, a script with its shell\'s'
   assert.equal(chosen({ DOVESTAR_HOST: 'codex', COPILOT_CLI: '1' }), 'Codex', 'the wiring comes first');
   assert.equal(chosen({ DOVESTAR_HOST: 'nothing-known' }), 'Claude Code');
   assert.deepEqual([chosen({ COPILOT_CLI: '1' }), chosen({ CODEX_THREAD_ID: 'x' }), chosen({ GEMINI_CLI: '1' }), chosen({ GROK_AGENT: '1' })], ['GitHub Copilot', 'Codex', 'Gemini CLI', 'Grok Build']);
+  assert.equal(chosen({ GROK_AGENT: 'my-agent' }), 'Claude Code', 'the user\'s own choice of a Grok agent');
 });
 
 test('each host has a hook for every stage but those its adapter says it lacks, under its own name', () => {
@@ -124,4 +138,12 @@ test('every manifest gives the same name, version and description', () => {
     if (other.hooks) assert.ok(json(...other.hooks.replace('./', '').split('/')).hooks, path.join('/'));
   }
   assert.equal(readlinkSync(join(PLUGIN, '..', 'skills')), 'plugin/skills', 'Gemini CLI finds the skills at the top');
+});
+
+test('the reminder says what the guards of a host can\'t see, and in Claude Code nothing of the kind', () => {
+  for (const [host, says] of [['codex', /write_stdin/], ['antigravity', /how a command ended/], ['grok-desktop', /WriteShellStdin/], ['claude-code', null]]) {
+    const r = spawnSync('python3', ['-c', 'import hosts\nfrom prompt_reminder import reminder\nprint(reminder("p", [], ("a", "b"), 0, unseen=hosts.current().UNSEEN))'], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: SCRIPTS, PYTHONDONTWRITEBYTECODE: '1', DOVESTAR_HOST: host } });
+    assert.equal(r.status, 0, r.stderr);
+    if (says) assert.match(r.stdout, says, host); else assert.doesNotMatch(r.stdout, /can't see/);
+  }
 });

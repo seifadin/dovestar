@@ -11,7 +11,7 @@ export const SECRET = `KEY = "sk-ant-api03-${'a1B2'.repeat(24)}"`;
 export const BRIEF = ['Who: you', 'What: read', 'Why: a check', 'Where: /p/x/y.md', 'When: now', 'How: read'].join('\n');
 
 export function hostRun(w, host, stage, event, env = {}, script = 'guard.sh') {
-  const r = spawnSync('bash', [join(SCRIPTS, script), stage, host], { input: JSON.stringify({ session_id: w.session, cwd: w.project, ...event }), env: { ...w.vars, ...env }, encoding: 'utf8', timeout: HOOK_TIMEOUT_MS });
+  const r = spawnSync('bash', [join(SCRIPTS, script), stage, host], { input: JSON.stringify({ session_id: w.session, cwd: w.project, ...event }), env: { ...w.vars, GIT_CONFIG_PARAMETERS: '', ...env }, encoding: 'utf8', timeout: HOOK_TIMEOUT_MS });
   if (r.error) throw r.error;
   return { status: r.status, out: r.stdout, err: r.stderr, get json() { return r.stdout ? JSON.parse(r.stdout) : {}; } };
 }

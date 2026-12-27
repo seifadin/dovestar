@@ -80,3 +80,12 @@ test('a check is taken as passed only when its command ended well', () => {
   assert.equal(ends('Output: Exit Code: 0\nExit Code: 1\nProcess Group PGID: 5'), false);
   for (const text of ['Command moved to background (PID: 5). Output hidden.', 'Command was cancelled by user before it could complete.', 'Output: x\nSignal: 9', 'Output: x\nExit Code: 0\nSignal: 15']) assert.equal(ends(text), false, text);
 });
+
+test('git\'s pushes are off in what a command starts, in Gemini CLI\'s own words and with no decision', () => {
+  const { out } = hostRun(confirmed(made), 'gemini-cli', 'shell', { hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command: 'make', description: 'x' } });
+  const said = JSON.parse(out);
+  assert.equal(said.decision, undefined);
+  assert.equal(said.hookSpecificOutput.hookEventName, 'BeforeTool');
+  assert.match(said.hookSpecificOutput.tool_input.command, /the-user-pushes.*; make$/);
+  assert.equal(said.hookSpecificOutput.tool_input.description, 'x');
+});

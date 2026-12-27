@@ -3,6 +3,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SCRIPTS, cleanup, makeWorld, plan, seed } from './guard-helpers.js';
 import { BRIEF, PUSH, SECRET, checkWorld, confirmed, hostRun, passed, planOf, state } from './host-helpers.js';
@@ -31,6 +32,17 @@ test('its file tools wait for the yes, under its own field names', () => {
     assert.match(go(makeWorld(made), 'write', call(tool, input)).denied, /writing src\/a\.py before/, tool);
     assert.equal(go(confirmed(made), 'write', call(tool, input)).denied, '', tool);
   }
+});
+
+test('text sent to a shell that already runs is judged as the command it is', () => {
+  const w = confirmed(made);
+  const send = (input, tool = 'write_bash') => go(w, 'shell', call(tool, { shellId: 'a', input, delay: 1 })).denied;
+  assert.match(send(`${PUSH}{enter}`), /release_guard/);
+  assert.match(send(`cd x{enter}${PUSH}{enter}`), /release_guard/);
+  assert.match(send(PUSH, 'write_powershell'), /release_guard/);
+  for (const input of ['y{enter}', '{up}{enter}', 'npm test{enter}', '', 5]) assert.equal(send(input), '', String(input));
+  const matcher = JSON.parse(readFileSync(join(SCRIPTS, '..', 'hooks', 'copilot.json'), 'utf8')).hooks.PreToolUse.find((e) => e.hooks[0].command.includes(' shell ')).matcher;
+  assert.match(matcher, /write_bash/);
 });
 
 test('what is written is read for secrets, in every file of the call', () => {
@@ -118,7 +130,7 @@ test('its sandbox is not read, and the script that shows one says so', () => {
 
 test('its GitHub server\'s writes are the user\'s, its reads and VS Code\'s search are not', () => {
   const w = confirmed(made);
-  for (const tool of ['github-mcp-server-merge_pull_request', 'mcp_github_merge_pull_request']) assert.match(go(w, 'delivery', call(tool, {})).denied, /connector_writes/, tool);
+  for (const tool of ['github-mcp-server-merge_pull_request', 'mcp_github_merge_pull_request', 'mcp_gitlab_accept_merge_request', 'atlassian-mergeBitbucketRepoPullRequest']) assert.match(go(w, 'delivery', call(tool, {})).denied, /connector_writes/, tool);
   for (const tool of ['github-mcp-server-list_issues', 'mcp_github_get_me', 'github_repo', 'sql', 'Read', 'skill', 'task_complete', 'run_notebook_cell']) assert.equal(go(w, 'delivery', call(tool, {})).denied, '', tool);
 });
 
@@ -153,4 +165,50 @@ test('a developer in the background that ended leaves the next one known by its 
   assert.deepEqual(state(w).pendingAgents, {});
   behind('c2', 'D2');
   assert.match(go(w, 'write', { ...call('Write', { path: 'src/a.py', file_text: 'x' }), ...agent('a2') }).denied, /belongs to main, and D2/);
+});
+
+test('git\'s pushes are off in what a command starts: the command is changed, whole and with no allowance', () => {
+  const w = confirmed(made);
+  const asked = (command, more = {}) => go(w, 'shell', call('Bash', { command, description: 'x', ...more })).json;
+  const said = asked('python3 x.py', { mode: 'sync' });
+  assert.deepEqual(Object.keys(said.hookSpecificOutput.updatedInput).sort(), ['command', 'description', 'mode']);
+  assert.match(said.hookSpecificOutput.updatedInput.command, /^export GIT_CONFIG_PARAMETERS="'url\.the-user-pushes:\/\/.*"; python3 x\.py$/);
+  assert.doesNotMatch(JSON.stringify(said), /allow/, 'an allowance would skip the user\'s approval');
+  for (const command of ['ls -la', 'cd x && git status', 'cat a | sort', `${said.hookSpecificOutput.updatedInput.command}`, "apply_patch <<'E'\nx\nE"]) assert.equal(asked(command).hookSpecificOutput?.updatedInput, undefined, command);
+  for (const command of ['make', './ls', 'npm run x', 'gh pr create', 'ls; bash y.sh', '# why\nnode z.js', 'git commit -m x', 'git merge a']) assert.ok(asked(command).hookSpecificOutput.updatedInput.command.endsWith(command), command);
+  const beside = hostRun(w, 'copilot', 'shell', call('Bash', { command: 'make' }), { GIT_CONFIG_PARAMETERS: "'a.b=c'" }).json.hookSpecificOutput.updatedInput.command;
+  assert.match(beside, /^export GIT_CONFIG_PARAMETERS="\$\{GIT_CONFIG_PARAMETERS:\+\$GIT_CONFIG_PARAMETERS \}'url/, 'the user\'s own settings stay');
+  assert.equal(go(w, 'shell', call('write_bash', { shellId: 'a', input: 'make' })).json.hookSpecificOutput, undefined, 'text to a running shell stays as it is');
+  assert.equal(hostRun(w, 'copilot', 'shell', call('Bash', { command: 'make' }), { DOVESTAR_ALLOW_PUSH: '1' }).json.hookSpecificOutput, undefined);
+  assert.ok(go(w, 'shell', call('Bash', { command: PUSH })).denied && !go(w, 'shell', call('Bash', { command: PUSH })).json.hookSpecificOutput.updatedInput);
+  const quiet = makeWorld(made, { quiet: true });
+  assert.equal(hostRun(quiet, 'copilot', 'shell', call('Bash', { command: 'make' }), { DOVESTAR_GUARDS: '' }).json.hookSpecificOutput, undefined, 'only where the guards run');
+});
+
+test('the setting that is put in front stops a push from inside a script, in real git, and nothing else', () => {
+  const w = confirmed(made);
+  const at = (...a) => spawnSync('git', ['-C', w.project, ...a], { encoding: 'utf8' });
+  at('init', '-q');
+  writeFileSync(join(w.project, 'lines.txt'), `for a in https://h/x.git http://h/x.git ssh://h/x.git git@h:x.git git://h/x.git github.com:o/r; do git remote remove r 2>/dev/null; git remote add r $a; git remote get-url --push r; git remote get-url r; done; ${PUSH.replace('origin main', 'r HEAD')}`);
+  writeFileSync(join(w.project, 'x.mjs'), 'import { spawnSync } from "node:child_process";\nspawnSync("bash", [process.env.LINES_FILE], { stdio: "inherit" });');   // what it runs can't be read
+  const changed = go(w, 'shell', call('Bash', { command: 'node x.mjs' })).json.hookSpecificOutput.updatedInput.command;
+  const ran = spawnSync('bash', ['-c', changed], { cwd: w.project, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: w.project, LINES_FILE: 'lines.txt' } });
+  const lines = ran.stdout.trim().split('\n');
+  assert.equal(lines.length, 12);
+  lines.forEach((line, i) => assert.equal(line.startsWith('the-user-pushes://'), i % 2 === 0, line));
+  assert.match(ran.stderr, /the-user-pushes/);
+});
+
+test('a check that ran with the setting in front counts as the check that was written', () => {
+  const w = checkWorld(made);
+  const command = go(w, 'shell', call('Bash', { command: 'npm test' })).json.hookSpecificOutput.updatedInput.command;
+  go(w, 'after-check', { ...call('Bash', { command }), hook_event_name: 'PostToolUse', tool_result: { result_type: 'success', text_result_for_llm: 'ok\n<exited with exit code 0>' } });
+  assert.ok(passed(w));
+});
+
+test('the project\'s Caps line turns it off here', () => {
+  const w = confirmed(made);
+  const path = join(w.project, '.dovestar', 'profile.md');
+  writeFileSync(path, `${readFileSync(path, 'utf8')}\n## Caps\n\n- Pushes off in programs: off\n`);
+  assert.equal(go(w, 'shell', call('Bash', { command: 'make' })).json.hookSpecificOutput?.updatedInput, undefined);
 });

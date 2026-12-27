@@ -7,6 +7,7 @@ import json
 import os
 import re
 
+import pushes_off
 from hook_support import chat_file, data_folder, locked
 
 from hosts import claude_code, port
@@ -17,6 +18,10 @@ KNOWS_LEVELS = False   # the levels' models are Claude's: another host's can't b
 SHELL_TOOLS = ("Bash",)
 MAIN_SHELL = "Bash"
 FILE_TOOLS = ()
+PUSHES_OFF = None
+UNSEEN = None
+# The services whose connector's writes are judged (site_writes/), as their names stand in a server's.
+SITES = r"github|gitlab|gitea|forgejo|codeberg|bitbucket|atlassian|rovo"
 MESSAGE_TOOLS = ()
 HANDOVER_TOOLS = [r"mcp__.*github__(?!(?:get|list|search)_)(?!.*_read$).+"]
 CARRIES = False
@@ -72,7 +77,8 @@ class Event(ClaudeEvent):
 
     @property
     def command(self):
-        return self.input.get("command", "") if isinstance(self.data.get("tool_input") or {}, dict) else None
+        known = isinstance(self.data.get("tool_input") or {}, dict)
+        return pushes_off.without(self.input.get("command", "")) if known else None
 
     @property
     def failed(self):
@@ -95,6 +101,23 @@ def concerns(entry, event):
         return False
     kinds = KINDS.get(entry["name"])
     return kinds is None or event.kind in kinds
+
+
+def new_input(event, command):
+    """The call's whole input as the host gave it, with this command in it; None where it holds none to change."""
+    given = event.raw_input if isinstance(event.raw_input, dict) else {}
+    return {**given, "command": command} if given.get("command") == event.command else None
+
+
+def with_command(answer, event, command, field="updatedInput", **more):
+    """Beside what the answer says already. Nothing here allows the call: where a host reads an allowance, it skips the
+    user's own approval."""
+    changed = new_input(event, command)
+    if changed is None:
+        return answer
+    said = json.loads(answer.out) if answer.out.strip() else {}
+    inner = {"hookEventName": "PreToolUse", **(said.get("hookSpecificOutput") or {}), **more, field: changed}
+    return answer._replace(out=json.dumps({**said, "hookSpecificOutput": inner}, ensure_ascii=False) + "\n")
 
 
 judges_call = claude_code.judges_call

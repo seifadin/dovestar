@@ -25,6 +25,24 @@ A trial: neither has been tried with this server yet, and a call may fail (What 
 
 Then ask, for example, "Size this work with Dovestar: …". It only advises there: no hook runs, so nothing is held or stopped. If the chat is also connected to GitHub, give that connection read access only, since Dovestar can't stop what it writes.
 
+### In a tool whose hooks can't guard
+
+Visual Studio, JetBrains' Junie, Zed and Atlassian's Rovo CLI have no way for a plugin's hooks to stop a call, or none that one person can install. Dovestar can only advise there, through this server. The forms below are from each maker's documentation; none was tried with this server.
+
+| Tool | File | What to add |
+|---|---|---|
+| Visual Studio 2026, or 2022 from 17.14 ([docs](https://learn.microsoft.com/visualstudio/ide/mcp-servers)) | `.mcp.json` in the solution's folder or your user folder | `{"servers": {"dovestar": {"url": "https://mcp.dovestar.workers.dev/mcp"}}}` |
+| Junie ([docs](https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html)) | `~/.junie/mcp/mcp.json`, or `.junie/mcp/mcp.json` in the project | `{"mcpServers": {"dovestar": {"url": "https://mcp.dovestar.workers.dev/mcp"}}}` |
+| Zed ([docs](https://zed.dev/docs/ai/mcp)) | its settings file (`zed: open settings file`) | `"context_servers": {"dovestar": {"url": "https://mcp.dovestar.workers.dev/mcp"}}` |
+| Rovo Dev CLI ([docs](https://support.atlassian.com/rovo/docs/connect-to-an-mcp-server-in-rovo-dev-cli/)) | `~/.rovodev/mcp.json`; `~/.rovo/mcp.json` in Rovo CLI, which follows it | `{"mcpServers": {"dovestar": {"url": "https://mcp.dovestar.workers.dev/mcp", "transport": "http"}}}` |
+
+Where such a file is there already, add only the `dovestar` part to it. Then ask, for example, "Size this work with Dovestar: …".
+
+Nothing is held or stopped there, so let the tool itself refuse a push:
+
+- **Rovo CLI:** its [permission settings](https://support.atlassian.com/rovo/docs/use-tools-in-rovo-dev-cli/) take `deny` for a shell command. Under `toolPermissions`, `bash`, `commands`, add `- command: git push.*` with `permission: deny`. Its page doesn't say whether that holds in YOLO mode, so don't count on it there. It has hooks too, but [one that answers with an error is switched off](https://github.com/atlassian-labs/roving-office), not obeyed.
+- **Every tool:** the strongest protection is an access token that may only read the repository.
+
 ## Deploy it (the maintainer)
 
 From this folder, on Node 22 or later:

@@ -65,7 +65,8 @@ test('a check never counts as passed, since how it ended is not told', () => {
 test('a write by a GitHub server is the user\'s, by both ways its servers\' tools are called', () => {
   const w = confirmed(made);
   assert.match(before(w, 'call_mcp_tool', { ServerName: 'github', ToolName: 'merge_pull_request', Arguments: {} }).denied, /connector_writes/);
-  assert.match(before(w, 'mcp_github__merge_pull_request', {}).denied, /connector_writes/);
+  for (const tool of ['mcp_github__merge_pull_request', 'mcp_github_merge_pull_request', 'mcp_my_github_push_files', 'mcp_gitlab_accept_merge_request', 'mcp_atlassian_mergeBitbucketRepoPullRequest']) assert.match(before(w, tool, {}).denied, /connector_writes/, tool);
+  for (const tool of ['mcp_github_list_issues', 'mcp_github_get_me', 'mcp_notes_get_page']) assert.equal(before(w, tool, {}).denied, '', tool);
   assert.equal(before(w, 'call_mcp_tool', { ServerName: 'github', ToolName: 'list_issues', Arguments: {} }).denied, '');
 });
 
@@ -96,4 +97,11 @@ test('a large call is judged in time, whether its tool\'s name stands before its
   for (const order of [{ tool_input, tool_name }, { tool_name, tool_input }]) {
     assert.match(answer(hostRun(w, 'antigravity', 'before', { hook_event_name: 'PreToolUse', tool_use_id: 't1', ...order }, { LC_ALL: 'C.UTF-8' }, CALL)).denied, /secrets_in_write/);
   }
+});
+
+test('git\'s own pushes stay on: no hook there can change a command, whatever the project asks', () => {
+  const w = confirmed(made);
+  const path = join(w.project, '.dovestar', 'profile.md');
+  writeFileSync(path, `${readFileSync(path, 'utf8')}\n## Caps\n\n- Pushes off in programs: on\n`);
+  assert.equal(before(w, 'run_command', { CommandLine: 'make' }).out.trim(), '');
 });

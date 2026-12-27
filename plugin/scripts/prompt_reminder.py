@@ -9,7 +9,9 @@ FALLBACK = ("Dovestar reminder: open your reply with three lines, • Scope: …
             "before handing anything over; read whole outputs.")
 
 
-def reminder(where, still_open, plan_path=None, state_path=None, later=0):
+def reminder(where, still_open, files=(None, None), later=0, unseen=None):
+    """files: the paths of the plan file and the state file; unseen: what the guards don't see in this host."""
+    plan_path, state_path = files
     lines = [
         "Dovestar reminder:",
         ("- Scope line: before acting, open your reply with exactly these three lines (a reply that only answers "
@@ -31,6 +33,9 @@ def reminder(where, still_open, plan_path=None, state_path=None, later=0):
         lines.append(f"- Open now ({len(still_open)}): {shown}")
     if later:
         lines.append(f"- Put off by the work owner, still on the list: {later}. Name them when the work ends.")
+    if unseen:
+        lines.append(f"- The guards don't see everything in this tool: {unseen}. Keep the rules there yourself: no "
+                     "push or release, and no change before the yes.")
     if plan_path:
         lines.append(f"Dovestar plan file: {plan_path}")
     if state_path:

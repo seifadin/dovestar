@@ -4,7 +4,7 @@
 
 A plugin for Claude, GitHub Copilot, OpenAI Codex, Gemini CLI, Grok Build and Antigravity: scalable AI agent team orchestration, guards, standards-based practices, vulnerability checks.
 
-Small work runs in one session wearing every role; large work spreads the roles across agents. It is quiet until you ask for it. Once its guards are on, nothing starts without your confirmation, whoever writes a change never reviews it, a script audits every change for shortcuts, and only you commit, push and release.
+Small work runs in one session wearing every role; large work spreads the roles across agents. It is quiet until you ask for it. Once its guards are on, nothing starts without your confirmation, whoever writes a change never reviews it, a script audits every change for shortcuts, and only you commit, push and release: on GitHub, GitLab, Gitea and Bitbucket alike.
 
 ## What's here
 

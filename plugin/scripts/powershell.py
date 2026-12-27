@@ -12,7 +12,7 @@ It stops, in any letter case, quotes and PowerShell's escapes aside:
     PowerShell started on an encoded command, which nobody can read; a command over 100,000 characters, which can't
     be read in time;
   - agents: any text that names git; a program that publishes or deploys, with its verb;
-  - anyone: a write to a GitHub repository by gh or a web request (github_writes.py), unless pushing is allowed;
+  - anyone: a write to a GitHub repository by gh or a web request (site_writes/), unless pushing is allowed;
   - anyone: a path to the plugin's data folder, into it, or to a folder above it below the home folder.
   - anyone: a text built while it runs and run as code (`iex ("pu" + "sh")`, `… | iex`), git's command built that way
     (`git $x`), and a program built that way (`& $x`) beside a word that says push (for agents: commit, publish or
@@ -25,7 +25,7 @@ import fnmatch
 import os
 import re
 
-import github_writes
+import site_writes
 from releases import GH_RELEASE_ENDPOINT, PACKAGE_MANAGERS, RELEASE_COMMANDS, SCRIPTS_OF
 
 QUOTES = re.compile("[\"'\u2018-\u201b\u201c-\u201e]")   # every character PowerShell takes as a quote
@@ -139,8 +139,7 @@ def judge(command, agent, may_push):
         return f"agents never publish, deploy or release, and this PowerShell command names {found}; {BASH}."
     # The capital letters count here: curl's -X is no -x.
     as_written = QUOTES.sub("", re.sub(r"[`^]", "", DASHES.sub("-", re.sub(r"`\r?\n", " ", command))))
-    changed = None if reason or may_push else github_writes.in_powershell(as_written)
-    return github_writes.LEFT.format(what=changed) if changed else reason
+    return reason or (None if may_push else site_writes.in_powershell(as_written))
 
 
 # The home folder by its names: ~, $HOME, ${env:HOME}, $($HOME), $env:USERPROFILE, $env:HOMEPATH, %USERPROFILE%,

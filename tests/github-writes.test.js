@@ -232,6 +232,39 @@ test('hidden methods, hosts, options and queries are seen; links in a text are n
   for (const command of POWERSHELL_GOES_ON) assert.equal(shell(command, { tool: 'PowerShell' }).status, 0, command);
 });
 
+// What 0.13.0 added: a comment that calls the coding agent, a company's own GitHub, and harmless commands stopped before.
+test('a call to @copilot, GitHub Enterprise, and the harmless commands that go on now', () => {
+  const own = 'https://github.example.org/api/v3/repos/o/r';
+  for (const command of [
+    'gh pr comment 3 -b "@copilot please fix the test"', 'gh pr review 3 --comment --body="ask @copilot"', 'gh api repos/o/r/issues/3/comments -f body="@copilot fix"', `curl -d '{"body":"@copilot fix"}' ${API}/repos/o/r/issues/3/comments`, "gh api graphql -f query='mutation($b:String!){addComment(input:{body:$b}){clientMutationId}}' -f b='@copilot fix'",
+    `curl -X PUT ${own}/contents/a -d @x`, `curl -X PUT ${own}/pulls/3/merge`, 'curl -X PUT https://api.acme.ghe.com/repos/o/r/contents/a', `curl -X GET ${API}/repos/o/r --next -d x ${API}/repos/o/r/merges`,
+  ]) assert.match(shell(command).err, LEFT, command);
+  for (const command of [
+    'gh pr comment 3 -b "thanks, copilot"', 'gh pr comment 3 -b "mail me@copilot.example"', 'gh pr comment 3 -b "write `@copilot` to ask it"', 'gh issue create -t x -b "about @copilot"', 'gh issue transfer 3 o/other',
+    `curl -X GET ${API}/repos/o/r -d a=b`, `curl -X GET -d q=x ${API}/search/issues`, `curl ${own}/contents/a`, `curl -d x ${own}/issues`, 'curl -X PUT http://localhost:3000/api/v3/repos/o/r/contents/a',
+  ]) assert.equal(shell(command).status, 0, command);
+  const world = makeWorld(made);
+  const call = (tool, input) => run(world, 'delivery', { tool_name: tool, tool_use_id: 't', tool_input: input });
+  assert.match(call('mcp__github__add_issue_comment', { body: '@copilot fix it' }).err, LEFT);
+  assert.doesNotMatch(call('mcp__github__add_issue_comment', { body: 'thanks' }).all, LEFT);
+});
+
+test('a web request that code on the line makes is judged like the command', () => {
+  const py = (code) => `python3 -c '${code}'`;
+  const js = (code) => `node -e '${code}'`;
+  const at = `${API}/repos/o/r`;
+  for (const command of [
+    py(`import requests; requests.put("${at}/contents/a", json={"message": "x"})`), py(`import requests\nu = "${at}/pulls/3/merge"\nrequests.put(u)`.replaceAll('\\n', '\n')), py(`import urllib.request as u; u.urlopen(u.Request("${at}/merges", data=b"x", method="POST"))`), py(`import urllib.request; urllib.request.urlopen("${at}/merges", b"x")`), py(`import httpx; httpx.request("DELETE", "${at}/git/refs/heads/x")`), py(`import requests\nr = "o/r"\nrequests.post(f"${API}/repos/{r}/merges", json={})`.replaceAll('\\n', '\n')), py('import http.client as h; c = h.HTTPSConnection("api.github.com"); c.request("PUT", "/repos/o/r/contents/a", "x")'),
+    py(`import requests; requests.post("${at}/issues/3/comments", json={"body": "@copilot fix"})`), py('import requests; requests.put("https://gitlab.com/api/v4/projects/5/merge_requests/3/merge")'), py('import requests; requests.post("https://gitlab.com/api/v4/projects/5/merge_requests/3/notes", json={"body": "/merge"})'),
+    js(`fetch("${at}/contents/a", {method: "PUT", body: "x"})`), js(`const u = "${at}"; fetch(u + "/merges", {method: "POST"})`), js(`axios.put("${at}/contents/a", {})`), js(`axios({method: "delete", url: "${at}/git/refs/heads/x"})`), js('octokit.request("PUT /repos/{owner}/{repo}/pulls/3/merge", {})'),
+    `python3 <<'E'\nimport requests\nrequests.put("${at}/contents/a")\nE`.replaceAll('\\n', '\n'),
+  ]) assert.match(shell(command).err, /changes a repository on Git(?:Hub|Lab), .*\(started by the program/, command);
+  for (const command of [
+    py(`import requests; print(requests.get("${at}/contents/a").json())`), py(`import requests; requests.post("${at}/issues", json={"title": "x"})`), py(`import requests; requests.put("https://example.com/repos/o/r/contents/a")`), py(`print("requests.put(${at}/contents/a)")`), py(`import urllib.request; urllib.request.urlopen("${at}")`), py('import requests; requests.put(somewhere)'),
+    js(`fetch("${at}/contents/a").then(console.log)`), js(`fetch("${at}/issues", {method: "POST", body: "x"})`), js(`fetch("${at}"); fetch("https://example.com", {method: "PUT"})`), js('octokit.request("GET /repos/{owner}/{repo}", {})'),
+  ]) assert.equal(shell(command).status, 0, `${command}: ${shell(command).err}`);
+});
+
 test('the connector: odd names, the coding agent, and a quiet chat', () => {
   const own = makeWorld(made);
   const call = (at, tool, input = {}) => run(at, 'delivery', { tool_name: tool, tool_use_id: 't', tool_input: input });
@@ -244,4 +277,88 @@ test('the connector: odd names, the coding agent, and a quiet chat', () => {
   const quiet = makeWorld(made, { quiet: true });
   assert.match(call(quiet, 'mcp__github__push_files').err, /Turn on Dovestar's guards here/, 'a quiet chat asks there too');
   assert.equal(call(quiet, 'mcp__github__issue_write').status, 0);
+});
+
+test('requests from code in the ways it is usually written: names within names, a client, an object of options', () => {
+  for (const command of [
+    "python3 -c 'import requests; BASE=\"https://api.github.com\"; url=f\"{BASE}/repos/o/r/pulls/3/merge\"; requests.put(url)'",
+    "python3 -c 'import requests; u=\"https://api.github.com/repos/o/r\"; u+=\"/pulls/3/merge\"; requests.put(u)'",
+    "python3 -c 'import requests; BASE=\"https://api.github.com/repos/o/r\"; u=BASE+\"/pulls/3/merge\"; requests.put(u)'",
+    "python3 -c 'import requests; u=\"https://api.github.com/repos/o/r/issues\"; requests.post(u); u=\"https://api.github.com/repos/o/r/pulls/3/merge\"; requests.put(u)'",
+    "python3 -c 'import httpx; c=httpx.Client(base_url=\"https://api.github.com/repos/o/r\"); c.put(\"/pulls/3/merge\")'",
+    "python3 -c 'from urllib.request import Request, urlopen; r=Request(\"https://api.github.com/repos/o/r/merges\"); urlopen(r, data=b\"x\")'",
+    "python3 -c 'import http.client; c=http.client.HTTPSConnection(\"api.github.com\"); c.request(\"PUT\",\"/repos/o/r/pulls/3/merge\")'",
+    "node -e 'const api=\"https://api.github.com/repos/o/r\"; fetch(`${api}/pulls/3/merge`,{method:\"PUT\"})'",
+    "node -e 'const o={method:\"PUT\"}; fetch(\"https://api.github.com/repos/o/r/pulls/3/merge\", o)'",
+    "node -e 'https.request({hostname:\"api.github.com\",path:\"/repos/o/r/pulls/3/merge\",method:\"PUT\"}).end()'",
+    "node -e 'const c=axios.create({baseURL:\"https://api.github.com/repos/o/r\"}); c.put(\"/pulls/3/merge\")'",
+    `node -e 'require("https").request({hostname:"api.github.com",path:"/repos/o/r/pulls/3/merge",method:"PUT"}).end()'`,
+    `node -e 'fetch(new URL("/repos/o/r/pulls/3/merge", "https://api.github.com"), {method:"PUT"})'`,
+    `python3 -c 'import httpx; httpx.Client(base_url="https://api.github.com").put("/repos/o/r/pulls/3/merge")'`,
+    "gh pr comment 3 --body \"$(cat <<'X'\n@copilot please fix\nX\n)\"",
+  ]) assert.match(run(w, 'shell', { tool_name: 'Bash', tool_input: { command } }).err, /changes a repository on GitHub/, command);
+  for (const command of [
+    "python3 -c 'from urllib.request import urlopen; urlopen(\"https://api.github.com/repos/o/r\", None, 10)'",
+    "python3 -c 'from urllib.request import Request; Request(\"https://api.github.com/repos/o/r/x\", data=None)'",
+    "python3 -c 'import queue,requests; q=queue.Queue(); q.put(\"https://api.github.com/repos/o/r/pulls/3/merge\")'",
+    "python3 -c 'import requests; requests.get(\"https://api.github.com/repos/o/r/pulls/3\")'",
+    "node -e 'const q=`{viewer{login}}`; fetch(\"https://api.github.com/graphql\",{method:\"POST\",body:JSON.stringify({query:\"{viewer{login}}\"})})'",
+    "node -e 'fetch(\"https://api.github.com/repos/o/r/pulls/3\").then(r=>save({method:\"PUT\"}))'",
+    "node -e 'cache.put(\"https://api.github.com/repos/o/r/pulls/3\", 1); fetch(\"https://api.github.com/repos/o/r\")'",
+    `python3 -c 'import requests; requests.post("https://api.github.com/graphql", json=dict(query="{ viewer { login } }"))'`,
+    "http POST https://api.github.com/graphql query='{ viewer { login } }'",
+    "gh pr comment 3 --body \"$(cat <<'X'\nall good\nX\n)\"",
+  ]) assert.doesNotMatch(run(w, 'shell', { tool_name: 'Bash', tool_input: { command } }).err, /changes a repository on/, command);
+  const python = `python -c "import requests; requests.put('https://api.github.com/repos/o/r/pulls/3/merge')"`;
+  assert.match(run(w, 'shell', { tool_name: 'PowerShell', tool_input: { command: python } }).err, /changes a repository on GitHub/);
+});
+
+test('requests from code, further ways: new URL, octokit\'s methods, what is sent in a name; a call in a string is no call', () => {
+  for (const command of [
+    "node - <<'E'\nconst url = new URL('/repos/o/r/merges', 'https://api.github.com'); await fetch(url, {method:'POST'})\nE",
+    "node - <<'E'\nconst API='https://api.github.com'; await fetch(new URL('/repos/o/r/merges', API), {method:'POST'})\nE",
+    "node - <<'E'\nawait fetch(new URL('https://api.github.com/repos/o/r/merges'), {method:'POST'})\nE",
+    "node - <<'E'\nawait fetch(new Request('https://api.github.com/repos/o/r/merges', {method:'POST'}))\nE",
+    "node - <<'E'\nconst a='https://api.github.com', b=1; const c=`${a}/repos/o/r`; const d=`${c}/pulls/3`; const e=`${d}/merge`; await fetch(e, {method:'PUT'})\nE",
+    "node - <<'E'\nconst octokit=new Octokit({auth:process.env.T}); await octokit.rest.pulls.merge({owner:'o',repo:'r',pull_number:3})\nE",
+    "node - <<'E'\nconst o=new Octokit(); await o.rest.git.updateRef({owner:'o',repo:'r',ref:'heads/main',sha:'x'})\nE",
+    "node - <<'E'\nawait octokit.repos.createOrUpdateFileContents({owner:'o',repo:'r',path:'a'})\nE",
+    "node - <<'E'\nconst body='@copilot please fix'; await octokit.rest.issues.createComment({owner:'o',repo:'r',issue_number:3,body})\nE",
+    "python3 - <<'E'\nimport json, os, requests\nBASE=os.environ.get('API','https://api.github.com')\nrequests.post(f'{BASE}/repos/o/r/merges', json={'title':'x'})\nE",
+    "python3 - <<'E'\nimport json, os, requests\nREPO=os.environ['REPO']\nrequests.post(f'https://api.github.com/repos/{REPO}/merges', json={'title':'x'})\nE",
+  ]) assert.match(run(w, 'shell', { tool_name: 'Bash', tool_input: { command } }).err, /changes a repository on GitHub/, command);
+  for (const command of [
+    "node - <<'E'\nawait octokit.rest.pulls.list({owner:'o',repo:'r'}); await octokit.rest.issues.createComment({owner:'o',repo:'r',body:'x'}); await octokit.rest.pulls.create({owner:'o',repo:'r',title:'x'}); await octokit.rest.pulls.createReview({owner:'o'})\nE",
+    "node - <<'E'\nconst Q='query { viewer { login } }'; await fetch('https://api.github.com/graphql', {method:'POST', body:JSON.stringify({query:Q})})\nE",
+    "node - <<'E'\nconst query='query { viewer { login } }'; const body=JSON.stringify({query}); await fetch('https://api.github.com/graphql', {method:'POST', body})\nE",
+    "python3 - <<'E'\nimport json, os, requests\nq='query { viewer { login } }'\npayload={'query':q}\nrequests.post('https://api.github.com/graphql', json=payload)\nE",
+    "python3 - <<'E'\nimport json, os, requests\nq='query { viewer { login } }'\nbody=json.dumps({'query':q}).encode()\nrequests.post('https://api.github.com/graphql', data=body)\nE",
+    "node - <<'E'\nrequire('fs').writeFileSync('client.js', \"axios.put('https://api.github.com/repos/o/r/pulls/3/merge')\")\nE",
+    "node - <<'E'\nconst q=new Map(); cache.put('https://api.github.com/repos/o/r/pulls/3/merge', 1); fetch('https://api.github.com/repos/o/r')\nE",
+    "python3 - <<'E'\nimport json, os, requests\nREPO=os.environ['REPO']\nrequests.post(f'https://api.github.com/repos/{REPO}/issues', json={'title':'x'})\nE",
+    "node - <<'E'\nawait fetch(`https://api.github.com/repos/${process.env.REPO}/issues`, {method:'POST', body:'{}'})\nE",
+  ]) assert.doesNotMatch(run(w, 'shell', { tool_name: 'Bash', tool_input: { command } }).err, /changes a repository on/, command);
+});
+
+test('requests from code: what a template works out is code, {method} counts, octokit under any name, and nothing odd breaks the reader', () => {
+  for (const command of [
+    "node - <<'E'\nconsole.log(`${(await fetch('https://api.github.com/repos/o/r/pulls/3/merge',{method:'PUT'})).status}`)\nE",
+    "node - <<'E'\nconsole.log(`a ${f({a:1})} b`, await axios.put('https://api.github.com/repos/o/r/pulls/3/merge'))\nE",
+    "node - <<'E'\nconst method='PUT'; await fetch('https://api.github.com/repos/o/r/pulls/3/merge',{method})\nE",
+    "node - <<'E'\nconst gh=new Octokit({}); await gh.pulls.merge({owner:'o'})\nE",
+    "node - <<'E'\nconst octokit=new Octokit(); await octokit.graphql(`mutation { mergePullRequest(input:{}) { clientMutationId } }`)\nE",
+  ]) assert.match(run(w, 'shell', { tool_name: 'Bash', tool_input: { command } }).err, /changes a repository on GitHub/, command);
+  const fields = Array.from({ length: 300 }, (_, i) => `d['f${i}']=d['t'].strip()`).join('\n');
+  for (const command of [
+    "python3 - <<'E'\nimport requests\nfrom json import dumps\nbody=dumps({'a':1})\nrequests.post('https://example.com/x', data=body)\nE",
+    "node - <<'E'\nconst octokit=new Octokit(); await octokit.graphql(`query { viewer { login } }`)\nE",
+    "node - <<'E'\nconst q=`{ viewer { login } }`; const {graphql}=require('@octokit/graphql'); await graphql(q, {n:3})\nE",
+    "node - <<'E'\nawait octokit.rest.search.issuesAndPullRequests({q:'x'}); await octokit.rest.search.code({q:'x'}); octokit.log.info('hi')\nE",
+    "node - <<'E'\nfor await (const p of octokit.paginate.iterator(octokit.rest.issues.listForRepo,{owner:'o'})) {}\nE",
+    "node - <<'E'\nfetch(new URL('/a','http://[bad'),{method:'POST'})\nE",
+    "node - <<'E'\nrequire('fs').writeFileSync('c.js', `const x=${1+1}; axios.put('https://api.github.com/repos/o/r/pulls/3/merge')`)\nE",
+    "node - <<'E'\nconst octokit=1; const gitlab={}; my.thing.run({a:1}); app.router.push('/x')\nE",
+    `python3 - <<'E'\nimport requests\nd={'t':' x '}\n${fields}\nrequests.post('https://example.com/x', json=d)\nE`,
+    `python3 - <<'E'\nimport requests\na='ab'\n${'a=a+a\n'.repeat(60)}requests.post('https://example.com/x', json=a)\nE`,
+  ]) assert.equal(run(w, 'shell', { tool_name: 'Bash', tool_input: { command } }).err, '', command);
 });

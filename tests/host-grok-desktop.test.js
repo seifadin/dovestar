@@ -231,3 +231,14 @@ test('a hooks file it can\'t read, or a folder that is not Dovestar\'s, is left 
   assert.equal(readFileSync(h.at('hooks.json'), 'utf8'), '{}');
   assert.equal(h.setup('other').status, 2);
 });
+
+test('git\'s pushes are turned off for what a command starts only once the user asks, and never as an allowance', () => {
+  const w = confirmed(made);
+  const ask = () => { const { out } = hostRun(w, 'grok-desktop', 'shell', { hook_event_name: 'preToolUse', conversation_id: 's1', workspace_roots: [w.project], tool_name: 'Shell', tool_use_id: 'c1', tool_input: { command: 'make', working_directory: w.project } }); return out.trim() ? JSON.parse(out) : {}; };
+  assert.equal(ask().updated_input, undefined);
+  const path = join(w.project, '.dovestar', 'profile.md');
+  writeFileSync(path, `${readFileSync(path, 'utf8')}\n## Caps\n\n- Pushes off in programs: on\n`);
+  assert.match(ask().updated_input.command, /the-user-pushes.*; make$/);
+  assert.equal(ask().updated_input.working_directory, w.project);
+  assert.equal(ask().permission, undefined);
+});

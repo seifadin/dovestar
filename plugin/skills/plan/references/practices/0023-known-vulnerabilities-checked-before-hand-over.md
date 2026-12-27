@@ -13,7 +13,7 @@
 
 ## Practice
 
-- **looked-up:** The packages of a changed lock file are looked up in a public list of known vulnerabilities, in the versions that are handed over. Exceptions: the work owner turned the check off; a package that isn't shown to come from a public registry, whose name stays private; a kind of lock file the check doesn't read; no service that could be reached, which is said. *(checked by `vulnerabilities_checked`; judgment: a package named in no lock file)*
+- **looked-up:** The packages of a changed lock file are looked up in a public list of known vulnerabilities, in the versions that are handed over. Exceptions: the work owner turned the check off; a package that isn't shown to come from a public registry, whose name stays private; a kind of lock file the check doesn't read, whose ecosystem's own check is named where it has one; no service that could be reached, which is said. *(checked by `vulnerabilities_checked`; judgment: a package named in no lock file)*
 - **serious-is-decided:** A vulnerability of level High or Critical, or malware, that the change itself adds is removed, or the work owner accepts it, having seen it named. *(checked by `vulnerabilities_checked`)*
 - **rest-is-reported:** What was there before the change, what has a lower or no level, and what could not be looked up is told to the work owner and doesn't stop the work. *(judgment: whether it was told)*
 

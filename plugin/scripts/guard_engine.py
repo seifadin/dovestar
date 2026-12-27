@@ -42,8 +42,8 @@ import guard_context
 import guard_state
 import hosts
 import plan_file
+import pushes_off
 import reading
-from guard_context import MAIN
 from hook_support import base_role, locked, now, read_json, record_error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -242,7 +242,8 @@ def bookkeep(ctx):
         state["pendingAgents"] = {k: a for k, a in state["pendingAgents"].items() if a.get("begun")}
         guard_state.settle_ended(state)
     elif ctx.stage == "shell" and ctx.cache.get("treeBefore"):
-        state["trees"].setdefault(ctx.agent_id or MAIN, {**ctx.cache["treeBefore"], "at": now()})   # the first one
+        before = dict(ctx.cache["treeBefore"])
+        state["trees"].setdefault(before.pop("key"), {**before, "at": now()})   # the first one
     elif ctx.stage == "write":
         for path in filter(None, (one.written_path for one in ctx.event.writes)):
             if not ctx.is_free_path(path) and ctx.relpath(path) is not None:
@@ -430,7 +431,8 @@ def quietly(ctx, guards, warnings, notes):
 
 
 def execute(entry, event, warnings):
-    """(denial or None, notes, warnings, a line for the user or None) for one stage."""
+    """(denial or None, notes, warnings, aside) for one stage; aside: {shown: a line for the user, instead: (the call,
+    the command to run in its place)}, each None or missing where there is none."""
     started = time.perf_counter()
     stage, notes = entry["name"], []
     checks.load(stage)
@@ -456,7 +458,7 @@ def execute(entry, event, warnings):
                 saved = save_quietly(lambda: guard_state.save(state_path, state), "state file", warnings)
                 if not saved and denial == awake.QUESTION:   # no answer could be kept: it would be asked for ever
                     denial = None
-            return denial, notes, warnings, shown
+            return denial, notes, warnings, {"shown": shown}
         # What a stage nobody sees the answer of had to say: to the main session alone, which speaks to him.
         if stage in ("prompt", "tool-batch") and not event.agent_id:
             warnings += state["notices"]
@@ -483,13 +485,25 @@ def execute(entry, event, warnings):
                             "call tries again.")
         if ctx.plan_dirty and (saved or not used):
             save_quietly(lambda: plan_file.save(plan_path, ctx.plan), "plan file", warnings)
-    return denial, notes, warnings, ctx.cache.get("shown")
+    return denial, notes, warnings, {"shown": ctx.cache.get("shown"), "instead": changed(ctx, denial, warnings)}
 
 
-def emit(entry, denial, notes, warnings, shown=None):
+def changed(ctx, denial, warnings):
+    """(the call, the command to run in its place), where git's own pushes are turned off that way (pushes_off.py)."""
+    if ctx.stage != "shell" or denial is not None:
+        return None
+    command, failure = guarded(lambda: pushes_off.instead(ctx), "pushes off")
+    if failure:
+        warnings.append(f"git's pushes could not be turned off for this command ({failure}); it was read all the same.")
+    return (ctx.event, command) if command else None
+
+
+def emit(entry, denial, notes, warnings, aside):
     extra = list(dict.fromkeys(w if w.startswith("Dovestar") else f"Dovestar: {w}" for w in warnings))   # each once
     text = "\n".join(extra if denial else notes + extra)
-    answer = HOST.reply(entry, denial, text, shown)
+    answer = HOST.reply(entry, denial, text, aside.get("shown"))
+    if aside.get("instead") and not denial:
+        answer = HOST.with_command(answer, *aside["instead"])
     sys.stderr.write(answer.err)
     sys.stdout.write(answer.out)
     return answer, "" if denial else text
@@ -554,10 +568,10 @@ def main(argv):
         event = {}
     call = HOST.read(event)
     concerned = HOST.concerns(entry, call)
-    denial, notes, warnings, shown = execute(entry, call, warnings) if concerned else (None, [], [], None)
+    denial, notes, warnings, aside = execute(entry, call, warnings) if concerned else (None, [], [], {})
     if unlisted and entry["failClosed"] and not denial:   # closed by definition: the shell stage blocks
         denial = "Dovestar: stages.json does not name the shell stage, so the command was blocked."
-    answer, text = emit(entry, denial, notes, warnings, shown)
+    answer, text = emit(entry, denial, notes, warnings, aside)
     carry(entry, call, text)
     return answer.status
 

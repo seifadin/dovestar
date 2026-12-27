@@ -8,7 +8,8 @@ fields and tool names, with these differences:
     and may add to what the model reads;
   - an agent's calls carry the agent's own id as the session: the chat is its parent. An agent started by an agent can't
     be followed to the chat, so nothing is confirmed for it;
-  - its shell tool is called Bash on Windows too, where it runs PowerShell;
+  - its shell tool is called Bash on Windows too, where it runs PowerShell; text sent to a shell that already runs is a
+    call of its own (write_bash), judged as a command;
   - there is no hook after a batch of calls, for a changed settings file, or for a turn ended by the usage limit.
 
 VS Code's older Local sessions fire the same hooks with tool names of their own and for every tool (KINDS in plain.py):
@@ -25,6 +26,7 @@ from hosts.plain import (  # noqa: F401 - the port's answers that this host shar
     KNOWS_LEVELS,
     MAIN_SHELL,
     SHELL_TOOLS,
+    UNSEEN,
     began,
     concerns,
     forced_effort,
@@ -42,6 +44,7 @@ from hosts.plain import (  # noqa: F401 - the port's answers that this host shar
     typed,
     usage,
     variables_file,
+    with_command,
     writes_handoff,
 )
 
@@ -50,18 +53,23 @@ WIRING = ("hooks", "copilot.json")
 ABSENT = ("tool-batch", "config-change", "turn-failed")   # the stages it has no hook for
 UNHEARD = ("UserPromptSubmit", "PreCompact")
 CARRIES = True
+PUSHES_OFF = "on"
 LOADS_AGENTS = True
 START_NOTE = None
 MESSAGE_TOOLS = ("write_agent",)
-TOOLS = {"run_in_terminal": "Bash", "create_file": "Write", "replace_string_in_file": "Edit",
+SENDS = ("write_bash", "write_powershell")   # text to a shell that already runs
+KEYS = re.compile(r"\{(\w+)\}")   # {enter} and the other keys it can send
+TOOLS = {"write_bash": "Bash", "write_powershell": "PowerShell",
+         "run_in_terminal": "Bash", "create_file": "Write", "replace_string_in_file": "Edit",
          "multi_replace_string_in_file": "Edit", "insert_edit_into_file": "Edit", "edit_notebook_file": "Edit",
          "apply_patch": "Edit", "runSubagent": "Agent", "skill": "Skill"}
 FIELDS = {"path": "file_path", "filePath": "file_path", "file_text": "content", "code": "new_string",
           "newCode": "new_string", "new_str": "new_string", "newString": "new_string", "agent_type": "subagent_type",
           "agentName": "subagent_type", "reasoning_effort": "effort"}
-GITHUB = re.compile(r"(?:mcp_)?github[\w.]*?(?:-mcp-server)?[-_](?!repo$|text_search$)([a-z]\w+)")   # its GitHub server
-QUIET = (r"(?:read|stop|list|write)_(?:bash|powershell|agent|agents)|fetch_copilot_cli_documentation|report_intent|sql"
-         r"|session_store_sql|run_program|run_dynamic_workflow|dynamic_workflows_manage|exit_plan_mode|store_memory|view"
+# Its GitHub server, and one of another known service: github-mcp-server-get_me, mcp_gitlab_save_note.
+SERVER_TOOL = re.compile(rf"(?:mcp_)?({plain.SITES})[\w.]*?(?:-mcp-server)?[-_](?!repo$|text_search$)([a-z]\w+)")
+QUIET = (r"(?:read|stop|list)_(?:bash|powershell|agent|agents)|write_agents?|fetch_copilot_cli_documentation"
+         r"|report_intent|sql|session_store_sql|run_program|run_dynamic_workflow|dynamic_workflows_manage|exit_plan_mode|store_memory|view"
          r"|task_complete|show_file|memory|view_image|create_directory|create_new_\w+|run_notebook_cell|install_extension"
          r"|terminal_\w+|switch_agent|\w+_subagent|copilot_getNotebookSummary|search_workspace_symbols"
          r"|resolve_memory_file_uri"
@@ -99,6 +107,9 @@ def read(data):
                      if isinstance(r, dict) and isinstance(r.get("filePath"), str)]
         if files:
             fields = {"file_path": files[0][0], "content": files[0][1]}
+        if tool in SENDS:
+            text = given.get("input") if isinstance(given.get("input"), str) else ""
+            fields = {"command": KEYS.sub(lambda key: "\n" if key[1] == "enter" else " ", text).strip()}
         if given.get("mode") in ("background", "async") or given.get("isBackground"):   # an agent's, a command's
             fields["run_in_background"] = True
         shaped["tool_input"] = fields
@@ -122,8 +133,8 @@ def named(tool):
         tool = TOOLS[tool]
     if tool == "Bash" and sys.platform == "win32":
         return "PowerShell"
-    ours = GITHUB.fullmatch(tool)
-    return f"mcp__github__{ours[1]}" if ours else tool
+    its = SERVER_TOOL.fullmatch(tool)
+    return f"mcp__{its[1]}__{its[2]}" if its else tool
 
 
 def answered(result):

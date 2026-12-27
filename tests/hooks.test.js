@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, existsSync, rmSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { SCRIPTS, diskProfile, makeWorld, run } from './guard-helpers.js';
+import { SCRIPTS, chatFile, diskProfile, makeWorld, plan, run, seed } from './guard-helpers.js';
 
 const made = [];
 after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
@@ -224,6 +224,12 @@ test('gate: GitHub writes of any name are gated, its reads are not', () => {
   for (const tool of ['mcp__github__get_me', 'mcp__github__list_issues', 'mcp__github__search_code', 'mcp__github__issue_read', 'mcp__github__pull_request_read']) {
     assert.equal(gate(e, call(tool)).status, 0, tool);
   }
+});
+
+test('gate: the programs of other sites hand work over as gh does, all but their reads', () => {
+  const e = openEnv();
+  for (const command of ['glab mr create -t x -d y', 'glab issue note 3 -m x', 'tea pr create -t x', 'twg bb prs create --title x']) assert.match(gate(e, shell(command)).stderr, /one open point/, command);
+  for (const command of ['glab mr view 3', 'tea issues --state all', 'twg bb prs get 42']) assert.equal(gate(e, shell(command)).status, 0, command);
 });
 
 test('gate: every form of an open point counts, however it is spaced or left empty', () => {
@@ -486,6 +492,40 @@ test('gate: releases are hand-overs too, for everyone, while points are open', (
     'npm publish --dry-run', 'npm pack --dry-run && npm publish --dry-run']) {
     assert.equal(gate(e, shell(command)).status, 0, command);
   }
+});
+
+// Two false alarms seen while building 0.11.0 and 0.13.0.
+test('data folder: a variable whose value can\'t be worked out is no write to it; a use of the variable is', () => {
+  const e = env();
+  seed(e, 'plans', 's1.json', plan({ state: 'confirmed' }));   // else the gate before the yes answers first
+  const tool = `python3 "${join(SCRIPTS, 'guard_state.py')}" summary --file ${chatFile(e, 'state', '.json')}`;
+  const says = (command) => run(e, 'shell', { tool_name: 'Bash', tool_input: { command } }).err;
+  for (const command of [`export PATH=$PATH:$HOME/.local/bin && ls; ${tool}`, `export PATH=$PATH:$HOME/.local/bin; ${tool}`, `A=$B; ${tool}`, `X=$(date); ${tool}`]) assert.doesNotMatch(says(command), /guard_data_protected/, command);
+  for (const command of [`F=$B/plans; rm $F; ${tool}`, `export F=${e.data}/plans; rm -r $F`, `F=$(echo ${e.data}/state); rm -r $F`, `export X=$Y; echo hi > $X; ${tool}`]) assert.match(says(command), /guard_data_protected/, command);
+});
+
+test('change before the yes: a chat that moves to another clone of the project is no change; one there is seen', () => {
+  const e = env();
+  const git = (at, ...args) => spawnSync('git', ['-C', at, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args]);
+  const clone = join(e.project, '..', `${e.project.split('/').pop()}-clone`);
+  made.push(clone);
+  writeFileSync(join(e.project, 'a.txt'), '1');
+  git(e.project, 'init', '-q');
+  git(e.project, 'add', '-A');
+  git(e.project, 'commit', '-qm', 'x');
+  spawnSync('git', ['clone', '-q', e.project, clone]);
+  writeFileSync(join(clone, 'a.txt'), 'other work');
+  run(e, 'prompt', { prompt: 'please look', prompt_id: 'm1' });
+  assert.equal(run(e, 'shell', { tool_name: 'Bash', tool_input: { command: 'python3 x.py' } }, { env: { CLAUDE_PROJECT_DIR: '' } }).status, 0);
+  const free = { env: { CLAUDE_PROJECT_DIR: '' } };   // so the project is where the chat is
+  const batch = (cwd) => run(e, 'tool-batch', { hook_event_name: 'PostToolBatch', cwd, tool_calls: [{ tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'python3 x.py' } }] }, free);
+  assert.doesNotMatch(batch(clone).err, /change_before_yes/);
+  writeFileSync(join(e.project, 'a.txt'), '2');
+  assert.match(batch(clone).err, /change_before_yes.*a\.txt changed/, 'in the folder the chat left');
+  assert.equal(run(e, 'shell', { cwd: clone, tool_name: 'Bash', tool_input: { command: 'python3 x.py' } }, free).status, 0);
+  assert.doesNotMatch(batch(clone).err, /change_before_yes/);
+  writeFileSync(join(clone, 'a.txt'), '3');
+  assert.match(batch(clone).err, /change_before_yes.*a\.txt changed/, 'in the folder it moved to');
 });
 
 test('no safety net fired during any of these runs', () => {

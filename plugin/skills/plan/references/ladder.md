@@ -181,6 +181,7 @@ Each adjustable setting's default, written here once; a project changes it in it
 | A practices library of the project's own | none: every card comes with the plugin, as `practices.md` says | Practices |
 | Models read again after | about a month, unless the vendor's notice period is shorter | Models |
 | Vulnerability check | on: when a change touches a lock file, all its public packages are looked up at OSV.dev and npm (card 0023) | Caps |
+| Pushes off in programs | on in Copilot, Gemini CLI and Grok Build's terminal tool; off in Codex and Grok Build's desktop app until it is turned on; not there in Antigravity. Claude Code has it always | Caps |
 | Checks, and the checks for each path | detected from the project's own files (setup skill, layer 2) | Checks, Checks by path |
 | Delivery | a patch the user applies, rehearsed in a fresh clone with the project's own hooks; the user commits and pushes | Delivery |
 | Sprint log | a `Dovestar-Sprint:` trailer in the release commit, counts only (size, agent runs, check runs, rounds, minutes); the misses shown in the chat, never saved; read back with git log | (not changeable: a commit trailer) |

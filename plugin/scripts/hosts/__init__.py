@@ -10,7 +10,8 @@ ADAPTERS = {"claude-code": "claude_code", "copilot": "copilot", "codex": "codex"
             "grok": "grok", "grok-desktop": "grok_desktop", "antigravity": "antigravity"}
 # What each host sets in the shell commands it runs (seen in Copilot CLI 1.0.129, Codex 0.180.0 and Grok 1.0.116; Gemini
 # CLI's own documentation). The Grok desktop app and Antigravity name none in theirs. A host started from another one's
-# shell inherits that one's too, so Claude Code's is not asked for.
+# shell inherits that one's too, so Claude Code's is not asked for. Grok sets its own to 1; with another value it is the
+# user's, who chooses one of his agents with it.
 IN_SHELL = (("COPILOT_CLI", "copilot"), ("CODEX_THREAD_ID", "codex"), ("GEMINI_CLI", "gemini-cli"),
             ("GROK_AGENT", "grok"))
 
@@ -20,7 +21,8 @@ def name():
     told = os.environ.get("DOVESTAR_HOST")
     if told in ADAPTERS:
         return told
-    return next((host for variable, host in IN_SHELL if os.environ.get(variable)), "claude-code")
+    return next((host for variable, host in IN_SHELL if os.environ.get(variable)
+                 and (host != "grok" or os.environ[variable] == "1")), "claude-code")
 
 
 def current():

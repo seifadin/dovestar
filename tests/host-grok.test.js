@@ -1,7 +1,7 @@
 // The adapter of Grok Build's terminal tool (decision 0060), with the hook inputs Grok 1.0.116 was seen to give.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanup, makeWorld, plan, seed } from './guard-helpers.js';
 import { BRIEF, PUSH, SECRET, checkWorld, confirmed, hostRun, passed, planOf, state } from './host-helpers.js';
@@ -92,6 +92,16 @@ test('a long stop names the file that holds all of it, in what Grok shows of it'
   assert.match(readFileSync(path, 'utf8'), /done_gate[\s\S]*\(y\/N\)/);
 });
 
+test('of the reasons kept in files the latest twenty stay, and one that can\'t be removed changes nothing', () => {
+  const w = confirmed(made);
+  seed(w, 'open-points', 's1.md', '- [ ] Task: one thing\n');
+  for (let i = 0; i < 25; i += 1) seed(w, 'stops', `old${i}.txt`, 'x');
+  mkdirSync(join(w.data, 'stops', 'aaa-folder'));
+  utimesSync(join(w.data, 'stops', 'aaa-folder'), 1, 1);
+  assert.match(go(w, 'delivery', call('slack__send_message', {})).err, /in full now: \S+\.txt It starts/);
+  assert.equal(readdirSync(join(w.data, 'stops')).length, 21);
+});
+
 test('an agent whose start was not kept can\'t push, also in a quiet project', () => {
   const w = makeWorld(made);
   rmSync(join(w.project, '.dovestar'), { recursive: true });
@@ -135,4 +145,12 @@ test('its own tools hand nothing over; a write by a GitHub server is the user\'s
   for (const tool of ['read_file', 'todo_write', 'Read', 'TodoWrite', 'spawn_subagent', 'get_command_or_subagent_output', 'web_search', 'github__list_issues']) assert.equal(go(w, 'delivery', call(tool, {})).status, 0, tool);
   assert.match(go(w, 'delivery', call('github__merge_pull_request', {})).err, /connector_writes/);
   assert.match(go(w, 'delivery', call('slack__send_message', {})).err, /done_gate/);
+});
+
+test('git\'s pushes are off in what a command starts; the changed input is whole', () => {
+  const { out } = hostRun(confirmed(made), 'grok', 'shell', call('run_terminal_command', { command: 'make', description: 'x' }));
+  const { updatedInput, permissionDecision } = JSON.parse(out).hookSpecificOutput;
+  assert.equal(permissionDecision, undefined);
+  assert.match(updatedInput.command, /the-user-pushes.*; make$/);
+  assert.equal(updatedInput.description, 'x');
 });

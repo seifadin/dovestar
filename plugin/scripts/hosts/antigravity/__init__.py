@@ -8,9 +8,11 @@ in Antigravity itself. The differences:
     message (UNHEARD);
   - there is no hook for an agent's end or a compaction, and a call that an agent makes is not told from the main
     session's; one call can start several agents, whose work goes on after it;
-  - how a command ended is not told."""
+  - how a command ended is not told;
+  - a hook can't change a command, so git's own pushes stay on there (pushes_off.py)."""
 import json
 import os
+import re
 
 from hosts import plain, port
 from hosts.plain import (  # noqa: F401 - the port's answers that this host shares with the others
@@ -19,6 +21,7 @@ from hosts.plain import (  # noqa: F401 - the port's answers that this host shar
     HANDOVER_TOOLS,
     KNOWS_LEVELS,
     MAIN_SHELL,
+    PUSHES_OFF,
     SHELL_TOOLS,
     began,
     concerns,
@@ -36,6 +39,7 @@ from hosts.plain import (  # noqa: F401 - the port's answers that this host shar
     usage,
     variables_file,
     version,
+    with_command,
     writes_handoff,
 )
 
@@ -44,6 +48,7 @@ WIRING = ("..", "hooks.json")   # it is read at the top of the plugin, which is 
 ABSENT = ("tool-batch", "config-change", "turn-failed", "agent-stop", "compaction")   # the stages it has no hook for
 UNHEARD = ("PreToolUse",)
 LOADS_AGENTS = False
+UNSEEN = "text sent to a command that already runs, how a command ended, and which call an agent makes"
 START_NOTE = ("In Antigravity the plugin's agents are not loaded. To give a role to an agent, start invoke_subagent "
               "with a Prompt that has the line \"Role: <role>\" and tells it to read {root}/agents/<role>.md first and "
               "to follow it. No agent can judge a yes given in other words here: ask the user for a plain yes to the "
@@ -56,6 +61,9 @@ TOOLS = {"run_command": "Bash", "write_file": "Write", "write_to_file": "Write",
 FIELDS = {"CommandLine": "command", "Path": "file_path", "TargetFile": "file_path", "Content": "content",
           "CodeContent": "content", "Replacement": "new_string", "ReplacementContent": "new_string",
           "Target": "old_string", "TargetContent": "old_string"}
+# A server's tool that is always loaded is mcp_<server>_<tool>: the server's name ends with the part that names a known
+# service, else with its first part.
+SERVER_TOOL = re.compile(rf"mcp_((?:[^_]+_)*?[^_]*(?:{plain.SITES})[^_]*|[^_]+)__?(.+)", re.IGNORECASE)
 QUIET = (r"read_\w+|view_\w+|list_\w+|find_by_name|grep_search|codebase_search|search_web|command_status|manage_\w+"
          r"|schedule|define_subagent|send_message|ask_question|generate_image|browser_\w+")
 
@@ -74,8 +82,8 @@ def read(data):
     elif tool == "call_mcp_tool":
         shaped["tool_name"] = f"mcp__{fields.get('ServerName')}__{fields.get('ToolName')}"
         fields = fields.get("Arguments") if isinstance(fields.get("Arguments"), dict) else {}
-    elif isinstance(tool, str) and tool.startswith("mcp_"):
-        shaped["tool_name"] = f"mcp__{tool[len('mcp_'):]}"
+    elif isinstance(tool, str) and SERVER_TOOL.fullmatch(tool):
+        shaped["tool_name"] = "mcp__" + "__".join(SERVER_TOOL.fullmatch(tool).groups())
     if tool == "run_command" and isinstance(fields.get("Cwd"), str) and isinstance(data.get("cwd"), str):
         shaped["cwd"] = os.path.normpath(os.path.join(data["cwd"], fields["Cwd"]))
     if isinstance(given, dict):

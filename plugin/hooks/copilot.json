@@ -55,7 +55,7 @@
         ]
       },
       {
-        "matcher": "Bash|PowerShell",
+        "matcher": "Bash|PowerShell|write_bash|write_powershell",
         "hooks": [
           {
             "type": "command",

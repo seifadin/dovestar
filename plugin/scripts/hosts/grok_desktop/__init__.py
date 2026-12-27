@@ -52,6 +52,8 @@ EVENTS = {"SessionStart": "sessionStart", "UserPromptSubmit": "beforeSubmitPromp
 UNHEARD = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PreCompact", "SubagentStop")
 CARRIES = LOADS_AGENTS = True
 START_NOTE = None
+UNSEEN = "text sent to a shell that already runs (WriteShellStdin), and an agent that can't be placed"
+PUSHES_OFF = "asked"   # its reference names updated_input, and no more: not tried
 
 
 HEARD = 12 * 3600   # seconds: an agent nobody can place may be of a chat that was heard from within them
@@ -173,6 +175,13 @@ def reply(entry, denial, text, shown=None):
     if text and (entry["event"] not in UNHEARD or entry["event"] == "UserPromptSubmit"):
         return port.Reply(json.dumps({"additional_context": text}, ensure_ascii=False) + "\n", "", 0)
     return port.Reply("", "", 0)
+
+
+def with_command(answer, event, command):
+    changed = plain.new_input(event, command)
+    said = json.loads(answer.out) if answer.out.strip() else {}
+    return answer if changed is None else \
+        port.Reply(json.dumps({**said, "updated_input": changed}, ensure_ascii=False) + "\n", "", 0)
 
 
 def telling(event, data, text):

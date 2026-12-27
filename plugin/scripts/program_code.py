@@ -11,10 +11,18 @@ library or a wrapper of the program's own, a push without git (libgit2), a modul
 FILE_LIMIT, a script made by the line that runs it, a file the script loads, and a test runner's files (node --test),
 which start commands in worlds of their own. A push from any of them still meets git's own setting
 (checks/session_start.py, pushes_turned_off), a change to the project is seen after the batch (checks/tool_batch.py),
-and Claude Code's sandbox, where it is on, limits what any of them reaches."""
+and Claude Code's sandbox, where it is on, limits what any of them reaches.
+
+requested() finds the web requests that Python and JavaScript code on the line itself makes (`requests.put("https://…")`,
+`fetch("https://…", {method: "PUT"})`), as the command http-request, for the rules about writes to the sites that keep
+repositories (site_writes/). A script file's are not looked at: a project's own tests and tools hold many that this run
+never makes."""
 import ast
 import contextlib
+import copy
 import functools
+import itertools
+import json
 import re
 import shlex
 import warnings
@@ -319,6 +327,7 @@ def lines_started(command, cwd):
         except Unreadable:
             continue   # a text no shell would read: it starts nothing
         for code in found_here:
+            found += [(where or code.where, asked) for asked in requested(code)]
             for inner in started(code):
                 found.append((where or code.where, inner))
                 waiting.append((inner, where or code.where, depth + 1))
@@ -588,4 +597,419 @@ def other_calls(text, family):
             several = listed or (len(words) > 1 and " " not in words[0].strip())
             found.append(joined(words) if several else words[0])
         i = max(at, i + 1)   # its strings are read again, harmlessly: a string alone is no call
+    return found
+
+
+# ----- web requests
+ASKS = re.compile(r"requests|urllib|httpx|aiohttp|http\.client|fetch|axios|\b(?:got|ky)\b|octokit|\.request\b",
+                  re.IGNORECASE)
+WRITES = ("put", "post", "patch", "delete")
+ADDRESS = re.compile(r"(?:https?:)?//|https?:")
+URL_NAMES = ("url", "uri")
+DATA_NAMES = ("data", "json", "body", "content", "form")
+JS_CALL = re.compile(r"(?:(?<![\w$.])(?P<plain>fetch|axios|got|ky)"
+                     r"|(?P<by>[\w$]{1,60}|\))\s*\.\s*(?P<verb>put|post|patch|delete)"
+                     r"|[\w$.]*\.request)\s*(?=\()")
+JS_FIELD = {name: re.compile(rf"\b(?:{name})\s*:\s*")
+            for name in ("url", "hostname|host", "path", "baseURL|prefixUrl", "method")}
+JS_ROUTE = re.compile(r"(PUT|POST|PATCH|DELETE)\s+(/.*)", re.DOTALL)   # octokit.request("PUT /repos/…")
+JS_NAMED = re.compile(r"(?:const|let|var)\s+([\w$]{1,60})\s*=\s*")
+JS_AS_TEXT = re.compile(r"(?:JSON\.stringify(?=\())?")
+JS_CLIENT = re.compile(r"([\w$]{1,60})\s*=\s*(?:await\s+)?(?:axios|got|ky)\.(?:create|extend)\s*\(")
+JS_NAME = re.compile(r"[\w$]{1,60}")
+JS_URL = re.compile(r"new\s+URL\s*(?=\()")
+JS_REQUEST = re.compile(r"new\s+Request\s*(?=\()")   # what fetch is given, read as a fetch of its own
+JS_SHORT = re.compile(r"([\w$]{1,60})\s*(?=[,})]|$)")   # {body} for {body: body}
+# octokit.rest.pulls.merge({…}): a method for each of GitHub's requests.
+OCTOKIT = re.compile(r"(?:\.rest|(?<![\w$.])(?P<by>[\w$]{1,60}))\.(?P<what>[a-z]\w*)\.(?P<does>[a-z]\w*)\s*(?=\()"
+                     r"|(?:(?<![\w$.])(?P<client>[\w$]{1,60})\.|(?<![\w$.]))graphql\s*(?=\()")
+OCTOKIT_CLIENT = re.compile(r"([\w$]{1,60})\s*=\s*(?:await\s+)?"
+                            r"(?:new\s+(?:[\w$]+\.)?Octokit\b|(?:[\w$]+\.)?getOctokit\s*\()")
+OCTOKIT_READS = re.compile(r"(?:search|log|paginate|hook|auth|rateLimit|meta|markdown|emojis|licenses|gitignore)\..*"
+                           r"|\w+\.(?:(?:get|list|check|compare|download|search)(?![a-z])\w*|endpoint|bind)")
+OCTOKIT_TALK = re.compile(r"(?:issues|reactions|gists)\.\w+|repos\.\w+CommitComment"
+                          r"|pulls\.(?!merge|updateBranch)(?:create|update|delete|submit|dismiss|request|remove)\w*")
+THE_REPOSITORY = re.compile(r"/repos/x/(?=(?:issues|labels|milestones|pulls)\b)")   # both its halves in one name
+JS_PUT_IN = re.compile(r"\$\{\s*([\w$]{1,60})\s*\}")
+HELD = 200   # texts of what a name holds to be sent
+TEXT = 20000   # of one name's text, in characters
+PUT_IN = 2000   # of a text that is put in for ${name}
+PROGRAM = 500000   # of a program with its names put in
+URLS_LIMIT = 200   # of new URL(…), written out in one program
+REQUESTS_LIMIT = 500   # of what looks like a request in one program
+LEVELS = 4   # of a name within a name
+CALL_LENGTH = 4000   # of a JavaScript call or object, in characters
+GITHUB = "https://api.github.com"
+CLIENTS = {"Session", "Client", "AsyncClient", "ClientSession", "PoolManager"}
+# What a client is called, where the program doesn't show it made.
+ITS_NAME = re.compile(r"session|client|http|requests|\bs\b", re.IGNORECASE)
+
+
+def as_command(method, address, data=()):
+    address = THE_REPOSITORY.sub("/repos/x/x/", address)
+    if address.endswith("/graphql"):   # its query as curl would send it, the rest beside it
+        query = next((d.removeprefix("query=") for d in data if d.startswith("query=")), None)
+        rest = "\n".join(d for d in data if not d.startswith("query="))
+        data = data if query is None else [json.dumps({"query": query, "variables": rest})]
+    return joined(["http-request", "-X", method.upper(), address, *(w for d in data for w in ("--data", d))])
+
+
+@functools.cache   # as scan
+def requested(code):
+    """The web requests a program on the line makes, each as a command line of http-request."""
+    if not code.where.startswith("the program") or not ASKS.search(code.text):
+        return []
+    if code.family == "node":
+        return js_requests(code.text)[:CALLS_LIMIT]
+    if code.family != PYTHON:
+        return []
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return python_requests(ast.parse(code.text))[:CALLS_LIMIT]
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+
+
+def called(func):
+    return str(getattr(func, "attr", getattr(func, "id", "")))
+
+
+class NamesRead(ast.NodeTransformer):
+    """Puts in the texts of names, as far as the program was read: url = f"{BASE}/merge", url += "/merge". A name that
+    holds urllib's Request stands for its address, one that holds what is sent (a dict, json.dumps(…)) for that."""
+    def __init__(self):
+        self.known, self.later, self.sent = {}, {}, {}
+
+    def text(self, node):
+        if isinstance(node, ast.Call) and called(node.func) == "Request":
+            node = next((k.value for k in node.keywords if k.arg == "url"), node.args[0] if node.args else node)
+        if isinstance(node, ast.IfExp):
+            return self.text(node.body) or self.text(node.orelse)
+        if isinstance(node, ast.Call) and called(node.func) in ("get", "getenv") and node.args[1:]:
+            node = node.args[1]   # os.environ.get("API", "https://…"): what it is where nothing is set
+        return python_text(self.visit(copy.deepcopy(node)))
+
+    def learn(self, node):
+        target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+        if isinstance(target, ast.Subscript) and called(target.value) in self.sent:   # payload["body"] = …
+            more = texts_in(self.visit(copy.deepcopy(node.value)))
+            self.sent[called(target.value)] += [f"{python_text(target.slice) or ''}={one}" for one in more]
+            del self.sent[called(target.value)][HELD:]
+        if isinstance(target, ast.Name) and node.value is not None:
+            text = self.text(node.value)
+            if isinstance(node, ast.AugAssign):
+                before = self.known.get(target.id)
+                text = before + text if before is not None and text is not None else None
+            self.known[target.id] = text = text and text[:TEXT]
+            if text is None:
+                self.keep(target.id, node.value)
+
+    def keep(self, name, value):
+        """What is sent, as its texts: a copy of the program's own parts would grow with every name in a name."""
+        held = value
+        while isinstance(held, ast.Call) and called(held.func) in ("encode", "dumps"):
+            of = getattr(held.func, "value", None) if called(held.func) == "encode" else None
+            held = of or (held.args[0] if held.args else None)
+        self.sent.pop(name, None)
+        if called(getattr(held, "func", None)) == "dict" or isinstance(held, (ast.Dict, ast.List, ast.Name)):
+            self.sent[name] = [one[:TEXT] for one in texts_in(self.visit(copy.deepcopy(held)))[:HELD]]
+
+    def visit_Name(self, node):
+        text = self.known.get(node.id) if node.id in self.known else self.later.get(node.id)
+        if not isinstance(node.ctx, ast.Load):
+            return node
+        if text is None and node.id in self.sent:
+            return ast.List([ast.Constant(one) for one in self.sent[node.id]], ast.Load())
+        return ast.Constant(text) if text is not None else node
+
+    def visit_FormattedValue(self, node):
+        read = self.visit(node.value)
+        return read if isinstance(read, ast.Constant) and isinstance(read.value, str) else node
+
+
+SETS = (ast.Assign, ast.AnnAssign, ast.AugAssign)
+
+
+def python_requests(tree):
+    """Read from the top: a name holds at a call what was set before it, else (in a function) what is set later."""
+    names, found, base = NamesRead(), [], None
+    steps = [(n.end_lineno, n.end_col_offset, n) for n in ast.walk(tree) if isinstance(n, SETS)]
+    steps += [(n.end_lineno, n.end_col_offset, n) for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    steps = [node for _, _, node in sorted(steps, key=lambda step: step[:2])]
+    for node in steps:
+        if isinstance(node, SETS):
+            names.learn(node)
+    names.known, names.later = {}, names.known
+    makes = clients_in(tree)
+    for node in steps:
+        if isinstance(node, SETS):
+            names.learn(node)
+            continue
+        call = names.visit(copy.deepcopy(node))
+        if called(call.func) in ("HTTPSConnection", "HTTPConnection") and call.args:
+            base = f"https://{python_text(call.args[0]) or ''}"
+        base = next((python_text(k.value) for k in call.keywords if k.arg == "base_url"), None) or base
+        found.append(python_request(call, base, makes))
+    return [line for line in found if line]
+
+
+def clients_in(tree):
+    """The names of the modules that make requests, of what they give (a session, a client), and of their functions."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found |= {a.asname or a.name for a in node.names if a.name.split(".")[0] in ("requests", "httpx")}
+        elif isinstance(node, ast.ImportFrom) and node.module in ("requests", "httpx"):
+            found |= {a.asname or a.name for a in node.names}
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and called(node.value.func) in CLIENTS:
+            found |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+        elif isinstance(node, ast.withitem) and isinstance(node.context_expr, ast.Call) \
+                and called(node.context_expr.func) in CLIENTS and isinstance(node.optional_vars, ast.Name):
+            found.add(node.optional_vars.id)
+    return found
+
+
+def by_client(func, makes):
+    """Whether a function called put or post is that of a client, not a queue's or another thing's."""
+    of = func.value if isinstance(func, ast.Attribute) else func
+    if isinstance(of, ast.Call):
+        return called(of.func) in CLIENTS
+    return called(of) in makes or (of is not func and bool(ITS_NAME.search(called(of))))
+
+
+def python_request(node, base, makes):
+    """One call as a request that writes, or None: requests.put(address, …), request("PUT", address), and urllib's
+    Request(address, data, method="PUT"). base: where a client's own addresses begin."""
+    name = called(node.func)
+    given = {k.arg: k.value for k in node.keywords if k.arg}
+    texts = [python_text(a) for a in node.args]
+    address = next((python_text(given[n]) for n in URL_NAMES if n in given), None)
+    data = [text for n in DATA_NAMES if n in given for text in texts_in(given[n])]
+    method = python_text(given["method"]) if "method" in given else None
+    if name.lower() in WRITES and by_client(node.func, makes):
+        method, texts, more = name, texts[:1], node.args[1:]
+    elif name in ("request", "stream") and (method or (texts and re.fullmatch(r"[A-Za-z]+", texts[0] or ""))):
+        method, texts, more = (method, texts[:1], node.args[1:]) if method else (texts[0], texts[1:2], node.args[2:])
+    elif name in ("Request", "urlopen"):
+        sent = given.get("data", node.args[1] if node.args[1:] else None)
+        sends = sent is not None and not (isinstance(sent, ast.Constant) and sent.value is None)
+        method, texts, more = method or ("POST" if sends else "GET"), texts[:1], node.args[1:]
+    else:
+        return None
+    address = address or next(filter(None, texts), None)
+    if address and base and not ADDRESS.match(address):
+        address = f"{base.rstrip('/')}/{address.lstrip('/')}"
+    if not address or not ADDRESS.search(address) or method.upper() in ("GET", "HEAD"):
+        return None
+    return as_command(method, address, [*data, *(text for one in more for text in texts_in(one))])
+
+
+def texts_in(node):
+    """Every text written out in a value: a field's with its name before it."""
+    if isinstance(node, ast.Dict):
+        return [f"{python_text(key) or ''}={text}" for key, value in zip(node.keys, node.values) if key
+                for text in texts_in(value)]
+    if isinstance(node, ast.Call) and called(node.func) == "dict":
+        return [f"{k.arg}={text}" for k in node.keywords for text in texts_in(k.value)]
+    text = python_text(node)
+    if text is not None:
+        return [text]
+    return [t for child in ast.iter_child_nodes(node) for t in texts_in(child)]
+
+
+def js_text(text, i, known):
+    """The text at i: strings and names set to one, joined by +; UNKNOWN for another name, None where neither stands."""
+    said = None
+    while True:
+        i = SPACES.match(text, i).end()
+        name = JS_NAME.match(text, i)
+        if text[i:i + 1] and text[i] in "\"'`":
+            part, i = string_at(text, i)
+        elif name:
+            part, i = known.get(name[0], UNKNOWN), name.end()
+        else:
+            return said
+        said = (said or "") + (part or "")
+        i = SPACES.match(text, i).end()
+        if text[i:i + 1] != "+":
+            return said
+        i += 1
+
+
+def inside(text, i):
+    """What stands between the bracket at i and the one that closes it."""
+    depth, j = 0, i
+    while j < min(len(text), i + CALL_LENGTH):
+        if text[j] in "\"'`":
+            j = string_at(text, j)[1]
+            continue
+        depth += (text[j] in "([{") - (text[j] in ")]}")
+        j += 1
+        if not depth:
+            return text[i + 1:j - 1]
+    return text[i + 1:j]
+
+
+def arguments(text):
+    """The arguments of a call, from what stands between its brackets."""
+    found, i, start = [], 0, 0
+    while i < len(text):
+        if text[i] in "\"'`":
+            i = string_at(text, i)[1]
+        elif text[i] in "([{":
+            i += len(inside(text, i)) + 2
+        else:
+            if text[i] == ",":
+                found.append(text[start:i])
+                start = i + 1
+            i += 1
+    return [*found, text[start:]]
+
+
+def js_names(text):
+    """(the text with each ${name} of a known name and each new URL(…) written out, {name: its text}, {name: the inside
+    of its object, or of the JSON.stringify(…) it is set to})."""
+    known, objects = {}, {}
+    declared = {named[1] for named in JS_NAMED.finditer(text)}
+    for waits in [True] * LEVELS + [False] * LEVELS:   # a name within a name waits for that one, as long as it helps
+        for named in JS_NAMED.finditer(text):
+            template = text[named.end():named.end() + 1] == "`"
+            if waits and template and any(put[1] in declared for put in JS_PUT_IN.finditer(
+                    text, named.end(), string_at(text, named.end())[1])):
+                continue
+            at = JS_AS_TEXT.match(text, named.end()).end()
+            if text[at:at + 1] in ("{", "[", "(") and (at > named.end() or text[at] != "("):
+                objects[named[1]] = inside(text, at)
+            else:
+                known[named[1]] = js_text(text, named.end(), known)
+        known = {name: said[:TEXT] for name, said in known.items() if said and said != UNKNOWN}
+        short = {name: said for name, said in known.items() if len(said) < PUT_IN}
+        now = JS_PUT_IN.sub(lambda put, short=short: short.get(put[1], put[0]), urls_written(text, known))
+        if len(now) > PROGRAM or (now == text and not waits):
+            break
+        text = now
+    return text, known, objects
+
+
+def urls_written(text, known):
+    """new URL("/path", "https://…") as the address it gives."""
+    done, at = [], 0
+    for url in itertools.islice(JS_URL.finditer(text), URLS_LIMIT):
+        if url.start() < at:
+            continue
+        body = inside(text, url.end())
+        said = [js_text(part, 0, known) for part in arguments(body)]
+        if said[0] and said[0] != UNKNOWN:
+            begins = "/".join((said[1] or "").split("/")[:3]) if said[1:] and not ADDRESS.match(said[0]) else ""
+            address = f"{begins}/{said[0].lstrip('/')}" if begins else said[0]
+            done += [text[at:url.start()], json.dumps(address)]
+            at = url.end() + len(body) + 2
+    return "".join([*done, text[at:]])
+
+
+def strings_in(text):
+    """[whether each character stands in a string]: what looks like a call there is only written about. What a template
+    works out (${…}) is code."""
+    marks, i, template, within = bytearray(len(text) + 1), 0, False, []   # within: the brackets open in each ${
+    while i < len(text):
+        after = i + 1
+        if template and text.startswith("${", i):
+            within.append(0)
+            template, after = False, i + 2
+        elif template or text[i] == "`":
+            marks[i] = 1
+            after += template and text[i] == "\\"
+            template = template != (text[i] == "`")
+        elif text[i] in "\"'":
+            after = string_at(text, i)[1]
+            marks[i:after] = b"\1" * (min(after, len(text)) - i)
+        elif within and text[i] == "}" and not within[-1]:
+            within.pop()
+            template = True
+        elif within and text[i] in "{}":
+            within[-1] += 1 if text[i] == "{" else -1
+        i = after
+    return marks
+
+
+def js_requests(text):
+    """The same for JavaScript: fetch, axios, got, ky and the clients they make, http.request and octokit."""
+    text, known, objects = js_names(JS_REQUEST.sub("fetch", plain_code(text, "node")))
+    clients, quoted = {"axios", "got", "ky", *JS_CLIENT.findall(text)}, strings_in(text)
+    base = js_field("baseURL|prefixUrl", text, known)
+    found = []
+
+    def body_of(call):
+        body, named = inside(text, call.end()), set()
+        for _ in range(LEVELS):   # an object by its name, and one in that
+            more = [name for name in dict.fromkeys(JS_NAME.findall(body)) if name in objects and name not in named]
+            named |= set(more)
+            body += "".join(f", {objects[name]}" for name in more)[:CALL_LENGTH]
+        return body
+    if "octokit" in text.lower():
+        found += octokit_requests(text, known, quoted, body_of)
+    for call in itertools.islice(JS_CALL.finditer(text), REQUESTS_LIMIT):
+        if quoted[call.start()]:
+            continue
+        body = body_of(call)
+        address = js_text(body, 0, known)
+        address = js_field("url", body, known) if address in (None, UNKNOWN) else address
+        host = js_field("hostname|host", body, known)
+        if address is None and host:
+            address = f"https://{host}{js_field('path', body, known) or ''}"
+        route = JS_ROUTE.fullmatch(address or "")
+        if route:
+            address = GITHUB + re.sub(r"\{(\w+)\}", r"\1", route[2])
+        elif address and base and not ADDRESS.match(address) and (call["by"] in clients | {")"} or call["plain"]):
+            address = f"{base.rstrip('/')}/{address.lstrip('/')}"
+        elif call["verb"] and call["by"] not in clients:
+            continue   # another thing's put or delete
+        asked = route[1] if route else call["verb"] or js_field("method", body, known) or "GET"
+        if address and ADDRESS.match(address) and asked.upper() not in ("GET", "HEAD", UNKNOWN.upper()):
+            found.append(as_command(asked, address, js_texts(body, known)))
+    return found
+
+
+def octokit_requests(text, known, quoted, body_of):
+    clients, found = {"octokit", "github", *OCTOKIT_CLIENT.findall(text)}, []
+    for call in itertools.islice(OCTOKIT.finditer(text), REQUESTS_LIMIT):
+        by, does = call["by"] or call["client"], f"{call['what']}.{call['does']}"
+        if quoted[call.start()] or (by and by not in clients) or OCTOKIT_READS.fullmatch(does):
+            continue
+        body = body_of(call)
+        said, texts = js_text(body, 0, known), js_texts(body, known)
+        if call["what"]:
+            place = "repos/o/r/" + ("issues/1/comments" if OCTOKIT_TALK.fullmatch(does) else f"octokit/{does}")
+        else:
+            place, texts = "graphql", [*([f"query={said}"] if said and said != UNKNOWN else []), *texts]
+        found.append(as_command("POST", f"{GITHUB}/{place}", texts))
+    return found
+
+
+def js_field(name, body, known):
+    at = JS_FIELD[name].search(body)
+    if not at and name in known and re.search(rf"[{{,]\s*{name}\s*[,}}]", body):   # {method} for {method: method}
+        return known[name]
+    return js_text(body, at.end(), known) if at else None
+
+
+def js_texts(body, known):
+    """The texts a JavaScript call holds, those of known names too, a field's with its name before it."""
+    found, i = [], 0
+    field = re.compile(r"([\w$]{1,60})\s*:\s*$")
+    while i < len(body):
+        name, short = field.search(body, max(i - 70, 0), i), None
+        if body[i] in "\"'`":
+            said, after = string_at(body, i)
+        else:
+            word = JS_NAME.match(body, i)
+            after = word.end() if word else i + 1
+            said = known.get(word[0]) if word else None
+            short = said and JS_SHORT.match(body, i) and re.search(r"(?:^|[{,(])\s*$", body[max(i - 70, 0):i])
+        if said and (short or name):
+            found.append(f"{name[1] if name else word[0]}={said}")
+        elif body[i] in "\"'`":
+            found.append(said or "")
+        i = after
     return found

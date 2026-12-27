@@ -77,6 +77,13 @@
    "profileSection": "Caps"
   },
   {
+   "key": "pushesOff",
+   "label": "Pushes off in programs",
+   "default": "on in Copilot, Gemini CLI and Grok Build's terminal tool; off in Codex and Grok Build's desktop app until it is turned on; not there in Antigravity. Claude Code has it always",
+   "value": null,
+   "profileSection": "Caps"
+  },
+  {
    "key": "checks",
    "label": "Checks, and the checks for each path",
    "default": "detected from the project's own files (setup skill, layer 2)",

@@ -26,7 +26,8 @@ If you work on other projects, list their names in `.git/info/dovestar-blocked-n
 | `npm run lint:style` | ruff over the plugin's and the server's Python (`ruff.toml`) and shellcheck at its strictest over every shell script |
 | `npm run check` | Everything the push hook runs: the tests, markdownlint, the style check, the names check over every file and the plugin's validation |
 | `node scripts/github-writes.js` | Compares the guard's list of GitHub writes that go on with the permissions GitHub publishes ([0057](adr/0057-writes-to-github-are-left-to-the-user.md)); run it when a release is prepared, it needs the internet |
-| `node scripts/live-hosts.js <folder>` | Runs the plugin in the real Copilot CLI, Codex, Gemini CLI and Grok's terminal tool with a scripted model, and looks whether the guards work there ([0059](adr/0059-adapters-for-copilot-codex-and-gemini-cli.md), [0060](adr/0060-adapters-for-grok-build-and-antigravity.md)); the script's first lines say how to install them into the folder. Run it when a release is prepared |
+| `node scripts/site-writes.js` | The same for Gitea and Forgejo, with the interface Gitea publishes ([0061](adr/0061-writes-to-other-sites-are-left-to-the-user.md)) |
+| `node scripts/live-hosts.js <folder>` | Runs the plugin in the real Copilot CLI, Codex, Gemini CLI and Grok's terminal tool with a scripted model, and looks whether the guards work there and git's pushes are off in what a command starts ([0059](adr/0059-adapters-for-copilot-codex-and-gemini-cli.md), [0060](adr/0060-adapters-for-grok-build-and-antigravity.md), [0063](adr/0063-pushes-are-off-in-the-other-tools.md)); the script's first lines say how to install them into the folder. Run it when a release is prepared |
 | `npm run package` | Builds `dist/dovestar.plugin` |
 
 The browser server is deployed by the maintainer, by hand, after a release that changes `server/` or the plugin files it carries: [server/README.md](../server/README.md).

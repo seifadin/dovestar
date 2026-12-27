@@ -46,6 +46,7 @@ Nothing here needs setting: Dovestar reads what it needs from the host and from 
 | `Agent runs`, `Budget in tokens`, `Budget in USD` | a number (`2M` and `$5` are read too) | What one plan's agents may use; USD at list price |
 | `Learned limits` | on or off | Off: nothing is recorded or read of past use |
 | `Vulnerability check` | on or off | Off: no package name leaves the computer, and nothing is looked up (card 0023). Turned off after a plan was confirmed with it on, a hand-over of changed packages asks the user once |
+| `Pushes off in programs` | on or off | Whether git itself refuses a push that is hidden in what a command runs, in the hosts beside Claude Code (decision 0063). The plugin's readme, under Other tools, says where it is on already and what `on` means for Codex and the desktop app of Grok Build: tell the user that before writing it |
 | `Agents running at once`, `Stall time` | as the ladder's Defaults | Read by the skills |
 
 A line written another way is named when a session starts. Moving a role to top, or an independent review below middle, is the user's to decide: say what it costs or weakens before writing it.

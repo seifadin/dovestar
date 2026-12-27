@@ -14,6 +14,7 @@ committed, and after its own branch is pushed.
 import hashlib
 import json
 import os
+import re
 import subprocess
 
 import profile_snapshot
@@ -22,7 +23,7 @@ from project_facts import NEVER_READ, project_files
 
 from vulnerabilities import github, lockfiles, npm, osv
 from vulnerabilities.lockfiles import shown
-from vulnerabilities.port import SERIOUS, Finding, Package, Unreachable, highest
+from vulnerabilities.port import SERIOUS, Finding, Package, Unreachable, highest, nothing_says
 
 SHOWN = 40   # findings printed of each group; the rest are counted
 OFF_LINE = "`- Vulnerability check: off` under `## Caps` in .dovestar/profile.md"
@@ -176,6 +177,36 @@ def judge(before, now, findings):
     return added, [o for o in merged(older) if not any(a.package == o.package and a.ids & o.ids for a in added)]
 
 
+# A mirror serves a registry's packages, and may serve others under its name, which the lock file then can't show.
+# {lock file: (ecosystem, the settings files that can name one, their words for it, the variables that can, {a variable
+# that says where a settings file is: the file's name in that folder, "" where it names the file itself})}
+MIRROR = re.compile("mirror", re.IGNORECASE)
+# Hex can be given any address as that of its own registry.
+ELSEWHERE = re.compile(r"mirror|https?://(?!(?:[\w-]+\.)*hex\.pm\b)", re.IGNORECASE)
+MIRRORS = {"Gemfile.lock": ("RubyGems", (".bundle/config", "bundle/config"), MIRROR,
+                            re.compile(r"BUNDLE_MIRROR.*", re.IGNORECASE),
+                            {"BUNDLE_APP_CONFIG": "config", "BUNDLE_USER_HOME": "config", "BUNDLE_USER_CONFIG": ""}),
+           "mix.lock": ("Hex", (".hex/hex.config", "hex/hex.config"), ELSEWHERE,
+                        re.compile(r"HEX_(?:MIRROR\w*|\w*URL)", re.IGNORECASE),
+                        {"HEX_HOME": "hex.config"}),
+           "Pipfile.lock": ("PyPI", (), MIRROR, re.compile(r"PIPENV_PYPI_MIRROR", re.IGNORECASE), {})}
+
+
+def mirrored(project, names):
+    """The ecosystems of these lock files for which a mirror is set here."""
+    found = set()
+    for name in names:
+        if os.path.basename(name) not in MIRRORS:
+            continue
+        ecosystem, files, says, variables, places = MIRRORS[os.path.basename(name)]
+        folder = os.path.join(project, os.path.dirname(name))
+        told = [os.path.join(folder, os.environ[p], file).rstrip(os.sep)
+                for p, file in places.items() if os.environ.get(p)]
+        if not nothing_says(folder, files, says, variables, told):
+            found.add(ecosystem)
+    return found
+
+
 def look(project, given=None, since=None):
     """The check's result: {key, serious, lines}."""
     base = base_of(project, given, since)
@@ -184,10 +215,13 @@ def look(project, given=None, since=None):
     earlier = {n: old for n, (old, _) in files.items() if old is not None}
     scopes = {p.name.partition("/")[0] for given in (texts, earlier) for p in lockfiles.read(given).packages
               if p.ecosystem == "npm" and p.name.startswith("@")}
-    settings = [npm.settings(os.path.join(project, folder), project, scopes) for folder in
-                sorted({os.path.dirname(n) for n in {*texts, *earlier} if lockfiles.is_npm(n)})]
-    now = lockfiles.read({n: t for n, t in texts.items() if t is not None or n not in files}, settings)
-    before = lockfiles.read({**{n: t for n, t in texts.items() if n not in files}, **earlier}, settings)
+    written_by = {(lockfiles.manager(n, text), os.path.dirname(n)) for given in (texts, earlier)
+                  for n, text in given.items()}
+    settings = [one for program, folder in sorted(w for w in written_by if w[0])
+                for one in npm.registries_of(program, os.path.join(project, folder), project, scopes)]
+    through = mirrored(project, {*texts, *earlier})
+    now = lockfiles.read({n: t for n, t in texts.items() if t is not None or n not in files}, settings, through)
+    before = lockfiles.read({**{n: t for n, t in texts.items() if n not in files}, **earlier}, settings, through)
     renewed = {(p.ecosystem, p.name) for p in now.packages - before.packages}
     held = {(p.ecosystem, p.name) for p in now.held | before.held}
     asked = {p for p in now.packages | {b for b in before.packages if (b.ecosystem, b.name) in renewed}
@@ -211,8 +245,8 @@ def look(project, given=None, since=None):
         shown = [*names[:HELD_SHOWN], *(["..."] if names[HELD_SHOWN:] else [])]
         unshown = sum(not p.name for p in kept)
         shown += [f"{unshown} with a name that is not shown, for its signs"] if unshown else []
-        lines.append(f"Not sent, so not checked: {len(kept)} packages that their lock file, or npm's settings, "
-                     "don't show to come from a public registry: "
+        lines.append(f"Not sent, so not checked: {len(kept)} packages that their lock file, or the settings of the "
+                     "program that wrote it, don't show to come from a public registry: "
                      f"{', '.join(shown)}.")
     lines += [f"Not read, so not checked: {why}." for why in now.unread]
     for title, group in (("Added by this change", added), ("There before this change", [*older, *others])):

@@ -42,6 +42,8 @@ NAME = "Codex"
 WIRING = ("hooks", "codex.json")
 ABSENT = ("tool-batch", "config-change", "turn-failed")   # the stages it has no hook for
 UNHEARD = ("PreCompact", "SubagentStop")   # plain text is ignored at the first, and an error at the second
+UNSEEN = "text sent to a shell that already runs (write_stdin)"
+PUSHES_OFF = "asked"   # it takes a changed command only with an allowance: see with_command
 START_NOTE = ("In Codex the plugin's agents are not loaded. To give a role to an agent, start spawn_agent with a brief "
               "that has the line \"Role: <role>\" and tells it to read {root}/agents/<role>.md first and to follow it. "
               "No agent can judge a yes given in other words here: ask the user for a plain yes to the plan.")
@@ -65,6 +67,12 @@ def ours(kind):
 
 def reply(entry, denial, text, shown=None):
     return plain.reply(entry, denial, "" if entry["event"] in UNHEARD and not denial else text, shown)
+
+
+def with_command(answer, event, command):
+    """Codex takes a changed command only beside "allow". Its sandbox still holds then; whether the user's own rules
+    that forbid a command do was not settled by a trial, so this is off until he turns it on (decision 0063)."""
+    return plain.with_command(answer, event, command, permissionDecision="allow")
 
 
 def named(tool):

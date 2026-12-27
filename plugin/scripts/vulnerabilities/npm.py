@@ -6,11 +6,21 @@ while OSV.dev would learn it.
 `npm audit` itself would send every name in the lock file, private ones included, so the list is asked directly, in the
 form npm's own code asks it. The answer is a range for each advisory, compared here as npm compares it.
 """
+import json
 import os
 import re
 import subprocess
 
-from vulnerabilities.port import WRONG_FORM, Finding, Unreachable, fetch, ids_in, level_named, outside_program
+from vulnerabilities.port import (
+    WRONG_FORM,
+    Finding,
+    Unreachable,
+    fetch,
+    ids_in,
+    level_named,
+    nothing_says,
+    outside_program,
+)
 
 NAME = "npm"
 LIST = "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk"
@@ -54,6 +64,62 @@ def settings(folder, project, scopes):
         return {**main, **together}
     each = {key: tell(npm, folder, ["registry", key]) for key in keys}   # find the one it doesn't tell
     return {**main, **{key: told and told[key] for key, told in each.items()}}
+
+
+# Yarn and Bun are not asked: a project can bring a Yarn and plugins of its own, which would then run. They are taken to
+# use the public registry only where no file and no variable they read says a word of another.
+OTHER_REGISTRY = re.compile(r"registr|scopes|plugins", re.IGNORECASE)
+ANYTHING = re.compile("")
+THEIR_FILES = {"yarn": (".yarnrc",), "berry": (".yarnrc.yml",), "bun": ("bunfig.toml", ".bunfig.toml")}
+THEIR_VARIABLES = {"yarn": re.compile(r"yarn_\w*(?:registry|rc)\w*", re.IGNORECASE),
+                   "berry": re.compile(r"yarn_\w*(?:registr|scopes|plugins|rc_file)\w*", re.IGNORECASE),
+                   "bun": re.compile(r"bun_config_\w*", re.IGNORECASE)}
+NEVER = re.compile("(?!)")
+RUNS_CODE = re.compile(r"pnpm-?file|config-?dependencies", re.IGNORECASE)   # a setting of pnpm's that names such code
+PUBLIC = {"registry": "https://registry.npmjs.org/", "scope": ""}
+
+
+def silent(program, folder):
+    """Whether nothing that Yarn or Bun reads names a registry of its own. For Bun any settings file counts."""
+    return nothing_says(folder, THEIR_FILES[program], ANYTHING if program == "bun" else OTHER_REGISTRY,
+                        THEIR_VARIABLES[program])
+
+
+def pnpm_settings(folder, project):
+    """pnpm's registries as pnpm tells them, in the form of settings(), or None. Its list is read whole, since `pnpm
+    config get` leaves out those of pnpm-workspace.yaml. Told not to fetch another pnpm for the project, and not to run
+    the project's .pnpmfile: that is code which can set a registry itself, so where one is there nothing is known. Nor
+    is it after any warning: with a variable that isn't set, pnpm leaves out the whole .npmrc and says so only there."""
+    program, around = outside_program("pnpm", project)
+    if not program or not nothing_says(folder, (".pnpmfile.cjs", ".pnpmfile.mjs", ".pnpmfile.js"), ANYTHING, NEVER):
+        return None
+    quiet = {f"{start}_config_{name}": value for start in ("npm", "pnpm") for name, value in
+             (("manage_package_manager_versions", "false"), ("ignore_pnpmfile", "true"), ("update_notifier", "false"))}
+    given = {k: v for k, v in around.items() if k.lower() not in quiet}
+    try:
+        done = subprocess.run([program, "config", "list", "--json"], cwd=folder, capture_output=True, text=True,
+                              env={**given, **quiet, "COREPACK_ENABLE_NETWORK": "0"}, timeout=SECONDS,
+                              encoding="utf-8", errors="replace", check=False)
+        told = json.loads(done.stdout)
+        if done.stderr.strip() or any(RUNS_CODE.search(key) and "ignore" not in key.lower() for key in told):
+            return None
+        listed = {**{k.removesuffix(":registry"): v for k, v in told.items() if k.endswith(":registry")},
+                  **(told.get("registries") or {})}
+        default = listed.pop("default", None) or told["registry"]
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, KeyError):
+        return None
+    main = {"registry": default, "scope": ""}
+    return {**main, **{f"{scope}:registry": value for scope, value in listed.items()}}
+
+
+def registries_of(program, folder, project, scopes):
+    """[what says where a lock file's packages come from, in the form of settings()], for the program that wrote it."""
+    while not os.path.isdir(folder):   # one that the change removed
+        folder = os.path.dirname(folder)
+    if program == "pnpm":
+        return [pnpm_settings(folder, project)]
+    own = [] if program == "npm" else [PUBLIC if silent(program, folder) else None]
+    return own if program == "berry" else [settings(folder, project, scopes), *own]   # Yarn 2 reads no .npmrc
 
 
 def order(version):

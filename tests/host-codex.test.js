@@ -2,6 +2,8 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { SCRIPTS, cleanup, makeWorld, plan, seed } from './guard-helpers.js';
 import { BRIEF, PUSH, SECRET, checkWorld, confirmed, hostRun, passed, planOf, state } from './host-helpers.js';
 
@@ -17,6 +19,13 @@ test('a push is stopped with its reason, a read goes on', () => {
   assert.equal(stopped.status, 2);
   assert.match(stopped.err, /release_guard/);
   assert.equal(go(w, 'shell', shell('git status')).status, 0);
+});
+
+test('another site\'s connector: its reads and its talk are no hand-over, its writes are the user\'s', () => {
+  const w = confirmed(made);
+  const ask = (tool_name) => go(w, 'delivery', { hook_event_name: 'PreToolUse', tool_name, tool_use_id: 'c1', tool_input: {} }).err;
+  for (const name of ['mcp__gitlab__search', 'mcp__atlassian__search', 'mcp__atlassian__getAccessibleAtlassianResources', 'mcp__atlassian__executeRead', 'mcp__gitlab__create_issue']) assert.equal(ask(name), '', name);
+  assert.match(ask('mcp__gitlab__accept_merge_request'), /connector_writes/);
 });
 
 test('a patch waits for the yes, and goes on after it', () => {
@@ -187,4 +196,14 @@ test('a start that failed beside one that has ended leaves nothing waiting', () 
   go(w, 'agent-stop', { hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'default' });
   go(w, 'prompt', { hook_event_name: 'UserPromptSubmit', prompt: 'go on' });
   assert.deepEqual(state(w).pendingAgents, {});
+});
+
+test('git\'s pushes are turned off for what a command starts only once the user asks: Codex takes a changed command only as allowed', () => {
+  const w = confirmed(made);
+  const changed = () => { const out = hostRun(w, 'codex', 'shell', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'c1', tool_input: { command: 'make' } }).out; return out.trim() ? JSON.parse(out).hookSpecificOutput : undefined; };
+  assert.equal(changed()?.updatedInput, undefined);
+  const path = join(w.project, '.dovestar', 'profile.md');
+  writeFileSync(path, `${readFileSync(path, 'utf8')}\n## Caps\n\n- Pushes off in programs: on\n`);
+  assert.equal(changed().permissionDecision, 'allow');
+  assert.match(changed().updatedInput.command, /the-user-pushes.*; make$/);
 });

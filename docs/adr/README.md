@@ -66,3 +66,6 @@ Why Dovestar is the way it is: one decision per file; a changed decision gets a 
 | 0058 | [A point put off holds nothing up](0058-a-point-put-off-holds-nothing-up.md) | plugin | 2026-12-26 | Accepted |
 | 0059 | [Adapters for Copilot, Codex and Gemini CLI](0059-adapters-for-copilot-codex-and-gemini-cli.md) | plugin | 2026-12-26 | Accepted |
 | 0060 | [Adapters for Grok Build and Antigravity](0060-adapters-for-grok-build-and-antigravity.md) | plugin | 2026-12-27 | Accepted |
+| 0061 | [Writes to other code sites are left to the user](0061-writes-to-other-sites-are-left-to-the-user.md) | plugin | 2026-12-27 | Accepted |
+| 0062 | [More lock files are read](0062-more-lock-files-are-read.md) | plugin | 2026-12-27 | Accepted |
+| 0063 | [Git's pushes are off in the other tools too](0063-pushes-are-off-in-the-other-tools.md) | plugin | 2026-12-27 | Accepted |

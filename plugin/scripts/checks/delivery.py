@@ -11,9 +11,9 @@ import tempfile
 from collections import Counter
 
 import conditions
-import github_writes
 import hosts
 import plan_file
+import site_writes
 from hook_support import GIT, base_role, glob_match, record_error
 from open_points import open_points, path_for
 
@@ -139,11 +139,11 @@ def points_open(ctx, what):
 
 @check(fail_closed=True, override=False)
 def connector_writes(ctx):
-    """A connector that changes a repository on GitHub pushes by another name: it is the user's, whatever is done."""
-    changed = github_writes.tool_reason(ctx.event.tool, ctx.event.raw_input)
-    if not changed or os.environ.get("DOVESTAR_ALLOW_PUSH") == "1":
+    """A connector that changes a repository on its site pushes by another name: it is the user's, whatever is done."""
+    left = site_writes.tool_reason(ctx.event.tool, ctx.event.raw_input)
+    if not left or os.environ.get("DOVESTAR_ALLOW_PUSH") == "1":
         return None
-    return {"finding": github_writes.LEFT.format(what=changed), "fix": "deliver the work as the project profile says"}
+    return {"finding": left, "fix": "deliver the work as the project profile says"}
 
 
 @check(override=False)

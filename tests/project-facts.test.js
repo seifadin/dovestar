@@ -25,6 +25,17 @@ const run = (script, ...args) => {
   return JSON.parse(r.stdout);
 };
 
+test('installed hooks: core.hooksPath in the home folder, written with ~, is found or named as missing', () => {
+  const root = project({ 'home/hooks/pre-commit': '#!/bin/sh\n' });
+  const asks = () => spawnSync('python3', ['-B', '-c', 'import sys, project_facts as p; print(p.git_hooks_installed(sys.argv[1]))', join(root, 'repo')], { encoding: 'utf8', env: { ...process.env, HOME: join(root, 'home'), PYTHONPATH: SCRIPTS } }).stdout.trim();
+  spawnSync('git', ['init', '-q', join(root, 'repo')]);
+  const set = (path) => spawnSync('git', ['-C', join(root, 'repo'), 'config', 'core.hooksPath', path]);
+  set('~/hooks');
+  assert.equal(asks(), 'None');
+  set('~/nothing');
+  assert.match(asks(), /points to ~\/nothing, which does not exist/);
+});
+
 test('detect: npm scripts, pytest and ruff in pyproject, make targets, installed hooks', () => {
   const root = project({
     'package.json': JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .', check: '', build: 'tsc' } }),

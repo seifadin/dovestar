@@ -10,7 +10,7 @@ from shell_commands import Unreadable, command_word, simple_commands
 
 from checks import check
 from checks.prompt import is_go_ahead, is_worded, is_yes, own_words
-from checks.shell import may_not_write, reads_only
+from checks.shell import IN_FOLDER, may_not_write, reads_only
 
 RECORD_LAG = 15   # seconds: the host writes its record beside the work, so a line can come a little late
 SHOWN = 3
@@ -18,9 +18,23 @@ EDIT_LANDS = 10   # seconds
 READY = ("ready_gate", "ready_gate_shell")
 
 
-def before(ctx):
-    """The project's tree at this caller's first command since the work owner's last message, or None."""
-    return ctx.state["trees"].get(ctx.agent_id or MAIN)
+def kept(ctx):
+    """{key: the project's tree at this caller's first command in a folder since the work owner's last message}."""
+    who = ctx.agent_id or MAIN
+    return {key: tree for key, tree in ctx.state["trees"].items() if key == who or key.startswith(who + IN_FOLDER)}
+
+
+def tree_there(ctx, old):
+    """The tree now, of the folder the kept one is of: the chat may have moved to another project meanwhile."""
+    here, ctx.project_dir = ctx.project_dir, old.get("folder") or ctx.project_dir
+    listed = {name: ctx.cache.pop(name) for name in ("files", "files_truncated") if name in ctx.cache}
+    try:
+        return ctx.tree_state()
+    finally:
+        ctx.project_dir = here
+        for name in ("files", "files_truncated"):   # the list of that folder's files, not of this one's
+            ctx.cache.pop(name, None)
+        ctx.cache.update(listed)
 
 
 def clones(command, cwd):
@@ -53,17 +67,24 @@ def change_before_yes(ctx):
     tree too large or slow to read in time. A new commit checked out or pulled is not a change of the files, and one
     made beside it is not told apart. It can't tell who changed a file: an edit the work owner makes himself meanwhile,
     or another agent's command, is reported too, and the message says so."""
-    old = before(ctx)
     if not may_not_write(ctx):
-        ctx.state["trees"].pop(ctx.agent_id or MAIN, None)   # what changes from here on is approved
+        for key in kept(ctx):   # what changes from here on is approved
+            del ctx.state["trees"][key]
         return None
-    if not old or old.get("files") is None:   # no command yet, or a tree that could not be read
+    found = [changed_in(ctx, key, old) for key, old in kept(ctx).items()]
+    return next(filter(None, found), None)
+
+
+def changed_in(ctx, key, old):
+    """The finding for one folder, or None."""
+    if old.get("files") is None:   # a tree that could not be read
         return None
-    new = ctx.cache["treeAfter"] if "treeAfter" in ctx.cache else ctx.tree_state()
+    after = ctx.cache.get("treesAfter") or {}
+    new = after[key] if key in after else tree_there(ctx, old)
     if new is None:
         return None
     start = old.get("start") or old["files"]
-    ctx.state["trees"][ctx.agent_id or MAIN] = {**new, "at": now(), "start": start}
+    ctx.state["trees"][key] = {**new, "at": now(), "start": start, "folder": old.get("folder")}
     if new["head"] != old.get("head") or new["files"] in (old["files"], start) or explained(ctx, old):   # start: undone
         return None
     was = old.get("named") or {}
@@ -140,5 +161,5 @@ def withdraw(ctx, what, entry):
 
 def prefetch(ctx):
     """Before the lock: the project's tree as the batch left it, where a change of it would be a finding."""
-    if (before(ctx) or {}).get("files") and may_not_write(ctx):
-        ctx.cache["treeAfter"] = ctx.tree_state()
+    if may_not_write(ctx):
+        ctx.cache["treesAfter"] = {key: tree_there(ctx, old) for key, old in kept(ctx).items() if old.get("files")}

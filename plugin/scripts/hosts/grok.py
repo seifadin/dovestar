@@ -43,6 +43,7 @@ from hosts.plain import (  # noqa: F401 - the port's answers that this host shar
     usage,
     variables_file,
     version,
+    with_command,
     writes_handoff,
 )
 
@@ -52,6 +53,8 @@ ABSENT = ("tool-batch", "config-change", "turn-failed")   # the stages it has no
 UNHEARD = ("SessionStart", "UserPromptSubmit", "PreCompact", "SubagentStop")
 CARRIES = LOADS_AGENTS = True
 START_NOTE = None
+PUSHES_OFF = "on"
+UNSEEN = "text sent to a shell that already runs, and the agents that a workflow starts"
 SHOWN = 256   # of a stop, in characters
 STOPS_KEPT = 20   # files with the whole of one, the latest
 MESSAGE_TOOLS = ("send_subagent_message",)
@@ -145,9 +148,17 @@ def in_full(text):
     path = os.path.join(folder, hashlib.sha256(text.encode(errors="replace")).hexdigest()[:12] + ".txt")
     with open(path, "w", encoding="utf-8", errors="replace") as f:
         f.write(text + "\n")
-    for old in sorted(os.scandir(folder), key=lambda one: one.stat().st_mtime)[:-STOPS_KEPT]:
-        os.remove(old.path)
+    for old in sorted(os.scandir(folder), key=written_at)[:-STOPS_KEPT]:
+        with contextlib.suppress(OSError):   # another call may have removed it: the reason is kept all the same
+            os.remove(old.path)
     return path
+
+
+def written_at(file):
+    try:
+        return file.stat().st_mtime
+    except OSError:
+        return 0
 
 
 def telling(event, data, text):

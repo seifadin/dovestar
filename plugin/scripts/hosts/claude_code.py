@@ -31,6 +31,8 @@ HANDOVER_TOOLS = [
     r"mcp__.*Claude_Docs__(batch|update|create|delete)",
     r"mcp__.*github__(?!(?:get|list|search)_)(?!.*_read$).+",
 ]
+UNSEEN = None
+PUSHES_OFF = None   # it runs a file before each command: checks/session_start.py
 MESSAGE_TOOLS = ("SendMessage",)   # that speak to an agent already started
 # Tools known to send nothing out of the chat: Claude Code's own that read, work or ask; memory; the browsers (what
 # they do on a page is asked by the host); and any server's tool whose name says it only reads.
@@ -218,6 +220,10 @@ def reply(entry, denial, text, shown=None):
                            "hookSpecificOutput": {"hookEventName": entry["event"], "additionalContext": text}},
                           ensure_ascii=False)
     return port.Reply(f"{text}\n" if text else "", "", 0)
+
+
+def with_command(answer, _event, _command):
+    return answer
 
 
 def keeps_record(tool, given):

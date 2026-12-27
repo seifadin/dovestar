@@ -37,7 +37,7 @@ class Unreachable(Exception):
 
 @dataclass(frozen=True, order=True)
 class Package:
-    ecosystem: str   # as OSV.dev names it: npm, PyPI, crates.io
+    ecosystem: str   # as OSV.dev names it: npm, PyPI, crates.io, Packagist, RubyGems, Hex, Pub
     name: str
     version: str
     unshown: str = ""   # tells apart two packages held back for a name that is not shown
@@ -76,6 +76,28 @@ def outside_program(name, project):
             os.path.realpath(found).startswith(root):
         return None, None
     return found, {**os.environ, "PATH": path, "NoDefaultCurrentDirectoryInExePath": "1"}
+
+
+def nothing_says(folder, names, words, variables, files=()):
+    """Whether no file of these names, in the folder, above it or in the user's own places, holds one of the words, and
+    no variable of this form is set. files: more files to look in."""
+    if any(variables.fullmatch(name) for name in os.environ):
+        return False
+    home, folder = os.path.expanduser("~"), os.path.abspath(folder)
+    where = {folder, home, os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")}
+    while folder != os.path.dirname(folder):
+        folder = os.path.dirname(folder)
+        where.add(folder)
+    for path in [*files, *(os.path.join(place, name) for place in where for name in names)]:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                if words.search(f.read()):
+                    return False
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            continue
+        except OSError:
+            return False   # there, and not to be read
+    return True
 
 
 def level_named(word):

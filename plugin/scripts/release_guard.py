@@ -5,7 +5,7 @@ judge(event) takes the hook's event (hosts/port.py) and returns the reason to bl
   - anyone: git push (unless DOVESTAR_ALLOW_PUSH=1), and the pushes of hub, jj, hg, sl and gh repo create; skipping a
     project's own hooks (--no-verify, commit -n, core.hooksPath, a settings file given with include.path, HUSKY=0,
     LEFTHOOK=0) or removing one of them (.git/hooks); a git alias that stands for any of these, or for a shell line;
-  - anyone: a write to a GitHub repository by gh or a web request, past its issues and reviews (github_writes.py);
+  - anyone: a write to a GitHub repository by gh or a web request, past its issues and reviews (site_writes/);
   - agents (a subagent: agent_id present): history-changing git commands and release commands.
 The main session may commit, for example to rehearse a commit message in a throwaway copy.
 
@@ -26,10 +26,10 @@ import os
 import re
 
 import git_reading
-import github_writes
 import powershell
 import program_code
 import push_barrier
+import site_writes
 from hosts.port import POWERSHELL, SHELL
 from releases import GIT_PUSHES, release_reason
 from shell_commands import (
@@ -473,13 +473,22 @@ def check(words, agent, state, direct=None):
     elif agent and release_reason(program, args):
         block(f"agents never publish, deploy or release ({release_reason(program, args)}); "
               "report back to the Sentinel instead.")
-    left_on_github(program, args)
+    left_on_the_site(program, args, state.get("documents") or ())
 
 
-def left_on_github(program, args):
-    changed = None if allow_push() else github_writes.reason(program, args)
-    if changed:
-        block(github_writes.LEFT.format(what=changed))
+# The texts of a line's here-documents, for the commonest way to write a long text: --body "$(cat <<'EOF' …)".
+DOCUMENTS = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2\b", re.DOTALL)
+
+
+def left_on_the_site(program, args, documents):
+    """What a program changes on the site that keeps the repository, unless pushing is allowed."""
+    if documents:
+        args = [a.replace(SUB, "\n".join(documents)) for a in args]
+    if program == "glab" and "--no-verify" in args:   # glab stack save and amend commit
+        block("skipping the project's own hooks is blocked (glab --no-verify).")
+    left = None if allow_push() else site_writes.reason(program, args)
+    if left:
+        block(left)
 
 
 def places(command, cwd):
@@ -559,6 +568,7 @@ def judge_line(command, event):
     agent = bool(event.agent_id)
     commands = simple_commands(command, event.cwd)
     state, place = {"quoted": set(IN_QUOTES.findall(command))}, places(command, event.cwd)
+    state["documents"] = [found[2] for found in DOCUMENTS.findall(command)] if len(command) < COMMAND_LIMIT else []
     state["forwards"], state["tried"] = forwards_of(command, place), [0]
     for words in commands:
         check(words, agent, state, place.get(tuple(words)))

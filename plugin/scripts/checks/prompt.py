@@ -26,7 +26,8 @@ def working_reminder(ctx):
             still_open, later = open_points(ctx.session), later_points(ctx.session)
         except OSError:
             record_error("guard prompt")   # the reminder still goes out, without the open points
-    return {"note": reminder(where, still_open, plan_path, state_path, len(later))}
+    return {"note": reminder(where, still_open, (plan_path, state_path), len(later),
+                             unseen=hosts.current().UNSEEN)}
 
 
 ANSWERS_KEPT = 500   # message ids whose yeses are counted

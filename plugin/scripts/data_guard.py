@@ -307,6 +307,8 @@ class DataGuard:
         suspect = named and (any(self.built(w) for w in judged) or fed)
         if base in MOVES or not (refs or inside or suspect):
             return True
+        if not refs and not inside and (not program or base == "export"):
+            return True   # sets a variable, whose value names nothing here: a later word that uses it is suspect itself
         if (not program and self.plain_assignment and not any(self.built(w) or self.set_twice(w) for w in words)
                 and self.harmless_after(later, python_set)):
             return True   # only sets variables to literal values: writes nothing
